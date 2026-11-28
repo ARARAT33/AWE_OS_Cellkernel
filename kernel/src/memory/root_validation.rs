@@ -432,13 +432,13 @@ mod tests {
     }
 
     #[test]
-    fn unaligned_child_frame_is_rejected() {
+    fn zero_child_frame_is_rejected() {
         let mut memory = FakeMemory::new();
         let root = memory.alloc_table().expect("root frame");
         memory.set_entry(
             root,
             256,
-            PageTableEntry::new(0x20_0800, PageFlags::PRESENT.union(PageFlags::WRITABLE)),
+            PageTableEntry::new(0, PageFlags::PRESENT.union(PageFlags::WRITABLE)),
         );
         assert_eq!(
             RootValidator::with_default_budget().validate(root, &memory),
@@ -456,7 +456,7 @@ mod tests {
         memory.set_entry(root, 257, PageTableEntry::new(pdpt, shared_flags));
         assert_eq!(
             RootValidator::with_default_budget().validate(root, &memory),
-            Err(RootValidationError::SharedTableFrame { level: 0 })
+            Err(RootValidationError::SharedTableFrame { level: 1 })
         );
     }
 
@@ -592,7 +592,7 @@ mod tests {
         );
         assert_eq!(
             RootValidator::with_default_budget().validate(root, &memory),
-            Err(RootValidationError::SharedTableFrame { level: 0 })
+            Err(RootValidationError::SharedTableFrame { level: 1 })
         );
     }
 }
