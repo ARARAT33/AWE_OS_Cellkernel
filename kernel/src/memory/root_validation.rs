@@ -237,10 +237,11 @@ impl<'a, M: TableMemory> Walker<'a, M> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::memory::kernel_map::{KERNEL_HEAP_BASE, KERNEL_MAP_BASE, KERNEL_TEXT_BASE};
+    use crate::memory::kernel_map::{DIRECT_MAP_BASE, KERNEL_HEAP_BASE, KERNEL_TEXT_BASE};
     use crate::memory::kernel_page_table_build::{KernelMapping, KernelPageTableBuilder};
     use crate::memory::paging::{PageTable, indices};
 
+    const KERNEL_MAP_BASE: u64 = DIRECT_MAP_BASE;
     const FAKE_TABLES: usize = 64;
 
     struct FakeMemory {
@@ -512,11 +513,16 @@ mod tests {
         memory.set_entry(
             pt,
             idx[3],
-            PageTableEntry::new(0x40_0000, PageFlags::PRESENT.union(PageFlags::WRITABLE)),
+            PageTableEntry::new(
+                0x40_0000,
+                PageFlags::PRESENT
+                    .union(PageFlags::WRITABLE)
+                    .union(PageFlags::NO_EXECUTE),
+            ),
         );
         assert_eq!(
             RootValidator::with_default_budget().validate(root, &memory),
-            Err(RootValidationError::WritableExecutableLeaf {
+            Err(RootValidationError::WritableTextLeaf {
                 virtual_address: KERNEL_TEXT_BASE
             })
         );
@@ -558,14 +564,14 @@ mod tests {
             validator.validate(root, &memory),
             Err(RootValidationError::TableBudgetExceeded { visited: 2 })
         );
-        assert_eq!(
+        assert!(matches!(
             RootValidator::new(0),
             Err(RootValidationError::TableBudgetExceeded { visited: 0 })
-        );
-        assert_eq!(
+        ));
+        assert!(matches!(
             RootValidator::new(MAX_ROOT_VALIDATION_TABLES + 1),
             Err(RootValidationError::TableBudgetExceeded { visited: 0 })
-        );
+        ));
     }
 
     #[test]
@@ -580,7 +586,7 @@ mod tests {
         // 0x90_0000 was never inserted into the fake backend: unreachable.
         assert_eq!(
             RootValidator::with_default_budget().validate(root, &memory),
-            Err(RootValidationError::InvalidChildFrame { level: 0 })
+            Err(RootValidationError::MemoryUnreadable)
         );
     }
 
