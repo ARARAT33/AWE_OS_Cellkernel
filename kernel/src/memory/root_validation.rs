@@ -442,7 +442,7 @@ mod tests {
         );
         assert_eq!(
             RootValidator::with_default_budget().validate(root, &memory),
-            Err(RootValidationError::InvalidChildFrame { level: 0 })
+            Err(RootValidationError::InvalidChildFrame { level: 1 })
         );
     }
 
