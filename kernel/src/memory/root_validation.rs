@@ -4,23 +4,13 @@
 //! tables.
 
 //! Before a page-table root may ever be written into CR3, this module walks
-//! the complete tree through the read-only half of the 'TableMemory'
-//! backend and fails closed on any violation of the kernel root contract:
-
-//! 1. **User half empty.** Any present entry at PML4 index < 256 is fatal.
-//! 2. **Supervisor only.** The USER flag is forbidden on intermediate
-//!    entries and on leaves; kernel mappings are never Ring-3 reachable.
-//! 3. **No large pages.** HUGE leaves are forbidden at every level; the
-//!    system is built on 4 KiB pages only.
-//! 4. **W^X on leaves.** A writable leaf must carry NO_EXECUTE, and no
-//!    leaf may be writable inside the kernel text region.
-//! 5. **Planned regions only.** Every leaf virtual address must fall inside
-//!    a planned higher-half kernel region.
-//! 6. **Structural integrity.** Every intermediate child frame must be
-//!    page-aligned, nonzero, and representable; a table frame reachable via
-//!    two different paths (frame sharing or a cycle) is fatal.
-//! 7. **Bounded work.** The walk visits at most a configured number of
-//!    distinct tables and reports budget exhaustion instead of looping.
+//! the complete tree through the read-only half of the `TableMemory`
+//! backend and fails closed on any violation of the kernel root contract.
+//! The user half must be empty; all entries must remain supervisor-only;
+//! HUGE mappings are rejected; writable leaves must be non-executable and
+//! kernel text must remain read-only; every leaf must lie in a planned
+//! higher-half region; child frames must be aligned and representable; and
+//! shared/cyclic tables or a budget overrun are rejected.
 
 //! This module is read-only diagnostics: it never allocates, never writes
 //! CR3, never invalidates the TLB, and never frees frames. Activation is a
