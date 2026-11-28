@@ -217,10 +217,31 @@ mod live_probe {
     use super::super::frame::{Frame, PAGE_SIZE, PhysicalFrameAllocator};
     use super::super::paging::{PageFlags, PageTableEntry};
     use super::super::physical_tables::{DirectMapWindow, PhysicalTablePool};
+    use super::super::root_validation::{RootValidationError, RootValidator};
     use super::super::table_frames::TableFramePool;
     use super::{BOOT_TABLE_ARENA_FRAMES, TableArena, reserve_table_arena};
 
     const PROBE_LEDGER: usize = 8;
+
+    /// Stable, compact serial diagnostic for a pre-activation root rejection.
+    fn root_validation_error_code(error: RootValidationError) -> &'static str {
+        match error {
+            RootValidationError::InvalidRoot => "invalid-root",
+            RootValidationError::MemoryUnreadable => "memory-unreadable",
+            RootValidationError::TableBudgetExceeded { .. } => "table-budget-exceeded",
+            RootValidationError::UserHalfPopulated { .. } => "user-half-populated",
+            RootValidationError::UserFlagForbidden { .. } => "user-flag-forbidden",
+            RootValidationError::HugeForbidden { .. } => "huge-forbidden",
+            RootValidationError::InvalidChildFrame { .. } => "invalid-child-frame",
+            RootValidationError::SharedTableFrame { .. } => "shared-table-frame",
+            RootValidationError::UserLeafForbidden { .. } => "user-leaf-forbidden",
+            RootValidationError::InvalidLeaf { .. } => "invalid-leaf",
+            RootValidationError::WritableExecutableLeaf { .. } => "writable-executable-leaf",
+            RootValidationError::WritableTextLeaf { .. } => "writable-text-leaf",
+            RootValidationError::LeafOutsidePlannedRegion { .. } => "leaf-outside-planned-region",
+        }
+    }
+
     /// The bootstrap identity map covers exactly the first 1 GiB.
     const PROVEN_IDENTITY_LIMIT: u64 = 0x4000_0000;
 
@@ -329,10 +350,9 @@ mod live_probe {
     /// QEMU evidence probe (kernel-selftest builds only, production boot is
     /// unchanged): through the same proven TableArena => PhysicalTablePool
     /// path, build a real supervisor-only kernel-half page-table root with
-    /// the merged `KernelPageTableBuilder` and validate it by readback.
-    /// The root is never published: it is never written to CR3, never
-    /// loaded by the bootstrap path, and every built frame is released back
-    /// to the arena when the probe ends.
+    /// the merged `KernelPageTableBuilder`, validate the complete tree before
+    /// hardware-walk readback, then release every unpublished table frame.
+    /// The root is never written to CR3 or loaded by the bootstrap path.
     pub fn boot_kernel_root_probe(allocator: &mut PhysicalFrameAllocator) {
         use super::super::kernel_map::KERNEL_HEAP_BASE;
         use super::super::kernel_page_table_build::{KernelMapping, KernelPageTableBuilder};
@@ -403,8 +423,6 @@ mod live_probe {
             }
         };
         let install;
-        let readback;
-        let untouched;
         {
             let mut builder = match KernelPageTableBuilder::new(root, &mut access) {
                 Ok(builder) => builder,
@@ -414,15 +432,51 @@ mod live_probe {
                 }
             };
             install = builder.install_all(&mappings);
-            readback = install.is_ok()
-                && builder.leaf_entry(KERNEL_HEAP_BASE).is_some_and(|leaf| {
-                    leaf.address() == PAGE_SIZE
-                        && !leaf.flags().contains(PageFlags::USER)
-                        && leaf.flags().contains(PageFlags::WRITABLE)
-                        && leaf.flags().contains(PageFlags::NO_EXECUTE)
-                });
-            untouched = builder.user_half_is_untouched();
         }
+
+        // Validate this exact unpublished root before asking the builder to
+        // perform the separate hardware-shaped leaf readback. A rejected
+        // root remains unactivated and is still released below.
+        let validation = if install.is_ok() {
+            Some(RootValidator::with_default_budget().validate(root, &access))
+        } else {
+            None
+        };
+        let validation_ok = matches!(validation, Some(Ok(_)));
+        match validation {
+            Some(Ok(report)) => {
+                serial_write_str("AWEOS: [cell:kernmap] validation=PASS tables=");
+                serial_write_u64(report.tables_visited as u64);
+                serial_write_str(" leaves=");
+                serial_write_u64(report.leaf_pages as u64);
+                serial_write_str("\n");
+            }
+            Some(Err(error)) => {
+                serial_write_str("AWEOS: [cell:kernmap] validation=FAIL error=");
+                serial_write_str(root_validation_error_code(error));
+                serial_write_str("\n");
+            }
+            None => {
+                serial_write_str("AWEOS: [cell:kernmap] validation=SKIP install-failed\n");
+            }
+        }
+
+        let (readback, untouched) = if validation_ok {
+            match KernelPageTableBuilder::new(root, &mut access) {
+                Ok(builder) => {
+                    let readback = builder.leaf_entry(KERNEL_HEAP_BASE).is_some_and(|leaf| {
+                        leaf.address() == PAGE_SIZE
+                            && !leaf.flags().contains(PageFlags::USER)
+                            && leaf.flags().contains(PageFlags::WRITABLE)
+                            && leaf.flags().contains(PageFlags::NO_EXECUTE)
+                    });
+                    (readback, builder.user_half_is_untouched())
+                }
+                Err(_) => (false, false),
+            }
+        } else {
+            (false, false)
+        };
 
         // Transfer root and intermediate-frame ownership out of the wrapper.
         // Otherwise OwnedTableFrames::drop would release the frames before the
