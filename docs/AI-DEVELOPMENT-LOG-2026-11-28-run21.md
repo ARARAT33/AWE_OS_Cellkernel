@@ -38,7 +38,7 @@ Code head validated: `d43d0c16219b0ae917c4c1822a46222c34e2d3f8` (2026-11-28).
 - The QEMU exception-injection test passed **1/1**. Its updated assertion requires the root-validation marker before readback, so the probe was exercised in the QEMU self-test build rather than only compiled.
 - The VirtIO workflow passed its storage/driver contract tests, kernel/ELF build, block-transport detection, and QEMU boot with a VirtIO block device.
 - The multi-architecture workflow passed its image build. This is build evidence only; it is not ARM64 or RISC-V runtime evidence.
-- The CI Pipeline's workspace test log recorded **669 passed / 0 failed**. The final code head had 15 successful check-runs.
+- The CI Pipeline's workspace test log recorded **669 passed / 0 failed**. The final code head had 16 successful check-runs.
 
 ## Files changed
 
@@ -47,6 +47,9 @@ Code head validated: `d43d0c16219b0ae917c4c1822a46222c34e2d3f8` (2026-11-28).
 - `tests/product-core/src/lib.rs`
 - `docs/AI-DEVELOPMENT-LOG.md`
 - `docs/AI-DEVELOPMENT-LOG-2026-11-28-run21.md`
+
+
+- After the Run 21 log files were committed, documentation-only PR head `bf0426877756a8124a53c29f1342abfa5e872847` also completed all **16/16** check-runs successfully. No Rust source changed after the validated code head.
 
 ## Safety boundary and remaining work
 
