@@ -1063,6 +1063,20 @@ mod product_core {
             "the live physical table-pool probe did not reject a foreign frame:\n{final_log}"
         );
         assert!(
+            final_log.contains("AWEOS: [cell:kernmap] validation=PASS"),
+            "the complete unpublished kernel-half root was not validated before readback:\n{final_log}"
+        );
+        let validation_offset = final_log
+            .find("AWEOS: [cell:kernmap] validation=PASS")
+            .unwrap_or(usize::MAX);
+        let readback_offset = final_log
+            .find("AWEOS: [cell:kernmap] install=")
+            .unwrap_or(0);
+        assert!(
+            validation_offset < readback_offset,
+            "kernel-root validation must be reported before the readback result:\n{final_log}"
+        );
+        assert!(
             final_log.contains("AWEOS: [cell:kernmap] probe result: PASS"),
             "the live supervisor-only kernel-half root probe did not pass:\n{final_log}"
         );
