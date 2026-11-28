@@ -446,9 +446,9 @@ mod live_probe {
         match validation {
             Some(Ok(report)) => {
                 serial_write_str("AWEOS: [cell:kernmap] validation=PASS tables=");
-                serial_write_u64(report.tables_visited as u64);
+                serial_write_u64(u64::try_from(report.tables_visited).unwrap_or(0));
                 serial_write_str(" leaves=");
-                serial_write_u64(report.leaf_pages as u64);
+                serial_write_u64(u64::try_from(report.leaf_pages).unwrap_or(0));
                 serial_write_str("\n");
             }
             Some(Err(error)) => {
