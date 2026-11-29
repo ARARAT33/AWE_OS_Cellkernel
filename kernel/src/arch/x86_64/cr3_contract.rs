@@ -114,10 +114,7 @@ pub enum TlbPolicyError {
 ///
 /// This contract deliberately requires CR4.PCIDE=0 and CR3[63]=0. It does
 /// not attempt to manage PCID reuse, INVPCID, or per-PCID shootdowns.
-pub const fn validate_tlb_flush_policy(
-    cr4: u64,
-    target_cr3: u64,
-) -> Result<(), TlbPolicyError> {
+pub const fn validate_tlb_flush_policy(cr4: u64, target_cr3: u64) -> Result<(), TlbPolicyError> {
     if cr4 & CR4_PCIDE != 0 {
         return Err(TlbPolicyError::PcideEnabled);
     }
@@ -206,10 +203,7 @@ mod tests {
     fn valid_roots_pass_cpu_width_validation() {
         assert_eq!(validate_root_physical(0x1000, 48), Ok(()));
         assert_eq!(validate_root_physical(0x4000_0000, 48), Ok(()));
-        assert_eq!(
-            validate_root_physical(0x0000_ffff_ffff_f000, 48),
-            Ok(())
-        );
+        assert_eq!(validate_root_physical(0x0000_ffff_ffff_f000, 48), Ok(()));
         assert_eq!(
             validate_root_physical(MAX_PHYSICAL_LIMIT - 0x1000, 52),
             Ok(())
