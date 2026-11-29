@@ -1,3 +1,13 @@
+## 2026-11-29 — Run 24: fail-closed CPUID MAXPHYADDR discovery
+
+- **Baseline:** `main` at merge commit `7ba310aa80ce465d4eb29bd14b07073d6d056f30` after merging validated PR #92 (Runs 22-23). New branch `feat/cpuid-maxphyaddr-discovery-2026-11-29`; no force push, no branch deletion, no main-branch direct writes.
+- **Priority taken:** PR #92's recorded non-claim stated that no CPUID discovery routine is wired into the kernel and every future activation caller must supply the detected MAXPHYADDR. This run removes that gap's first half.
+- **Implemented:** new `kernel/src/arch/x86_64/cpuid_discovery.rs`. A pure, host-testable `discover_address_sizes(extended_maximum_leaf_eax, address_size_leaf_eax)` parses CPUID leaf `0x80000008` EAX[7:0] (MAXPHYADDR) and EAX[15:8] (linear width) and fails closed with `ExtendedLeafMissing`, `ZeroWidth`, `WidthBelowArchitecturalMinimum` (below 32) or `WidthBeyondFourLevelLimit` (above 52). A `raw_cpuid` wrapper exposes the real instruction for bare-metal callers, and `discover_address_sizes_on_cpu` performs live discovery. Module registered in `kernel/src/arch/x86_64/mod.rs`.
+- **Tests:** six unit tests cover QEMU-typical 40/48 widths, 36- and 52-bit widths, zero and sub-32 rejection, beyond-52 rejection, missing-extended-leaf rejection with no fallback width, and that every successful discovery result satisfies the CR3 contract's accepted-width range.
+- **Explicit non-claims:** the discovery routine is not yet called from the boot path or the QEMU probes, so no live CPUID evidence is claimed. No CR3 write, CR4 mutation, TLB invalidation or Ring 3 change. CI results on this branch head are pending; no green result is asserted from this run.
+- **Changed files:** `kernel/src/arch/x86_64/cpuid_discovery.rs` (new), `kernel/src/arch/x86_64/mod.rs`, `docs/AI-DEVELOPMENT-LOG.md`.
+- **Next priorities:** wire `discover_address_sizes_on_cpu()` into the kernel-selftest boot probe (serial tag, e.g. `[cell:cpuid]`) so the QEMU self-test asserts a discovered MAXPHYADDR that satisfies the CR3 contract; then feed the discovered width into a future activation-gate caller once the identity-image structural block is lifted.
+
 ## 2026-11-29 — Run 23: close CR3/TLB contract review gaps
 
 - **Baseline:** continued on open PR #92, branch `feat/cr3-contract-revival-2026-11-28`; exact validated code head `8a940112f3d49266217e6b42c729a6db5d9a292f`. `main` remains at `77ded5fcf3a9ba89ba8dc38a51c589589b376484`. The initial Run 23 commit exposed two formatting-only diffs; the rustfmt bot corrected them, and the final author commit was revalidated.
