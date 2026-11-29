@@ -1,3 +1,16 @@
+## 2026-11-29 — Run 23: close CR3/TLB contract review gaps
+
+- **Baseline:** continued on open PR #92, branch `feat/cr3-contract-revival-2026-11-28`, exact head `aa1333384ea788a062ec69bd2e51fb9923977cd4`; `main` remains at `77ded5fcf3a9ba89ba8dc38a51c589589b376484`. The initial PR head had 10/10 observed workflow runs successful, but two P2 review threads remained unresolved.
+- **Review findings addressed:** a fixed 52-bit bound was insufficient on CPUs reporting a narrower MAXPHYADDR; and the blanket non-global TLB flush statement was too broad when PCID or CR3 no-flush is enabled.
+- **Implemented:** `validate_root_physical(physical, physical_address_bits)` now requires the caller to provide CPUID leaf `0x80000008`, EAX[7:0], and rejects unsupported widths or roots outside that CPU limit and the four-level CR3 field. `validate_tlb_flush_policy(cr4, target_cr3)` explicitly permits only `CR4.PCIDE=0` and `CR3[63]=0`. `check_activation_preconditions` now validates the exact proposed CR3 value, current CR4 and physical-address width before the existing no-op and identity-image gates.
+- **Regression tests:** added narrower-CPU-width boundary rejection, invalid-width rejection, PCIDE rejection, no-flush rejection, deterministic combined-policy rejection, and activation-gate propagation tests. Existing GLOBAL-entry/PGE obligation tests remain.
+- **Changed files:** `kernel/src/arch/x86_64/cr3_contract.rs`, `PROJECT_STATUS.md`, `docs/AI-DEVELOPMENT-LOG.md`, and this dated run log.
+- **Validation:** remote GitHub Actions are triggered by this branch update. No local Rust/QEMU execution is available through this GitHub-only development path; no test pass is claimed until the exact new commit's checks complete.
+- **Explicit non-claims:** no CPUID discovery routine is wired into boot, no CR3 write, no CR4 mutation, no TLB invalidation/shootdown, no higher-half activation, no Ring 3 and no process memory isolation. The API now requires the caller to supply the detected width; runtime discovery/integration remains future work.
+- **Next priorities:** (1) read CPUID MAXPHYADDR safely and pass it from the future activation caller; (2) establish a QEMU-proven higher-half execution/stack/serial mapping; (3) define production page-table frame ownership and teardown; (4) only then design CR3 activation and QEMU isolation tests. In parallel, the documented storage and NIC runtime gaps remain open.
+
+---
+
 ## 2026-11-26 — Run 20: repair Run 19 boot direct-map gate compilation
 
 - **Baseline:** continued on the existing open PR #89 branch `feat/boot-direct-map-gate-2026-11-25`, head `703f59752036fde42a2d825fb9b0ea0e70c97d9d`. The PR was left open; no main-branch changes, merges, force pushes, or branch deletions were made.

@@ -2,7 +2,7 @@
 
 **Project track:** AWE development project #2  
 **Status:** Active development / preserved for continued work  
-**Date:** 2026-11-26  
+**Date:** 2026-11-29  
 **Primary branch:** `main`  
 **Preserved snapshot:** `archive/pre-restructure-2026-08-27`
 
@@ -27,7 +27,9 @@ The immediate focus is **engineering the bootable and testable AWE_OS core**, wi
 
 ## Current implementation evidence (2026-11-26)
 
-- Run 22 (2026-11-28, pending CI): revived the orphaned `kernel/src/arch/x86_64/cr3_contract.rs` CR3/TLB activation contract onto merged `main` (fail-closed activation gate, physical root validation, no-op and identity-image switch rejection, GLOBAL/CR4.PGE invalidation obligation, 7 unit tests). No CR3 write, TLB invalidation, Ring 3 or boot-path change; validation is pending fresh CI on the PR branch.
+- Run 23 (2026-11-29): hardened the open Run 22 CR3/TLB contract after two unresolved P2 review findings. Root validation now requires the CPU-reported MAXPHYADDR width (CPUID `0x80000008`, EAX[7:0]); the activation gate accepts the exact target CR3/current CR4 and rejects PCIDE-enabled or no-flush CR3 loads. New regression tests cover narrower physical widths and both unsupported TLB modes. This remains a fail-closed contract only: no CR3 write, CR4 mutation, TLB invalidation, Ring 3 entry or process isolation is enabled. Fresh CI on PR #92 is required before merge.
+
+- Run 22 (2026-11-28): revived the orphaned `kernel/src/arch/x86_64/cr3_contract.rs` CR3/TLB activation contract onto merged `main` through PR #92 (fail-closed activation gate, physical root validation, no-op and identity-image switch rejection, GLOBAL/PGE invalidation obligation, 7 initial unit tests). The exact initial PR head `aa1333384ea788a062ec69bd2e51fb9923977cd4` passed all 10 observed workflow runs (9 substantive workflow families plus rustfmt). Review still identified two P2 gaps—CPU-specific MAXPHYADDR and PCID/no-flush semantics—which Run 23 addresses. No CR3 write, TLB invalidation, Ring 3 or boot-path change was made.
 
 - Run 19 (2026-11-25): added `kernel/src/memory/boot_direct_map.rs`, a no-allocation boot gate that fails closed with the new `KernelBootStatus::DirectMapWindowExceeded` when any `MEMORY_REGION_USABLE` range of the boot memory map exceeds the 64 TiB bounded direct-map window; `kernel_entry` now runs the gate before any allocator or page-table state exists. The `kernel-selftest` boot path gained `boot_kernel_root_probe`, which builds a real supervisor-only kernel-half root through the merged `KernelPageTableBuilder` over `TableArena => PhysicalTablePool` and validates it by readback, never publishing it (no CR3, no TLB, no Ring 3).
 
