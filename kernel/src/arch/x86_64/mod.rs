@@ -93,7 +93,7 @@ pub unsafe fn read_msr(msr: u32) -> u64 {
 #[inline(always)]
 pub unsafe fn write_msr(msr: u32, value: u64) {
     let low = value as u32;
-    let high = (value >> 32) as u64;
+    let high = (value >> 32) as u32;
     unsafe {
         core::arch::asm!("wrmsr", in("ecx") msr, in("eax") low, in("edx") high, options(nomem, nostack, preserves_flags));
     }
