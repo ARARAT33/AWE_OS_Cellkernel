@@ -46,6 +46,11 @@ pub const MAX_PHYSICAL_ADDRESS_BITS: u8 = 52;
 /// CR4.PCIDE: enabling PCID changes CR3 invalidation semantics.
 pub const CR4_PCIDE: u64 = 1 << 17;
 
+/// CR3 PWT and PCD flags, the only low CR3 bits accepted with PCID disabled.
+pub const CR3_PWT: u64 = 1 << 3;
+pub const CR3_PCD: u64 = 1 << 4;
+pub const CR3_ALLOWED_LOW_FLAGS: u64 = CR3_PWT | CR3_PCD;
+
 /// CR3 no-flush bit. It is rejected by this contract.
 pub const CR3_NO_FLUSH: u64 = 1 << 63;
 
@@ -108,11 +113,14 @@ pub enum TlbPolicyError {
     PcideEnabled,
     /// The no-flush request can preserve stale non-global translations.
     NoFlushRequested,
+    /// Reserved CR3 bits are set outside the root, PWT and PCD fields.
+    ReservedCr3Bits,
 }
 
 /// Validate the only CR3 flush policy currently supported by CellKernel.
 ///
-/// This contract deliberately requires CR4.PCIDE=0 and CR3[63]=0. It does
+/// This contract deliberately requires CR4.PCIDE=0 and CR3[63]=0. With
+/// PCID disabled, only the root, PWT and PCD fields are accepted. It does
 /// not attempt to manage PCID reuse, INVPCID, or per-PCID shootdowns.
 pub const fn validate_tlb_flush_policy(cr4: u64, target_cr3: u64) -> Result<(), TlbPolicyError> {
     if cr4 & CR4_PCIDE != 0 {
@@ -120,6 +128,10 @@ pub const fn validate_tlb_flush_policy(cr4: u64, target_cr3: u64) -> Result<(), 
     }
     if target_cr3 & CR3_NO_FLUSH != 0 {
         return Err(TlbPolicyError::NoFlushRequested);
+    }
+    let allowed = CR3_PHYSICAL_MASK | CR3_ALLOWED_LOW_FLAGS;
+    if target_cr3 & !allowed != 0 {
+        return Err(TlbPolicyError::ReservedCr3Bits);
     }
     Ok(())
 }
@@ -259,12 +271,25 @@ mod tests {
     fn pcid_disabled_no_flush_clear_is_the_only_supported_policy() {
         assert_eq!(validate_tlb_flush_policy(0, 0x2000), Ok(()));
         assert_eq!(
+            validate_tlb_flush_policy(0, 0x2000 | CR3_PWT | CR3_PCD),
+            Ok(())
+        );
+        assert_eq!(
             validate_tlb_flush_policy(CR4_PCIDE, 0x2000),
             Err(TlbPolicyError::PcideEnabled)
         );
         assert_eq!(
             validate_tlb_flush_policy(0, 0x2000 | CR3_NO_FLUSH),
             Err(TlbPolicyError::NoFlushRequested)
+        );
+        // Reserved low and high fields must not reach a future CR3 write.
+        assert_eq!(
+            validate_tlb_flush_policy(0, 0x2000 | 1),
+            Err(TlbPolicyError::ReservedCr3Bits)
+        );
+        assert_eq!(
+            validate_tlb_flush_policy(0, 0x2000 | (1 << 52)),
+            Err(TlbPolicyError::ReservedCr3Bits)
         );
         // PCIDE rejection is deterministic even if the no-flush bit is set.
         assert_eq!(
