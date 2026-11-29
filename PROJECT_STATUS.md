@@ -2,7 +2,7 @@
 
 **Project track:** AWE development project #2  
 **Status:** Active development / preserved for continued work  
-**Date:** 2026-11-26  
+**Date:** 2026-11-29  
 **Primary branch:** `main`  
 **Preserved snapshot:** `archive/pre-restructure-2026-08-27`
 
@@ -25,7 +25,11 @@ The immediate focus is **engineering the bootable and testable AWE_OS core**, wi
 7. AYUI and first-party userspace
 8. recovery, validation and release evidence
 
-## Current implementation evidence (2026-11-26)
+## Current implementation evidence (2026-11-29)
+
+- Run 23 (2026-11-29): addressed both P2 CR3/TLB review findings on PR #92. Root validation now requires CPU MAXPHYADDR from CPUID `0x80000008`, EAX[7:0]; the activation gate rejects PCIDE, no-flush and reserved CR3 encodings. Exact code head `8a940112f3d49266217e6b42c729a6db5d9a292f` passed 16/16 GitHub checks: 493 kernel tests, 4 kernel-bin tests, Clippy/format/workspace checks, UEFI loader, QEMU ISO smoke boot, exception-injection self-test, VirtIO PCI enumeration/RUNNING, multi-architecture images, Cloud Security/Release and all four installers. Both review threads are resolved; PR #92 remains open and unmerged. The readiness document now explicitly distinguishes the precondition contract from an actual CR3 switch. No CR3 write, CR4 mutation, TLB invalidation, Ring 3 or process isolation is enabled.
+
+- Run 22 (2026-11-28): revived the orphaned `kernel/src/arch/x86_64/cr3_contract.rs` CR3/TLB activation contract onto merged `main` through PR #92 (fail-closed activation gate, physical root validation, no-op and identity-image switch rejection, GLOBAL/PGE invalidation obligation, 7 initial unit tests). The exact initial PR head `aa1333384ea788a062ec69bd2e51fb9923977cd4` passed all 10 observed workflow runs (9 substantive workflow families plus rustfmt). Review still identified two P2 gaps—CPU-specific MAXPHYADDR and PCID/no-flush semantics—which Run 23 addresses. No CR3 write, TLB invalidation, Ring 3 or boot-path change was made.
 
 - Run 19 (2026-11-25): added `kernel/src/memory/boot_direct_map.rs`, a no-allocation boot gate that fails closed with the new `KernelBootStatus::DirectMapWindowExceeded` when any `MEMORY_REGION_USABLE` range of the boot memory map exceeds the 64 TiB bounded direct-map window; `kernel_entry` now runs the gate before any allocator or page-table state exists. The `kernel-selftest` boot path gained `boot_kernel_root_probe`, which builds a real supervisor-only kernel-half root through the merged `KernelPageTableBuilder` over `TableArena => PhysicalTablePool` and validates it by readback, never publishing it (no CR3, no TLB, no Ring 3).
 
@@ -84,7 +88,7 @@ Prioritize the next missing runtime boundary, not additional feature labels:
 2. Keep the current `TableArena` as a bounded self-test resource. Define a permanent, QEMU-proven direct-map window and allocator lifetime before retaining a production table-frame pool.
 3. Resolve the lower-half bootstrap identity-map conflict with user mappings by defining the kernel's permanent higher-half mapping strategy.
 4. Build each process root with supervisor-only kernel mappings preserved; define root/table ownership and teardown before activating a process address space.
-5. Implement a controlled CR3 switch and matching local TLB invalidation policy; add failure-path and QEMU isolation tests before any Ring 3 entry.
+5. The fail-closed CR3-switch/TLB contract now exists on the main line as `kernel/src/arch/x86_64/cr3_contract.rs` (revived Run 22, pending CI). Implement the controlled switch only after the higher-half image unlock and per-process root ownership/teardown exist; add failure-path and QEMU isolation tests before any Ring 3 entry.
 6. Connect checked user-copy to a verified physical-access backend and test mapped/unmapped, read-only, cross-page and fault cases in QEMU.
 7. Implement actual VirtIO block request/completion, read-after-write, flush and power-loss recovery tests.
 8. Connect the network contracts to a real NIC/UDP transport and test two independent nodes, reconnect and partition behavior.
