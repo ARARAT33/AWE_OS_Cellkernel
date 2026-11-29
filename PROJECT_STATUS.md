@@ -25,7 +25,7 @@ The immediate focus is **engineering the bootable and testable AWE_OS core**, wi
 7. AYUI and first-party userspace
 8. recovery, validation and release evidence
 
-## Current implementation evidence (2026-11-26)
+## Current implementation evidence (2026-11-29)
 
 - Run 23 (2026-11-29): addressed both P2 CR3/TLB review findings on PR #92. Root validation now requires CPU MAXPHYADDR from CPUID `0x80000008`, EAX[7:0]; the activation gate rejects PCIDE, no-flush and reserved CR3 encodings. Exact code head `8a940112f3d49266217e6b42c729a6db5d9a292f` passed 16/16 GitHub checks: 493 kernel tests, 4 kernel-bin tests, Clippy/format/workspace checks, UEFI loader, QEMU ISO smoke boot, exception-injection self-test, VirtIO PCI enumeration/RUNNING, multi-architecture images, Cloud Security/Release and all four installers. Both review threads are resolved; PR #92 remains open and unmerged. No CR3 write, CR4 mutation, TLB invalidation, Ring 3 or process isolation is enabled.
 

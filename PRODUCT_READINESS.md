@@ -14,7 +14,7 @@ The previous **90% implementation checkpoint** is retained as historical context
 The current tree contains foundations for:
 
 - AWE loader and versioned boot information contract.
-- x86_64 paging, early identity mapping, CR3 activation and interrupt primitives.
+- x86_64 paging and early identity mapping, plus a fail-closed CR3/TLB activation precondition contract. No production CR3 write or TLB invalidation is enabled.
 - Per-process x86_64 address-space metadata and a four-level user page-table builder; currently verified through a test-only `TableMemory` backend, not the live frame allocator.
 - Process, scheduler, syscall, IPC, capability and security foundations.
 - PCI, ACPI, APIC/IOAPIC and VirtIO hardware contracts/execution primitives.
@@ -100,6 +100,8 @@ four-level PML4 → PDPT → PD → PT builder for validated 4 KiB user mappings
 The builder rejects writable+executable leaves, preserves the kernel half of
 the PML4, and is covered by host unit tests. The latest validated PR head
 passed 564 tests across 57 test binaries and all nine substantive CI workflows.
+
+Run 23 (2026-11-29) adds a fail-closed x86_64 CR3/TLB precondition contract. It requires the caller to provide the CPU's MAXPHYADDR and rejects PCID-enabled, no-flush and reserved-bit CR3 values. This is validation logic only: no CR3 write, TLB invalidation or process-root activation is wired into boot.
 
 This is **not yet process memory isolation**. The current `TableMemory`
 implementation is test-only; it is not wired to the physical frame allocator
