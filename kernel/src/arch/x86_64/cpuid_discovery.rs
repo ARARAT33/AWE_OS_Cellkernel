@@ -139,18 +139,12 @@ mod tests {
     #[test]
     fn typical_widths_parse_correctly() {
         // QEMU TCG reports 40 physical / 48 linear bits.
-        assert_eq!(
-            maxphyaddr_from_address_size_eax(0x0000_3028),
-            Ok(40)
-        );
+        assert_eq!(maxphyaddr_from_address_size_eax(0x0000_3028), Ok(40));
         assert_eq!(linear_address_bits_from_address_size_eax(0x0000_3028), 48);
         // A 36-bit physical width from older 64-bit CPUs.
         assert_eq!(maxphyaddr_from_address_size_eax(0x0000_3024), Ok(36));
         // A full four-level 52-bit width.
-        assert_eq!(
-            maxphyaddr_from_address_size_eax(0x0000_3034),
-            Ok(52)
-        );
+        assert_eq!(maxphyaddr_from_address_size_eax(0x0000_3034), Ok(52));
     }
 
     #[test]
@@ -199,7 +193,13 @@ mod tests {
         // The CR3 contract accepts 12..=52; discovery rejects below 32,
         // so every successful discovery result is contract-acceptable.
         let sizes = discover_address_sizes(0x8000_0008, 0x0000_3028).unwrap();
-        assert!(sizes.physical_address_bits >= crate::arch::x86_64::cr3_contract::MIN_PHYSICAL_ADDRESS_BITS);
-        assert!(sizes.physical_address_bits <= crate::arch::x86_64::cr3_contract::MAX_PHYSICAL_ADDRESS_BITS);
+        assert!(
+            sizes.physical_address_bits
+                >= crate::arch::x86_64::cr3_contract::MIN_PHYSICAL_ADDRESS_BITS
+        );
+        assert!(
+            sizes.physical_address_bits
+                <= crate::arch::x86_64::cr3_contract::MAX_PHYSICAL_ADDRESS_BITS
+        );
     }
 }
