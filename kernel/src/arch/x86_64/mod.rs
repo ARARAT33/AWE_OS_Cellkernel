@@ -2,6 +2,7 @@
 
 pub mod boot;
 pub mod cr3_contract;
+pub mod cpuid_discovery;
 pub mod entry;
 pub mod gdt;
 pub mod idt;
@@ -92,7 +93,7 @@ pub unsafe fn read_msr(msr: u32) -> u64 {
 #[inline(always)]
 pub unsafe fn write_msr(msr: u32, value: u64) {
     let low = value as u32;
-    let high = (value >> 32) as u32;
+    let high = (value >> 32) as u64;
     unsafe {
         core::arch::asm!("wrmsr", in("ecx") msr, in("eax") low, in("edx") high, options(nomem, nostack, preserves_flags));
     }
@@ -104,7 +105,6 @@ pub unsafe fn read_rflags() -> u64 {
     unsafe {
         core::arch::asm!("pushfq; pop {}", out(reg) value, options(nomem, preserves_flags));
     }
-    value
 }
 
 #[inline(always)]
