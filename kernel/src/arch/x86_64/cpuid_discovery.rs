@@ -132,9 +132,98 @@ pub fn discover_address_sizes_on_cpu() -> Result<AddressSizes, MaxPhysAddrError>
     discover_address_sizes(extended_max, raw_cpuid(CPUID_ADDRESS_SIZE_LEAF).0)
 }
 
+/// Stable short serial codes for discovery failures. The QEMU evidence
+/// probe prints these so CI logs fail with a greppable reason instead of
+/// an opaque numeric error.
+pub const fn error_code(error: MaxPhysAddrError) -> &'static str {
+    match error {
+        MaxPhysAddrError::ExtendedCpuIdUnsupported => "extended-cpuid-unsupported",
+        MaxPhysAddrError::ExtendedLeafMissing => "extended-leaf-missing",
+        MaxPhysAddrError::ZeroWidth => "zero-width",
+        MaxPhysAddrError::WidthBelowArchitecturalMinimum => "width-below-minimum",
+        MaxPhysAddrError::WidthBeyondFourLevelLimit => "width-beyond-limit",
+    }
+}
+
+#[cfg(all(
+    feature = "kernel-selftest",
+    target_arch = "x86_64",
+    target_os = "none"
+))]
+mod live_probe {
+    use super::{
+        discover_address_sizes_on_cpu, error_code, MAX_FOUR_LEVEL_PHYSICAL_ADDRESS_BITS,
+        MIN_ARCH_PHYSICAL_ADDRESS_BITS,
+    };
+    use crate::arch::x86_64::{serial_write_str, serial_write_u64};
+
+    /// QEMU evidence probe (kernel-selftest builds only, production boot is
+    /// unchanged): discover the CPU's real address widths with the live
+    /// CPUID instruction and prove that the discovered MAXPHYADDR falls
+    /// inside the CR3 contract's accepted range. This is a read-only CPUID
+    /// probe: no CR3 write, no CR4 mutation, no TLB invalidation, no Ring 3.
+    pub fn boot_cpuid_probe() {
+        let accepted = match discover_address_sizes_on_cpu() {
+            Ok(sizes) => {
+                serial_write_str("AWEOS: [cell:cpuid] phys=");
+                serial_write_u64(u64::from(sizes.physical_address_bits));
+                serial_write_str(" linear=");
+                serial_write_u64(u64::from(sizes.linear_address_bits));
+                serial_write_str("\n");
+                let parse_bounds = sizes.physical_address_bits >= MIN_ARCH_PHYSICAL_ADDRESS_BITS
+                    && sizes.physical_address_bits <= MAX_FOUR_LEVEL_PHYSICAL_ADDRESS_BITS;
+                let cr3_bounds =
+                    sizes.physical_address_bits >= crate::arch::x86_64::cr3_contract::MIN_PHYSICAL_ADDRESS_BITS
+                        && sizes.physical_address_bits
+                            <= crate::arch::x86_64::cr3_contract::MAX_PHYSICAL_ADDRESS_BITS;
+                parse_bounds && cr3_bounds
+            }
+            Err(error) => {
+                serial_write_str("AWEOS: [cell:cpuid] FAIL: ");
+                serial_write_str(error_code(error));
+                serial_write_str("\n");
+                false
+            }
+        };
+        if accepted {
+            serial_write_str("AWEOS: [cell:cpuid] probe result: PASS\n");
+        } else {
+            serial_write_str("AWEOS: [cell:cpuid] probe result: FAIL\n");
+        }
+    }
+}
+
+#[cfg(all(
+    feature = "kernel-selftest",
+    target_arch = "x86_64",
+    target_os = "none"
+))]
+pub use live_probe::boot_cpuid_probe;
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn failure_codes_are_stable_for_serial_reporting() {
+        assert_eq!(
+            error_code(MaxPhysAddrError::ExtendedCpuIdUnsupported),
+            "extended-cpuid-unsupported"
+        );
+        assert_eq!(
+            error_code(MaxPhysAddrError::ExtendedLeafMissing),
+            "extended-leaf-missing"
+        );
+        assert_eq!(error_code(MaxPhysAddrError::ZeroWidth), "zero-width");
+        assert_eq!(
+            error_code(MaxPhysAddrError::WidthBelowArchitecturalMinimum),
+            "width-below-minimum"
+        );
+        assert_eq!(
+            error_code(MaxPhysAddrError::WidthBeyondFourLevelLimit),
+            "width-beyond-limit"
+        );
+    }
 
     #[test]
     fn typical_widths_parse_correctly() {

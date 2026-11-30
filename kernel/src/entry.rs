@@ -102,6 +102,17 @@ pub fn kernel_entry(info: &BootInfo) -> KernelBootStatus {
     ))]
     crate::memory::table_arena::boot_kernel_root_probe(&mut frames);
 
+    // QEMU evidence probe (kernel-selftest builds only): discover the CPU's
+    // real address widths through the live CPUID instruction and prove the
+    // discovered MAXPHYADDR is accepted by the CR3 contract's width range.
+    // Read-only probe: no CR3 write, no CR4 mutation, no TLB invalidation.
+    #[cfg(all(
+        feature = "kernel-selftest",
+        target_arch = "x86_64",
+        target_os = "none"
+    ))]
+    crate::arch::x86_64::cpuid_discovery::boot_cpuid_probe();
+
     if frames.allocate().is_none() {
         return KernelBootStatus::NoUsableMemory;
     }
