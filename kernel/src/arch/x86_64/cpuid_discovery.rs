@@ -152,8 +152,8 @@ pub const fn error_code(error: MaxPhysAddrError) -> &'static str {
 ))]
 mod live_probe {
     use super::{
-        discover_address_sizes_on_cpu, error_code, MAX_FOUR_LEVEL_PHYSICAL_ADDRESS_BITS,
-        MIN_ARCH_PHYSICAL_ADDRESS_BITS,
+        MAX_FOUR_LEVEL_PHYSICAL_ADDRESS_BITS, MIN_ARCH_PHYSICAL_ADDRESS_BITS,
+        discover_address_sizes_on_cpu, error_code,
     };
     use crate::arch::x86_64::{serial_write_str, serial_write_u64};
 
@@ -172,10 +172,10 @@ mod live_probe {
                 serial_write_str("\n");
                 let parse_bounds = sizes.physical_address_bits >= MIN_ARCH_PHYSICAL_ADDRESS_BITS
                     && sizes.physical_address_bits <= MAX_FOUR_LEVEL_PHYSICAL_ADDRESS_BITS;
-                let cr3_bounds =
-                    sizes.physical_address_bits >= crate::arch::x86_64::cr3_contract::MIN_PHYSICAL_ADDRESS_BITS
-                        && sizes.physical_address_bits
-                            <= crate::arch::x86_64::cr3_contract::MAX_PHYSICAL_ADDRESS_BITS;
+                let cr3_bounds = sizes.physical_address_bits
+                    >= crate::arch::x86_64::cr3_contract::MIN_PHYSICAL_ADDRESS_BITS
+                    && sizes.physical_address_bits
+                        <= crate::arch::x86_64::cr3_contract::MAX_PHYSICAL_ADDRESS_BITS;
                 parse_bounds && cr3_bounds
             }
             Err(error) => {
