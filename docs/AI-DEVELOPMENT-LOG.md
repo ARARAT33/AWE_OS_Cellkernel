@@ -1,3 +1,13 @@
+## 2026-11-30 — Run 25: live CPUID MAXPHYADDR QEMU evidence probe
+
+- **Baseline:** continued from open PR #93 (Run 24), exact branch head `71658c00f176ffb639fdbb45788b43671f7b14a9`. New branch `feat/cpuid-live-probe-2026-11-30` created from that head; no force push, no branch deletion, no main-branch direct writes. PR #93 remains a draft pending exact-head CI, so no green result is asserted for it here.
+- **Priority taken:** PR #93's recorded next priority: wire `discover_address_sizes_on_cpu()` into the kernel-selftest boot probe with a serial tag so the QEMU self-test asserts a discovered MAXPHYADDR that satisfies the CR3 contract.
+- **Implemented:** `kernel/src/arch/x86_64/cpuid_discovery.rs` gains a stable `error_code` mapping for every `MaxPhysAddrError`, plus a feature-gated `boot_cpuid_probe()` that runs the live CPUID instruction, prints `AWEOS: [cell:cpuid] phys=<bits> linear=<bits>`, cross-checks the discovered MAXPHYADDR against both the parser bounds and the CR3 contract's accepted range, and fails closed with `[cell:cpuid] probe result: FAIL`. `kernel/src/entry.rs` calls the probe in kernel-selftest builds right after the kernel-half root probe, before any allocator or CR3 state.
+- **Test hardening:** `tests/product-core/src/lib.rs` now requires the exact serial markers `AWEOS: [cell:cpuid] phys=` and `AWEOS: [cell:cpuid] probe result: PASS` in the QEMU exception-injection self-test, so a skipped or failed discovery probe fails the integration test.
+- **Explicit non-claims:** the probe is read-only CPUID: no CR3 write, no CR4 mutation, no TLB invalidation, no Ring 3 change, no production boot-path change. The discovered width is not yet fed into an activation-gate caller. No live QEMU evidence is claimed from this run; CI validation on this branch head is pending.
+- **Changed files:** `kernel/src/arch/x86_64/cpuid_discovery.rs`, `kernel/src/entry.rs`, `tests/product-core/src/lib.rs`, `docs/AI-DEVELOPMENT-LOG.md`, and this dated run log.
+- **Next priorities:** once this branch's CI is green, merge it and PR #93 in dependency order; then lift the identity-image structural block so the CR3/TLB activation-gate caller can consume the discovered MAXPHYADDR, keeping the fail-closed contract.
+
 ## 2026-11-29 — Run 24: fail-closed CPUID MAXPHYADDR discovery
 
 - **Baseline:** `main` at merge commit `7ba310aa80ce465d4eb29bd14b07073d6d056f30` after merging validated PR #92 (Runs 22-23). New branch `feat/cpuid-maxphyaddr-discovery-2026-11-29`; no force push, no branch deletion, no main-branch direct writes.
