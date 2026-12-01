@@ -1,3 +1,15 @@
+## 2026-12-01 — Run 24: CPUID MAXPHYADDR discovery (fail-closed)
+
+- **Baseline:** `main` at merge commit `7ba310aa80ce465d4eb29bd14b07073d6d056f30` (PR #92, Run 23, merged 2026-11-29 with 16/16 green checks). No work was repeated; this run starts from the Run 23 "next priorities" list.
+- **Implemented (priority 1 of the Run 23 list):** new `kernel/src/arch/x86_64/cpuid.rs`. `detect_physical_address_bits()` checks the extended CPUID limit (leaf `0x80000000`) before reading leaf `0x80000008`, EAX[7:0]; `validate_detected_width(raw)` is a pure boundary validator (12..=52, zero rejected); `validate_root_against_detected_cpu(physical)` combines real discovery with `cr3_contract::validate_root_physical`. Non-x86_64 targets return `CpuIdError::Unsupported`; a CPU without the extended leaf returns `MissingPhysicalAddressLeaf`. No width is ever invented or defaulted.
+- **Tests:** eight unit tests: zero width, below-minimum and above-52-bit rejection, boundary acceptance (36, 12, 52), and on x86_64 hosts the real CPUID path must yield a contract-valid width or fail closed explicitly; the root gate must reject a bit-53 root and accept a 0x1000 frame on a real CPU.
+- **Changed files:** `kernel/src/arch/x86_64/cpuid.rs` (new), `kernel/src/arch/x86_64/mod.rs` (module registration), `PROJECT_STATUS.md`, `PRODUCT_READINESS.md`, `docs/AI-DEVELOPMENT-LOG.md`.
+- **Honest scope:** discovery is detection only. It is not wired into boot, no activation caller exists yet, and no CR3 write, CR4 mutation, TLB invalidation, Ring 3 or isolation change is included. The module fails closed everywhere it cannot know the width.
+- **Validation:** pending GitHub Actions on this PR head; results will be recorded before merge. The local environment has no Rust/QEMU toolchain.
+- **Unchanged non-claims:** higher-half execution, per-process root ownership/teardown, durable VirtIO block I/O, NIC-backed CellNet transport and the PR #83 branch-audit fix remain open (Run 23 priorities 2-6).
+- **Next priorities:** (1) record this PR's CI results and merge only green; (2) wire the discovered width into a future activation caller after the higher-half unlock; (3) durable VirtIO block read/write/flush with crash-recovery tests; (4) real NIC/UDP transport for CellNet; (5) validate the printf-based branch-audit fix in PR #83.
+
+---
 ## 2026-11-29 — Run 23: close CR3/TLB contract review gaps
 
 - **Baseline:** continued on open PR #92, branch `feat/cr3-contract-revival-2026-11-28`; exact validated code head `8a940112f3d49266217e6b42c729a6db5d9a292f`. `main` remains at `77ded5fcf3a9ba89ba8dc38a51c589589b376484`. The initial Run 23 commit exposed two formatting-only diffs; the rustfmt bot corrected them, and the final author commit was revalidated.

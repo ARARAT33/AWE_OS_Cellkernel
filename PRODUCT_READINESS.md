@@ -103,6 +103,8 @@ passed 564 tests across 57 test binaries and all nine substantive CI workflows.
 
 Run 23 (2026-11-29) adds a fail-closed x86_64 CR3/TLB precondition contract. It requires the caller to provide the CPU's MAXPHYADDR and rejects PCID-enabled, no-flush and reserved-bit CR3 values. This is validation logic only: no CR3 write, TLB invalidation or process-root activation is wired into boot.
 
+Run 24 (2026-12-01) adds the fail-closed CPUID MAXPHYADDR discovery primitive (`kernel/src/arch/x86_64/cpuid.rs`) that the CR3 contract requires its callers to supply. Discovery is detection only: it is not yet wired into boot, and no CR3 switch becomes possible because of it.
+
 This is **not yet process memory isolation**. The current `TableMemory`
 implementation is test-only; it is not wired to the physical frame allocator
 or a production physical-to-virtual mapping. CR3 switching between process
