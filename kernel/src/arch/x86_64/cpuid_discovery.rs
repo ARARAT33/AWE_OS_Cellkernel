@@ -108,9 +108,9 @@ pub const fn discover_address_sizes(
 /// instruction is available to every supported x86_64 boot target.
 #[inline(always)]
 pub fn raw_cpuid(leaf: u32) -> (u32, u32, u32, u32) {
-    // SAFETY: CPUID is guaranteed in x86_64 long mode and does not access
-    // memory or alter privileged CPU state.
-    let result = unsafe { core::arch::x86_64::__cpuid(leaf) };
+    // CPUID is guaranteed in x86_64 long mode and does not access memory
+    // or alter privileged CPU state.
+    let result = core::arch::x86_64::__cpuid(leaf);
     (result.eax, result.ebx, result.ecx, result.edx)
 }
 
