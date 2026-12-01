@@ -105,6 +105,7 @@ pub unsafe fn read_rflags() -> u64 {
     unsafe {
         core::arch::asm!("pushfq; pop {}", out(reg) value, options(nomem, preserves_flags));
     }
+    value
 }
 
 #[inline(always)]
