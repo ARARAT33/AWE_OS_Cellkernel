@@ -91,7 +91,10 @@ pub const fn discover_address_sizes(
     if extended_maximum_leaf_eax < CPUID_ADDRESS_SIZE_LEAF {
         return Err(MaxPhysAddrError::ExtendedLeafMissing);
     }
-    let physical_address_bits = maxphyaddr_from_address_size_eax(address_size_leaf_eax)?;
+    let physical_address_bits = match maxphyaddr_from_address_size_eax(address_size_leaf_eax) {
+        Ok(width) => width,
+        Err(error) => return Err(error),
+    };
     Ok(AddressSizes {
         physical_address_bits,
         linear_address_bits: linear_address_bits_from_address_size_eax(address_size_leaf_eax),
@@ -114,7 +117,7 @@ pub fn raw_cpuid(leaf: u32) -> (u32, u32, u32, u32) {
     unsafe {
         core::arch::asm!(
             "cpuid",
-            inlateout("eax") leaf, eax,
+            inlateout("eax") leaf => eax,
             lateout("ebx") ebx,
             lateout("ecx") ecx,
             lateout("edx") edx,
