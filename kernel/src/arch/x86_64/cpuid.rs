@@ -123,7 +123,10 @@ mod tests {
             validate_detected_width(MAX_PHYSICAL_ADDRESS_BITS + 1),
             Err(CpuIdError::InvalidWidth)
         );
-        assert_eq!(validate_detected_width(u8::MAX), Err(CpuIdError::InvalidWidth));
+        assert_eq!(
+            validate_detected_width(u8::MAX),
+            Err(CpuIdError::InvalidWidth)
+        );
     }
 
     #[test]
