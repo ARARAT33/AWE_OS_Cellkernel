@@ -103,28 +103,15 @@ pub const fn discover_address_sizes(
 
 /// Execute CPUID for `leaf` and return EAX, EBX, ECX and EDX.
 ///
-/// This is the only privileged-free hardware read in this module and is
-/// safe on any x86_64 CPU that supports CPUID, which the 64-bit long
-/// mode itself requires.
+/// The core intrinsic handles the x86_64 RBX/PIC register reservation
+/// correctly. Long mode requires CPUID support, so this read-only
+/// instruction is available to every supported x86_64 boot target.
 #[inline(always)]
 pub fn raw_cpuid(leaf: u32) -> (u32, u32, u32, u32) {
-    let eax: u32;
-    let ebx: u32;
-    let ecx: u32;
-    let edx: u32;
-    // SAFETY: CPUID is a serializing, read-only instruction with no
-    // memory or stack effect. Leaf 0x80000000 and 0x80000008 never fault.
-    unsafe {
-        core::arch::asm!(
-            "cpuid",
-            inlateout("eax") leaf => eax,
-            lateout("ebx") ebx,
-            lateout("ecx") ecx,
-            lateout("edx") edx,
-            options(nomem, nostack, preserves_flags)
-        );
-    }
-    (eax, ebx, ecx, edx)
+    // SAFETY: CPUID is guaranteed in x86_64 long mode and does not access
+    // memory or alter privileged CPU state.
+    let result = unsafe { core::arch::x86_64::__cpuid(leaf) };
+    (result.eax, result.ebx, result.ecx, result.edx)
 }
 
 /// Discover the CPU's address sizes with the real CPUID instruction.
