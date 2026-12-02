@@ -131,6 +131,21 @@ unsafe extern "C" {
 /// Run the exception/IST injection sequence. Called only from the kernel
 /// boot path in validation builds (see kernel/src/entry.rs).
 pub fn run() {
+    serial_write_str("AWEOS SELFTEST: cpu-id discovery\r\n");
+    match super::cpuid_contract::detect() {
+        Ok(width) => {
+            serial_write_str("AWEOS SELFTEST: cpuid phys-bits=");
+            super::serial_write_u64(width.physical_bits as u64);
+            serial_write_str(" virt-bits=");
+            super::serial_write_u64(width.virtual_bits as u64);
+            serial_write_str("\r\n");
+        }
+        Err(_) => {
+            fail("cpuid MAXPHYADDR discovery rejected this CPU");
+            return;
+        }
+    }
+
     serial_write_str("AWEOS SELFTEST: begin exception injection\r\n");
 
     ARMED_VECTOR.store(0, Ordering::SeqCst); // #DE

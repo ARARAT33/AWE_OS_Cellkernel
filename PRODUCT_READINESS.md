@@ -15,6 +15,7 @@ The current tree contains foundations for:
 
 - AWE loader and versioned boot information contract.
 - x86_64 paging and early identity mapping, plus a fail-closed CR3/TLB activation precondition contract. No production CR3 write or TLB invalidation is enabled.
+- Fail-closed CPUID MAXPHYADDR discovery (`cpuid_contract.rs`): extended-leaf probing, strict physical/virtual width validation with no clamping, and root validation delegated to the CR3 activation contract. Exercised by the QEMU kernel-selftest. Detection only: no CR3 write, no TLB invalidation, no Ring 3, no boot decision change.
 - Per-process x86_64 address-space metadata and a four-level user page-table builder; currently verified through a test-only `TableMemory` backend, not the live frame allocator.
 - Process, scheduler, syscall, IPC, capability and security foundations.
 - PCI, ACPI, APIC/IOAPIC and VirtIO hardware contracts/execution primitives.

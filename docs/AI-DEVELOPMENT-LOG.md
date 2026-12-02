@@ -1,3 +1,14 @@
+## 2026-12-02 — Run 24: safe CPUID MAXPHYADDR discovery
+
+- **Baseline:** main at the Run 23 merge 7ba310aa80ce465d4eb29bd14b07073d6d056f30 (PR #92 merged, 16/16 check-runs green on code head 8a940112). Work continued on a fresh branch from main; no force push, no branch deletion, no prior work removed.
+- **Implemented (Run 23 priority 1):** kernel/src/arch/x86_64/cpuid_contract.rs, the fail-closed discovery half of the CR3/TLB activation contract. detect() probes the extended CPUID range (leaf 0x80000000) before querying leaf 0x80000008; parse_maxphyaddr_eax validates EAX[7:0]/EAX[15:8] strictly (physical bits 32..=52, virtual bits 32..=48, physical <= virtual, 5-level/LA57 rejected, no clamping, no 52-bit fallback). PhysicalAddressWidth::validate_root delegates to cr3_contract::validate_root_physical so every future activation caller uses the same fail-closed root gate with the actually detected width.
+- **QEMU runtime evidence:** the kernel-selftest run() driver now performs discovery before exception injection and prints "AWEOS SELFTEST: cpuid phys-bits=N virt-bits=M"; discovery failure fails the self-test. Existing exception-injection, context-switch and NMI assertions are unchanged.
+- **Tests:** 13 new unit tests (typical QEMU/Intel/AMD reports, floor and four-level boundary rejection, LA57 rejection, width-inversion rejection, root delegation including a beyond-MAXPHYADDR root, host-CPU consistency).
+- **Changed files:** kernel/src/arch/x86_64/cpuid_contract.rs (new), kernel/src/arch/x86_64/mod.rs, kernel/src/arch/x86_64/selftest.rs, PROJECT_STATUS.md, PRODUCT_READINESS.md, docs/AI-DEVELOPMENT-LOG.md.
+- **Explicit non-claims:** no CR3 write, no CR4 mutation, no TLB invalidation, no boot-path decision change, no Ring 3. Discovery is a pure query; activation callers remain future work.
+- **Next priorities:** (2) QEMU-proven higher-half execution/stack/serial mapping; (3) production page-table frame ownership and teardown; (4) persistent VirtIO block read/write/flush and crash-recovery tests; (5) CellNet on a real NIC/UDP transport; (6) validate the branch-audit printf fix (draft PR #83).
+
+---
 ## 2026-11-29 — Run 23: close CR3/TLB contract review gaps
 
 - **Baseline:** continued on open PR #92, branch `feat/cr3-contract-revival-2026-11-28`; exact validated code head `8a940112f3d49266217e6b42c729a6db5d9a292f`. `main` remains at `77ded5fcf3a9ba89ba8dc38a51c589589b376484`. The initial Run 23 commit exposed two formatting-only diffs; the rustfmt bot corrected them, and the final author commit was revalidated.
