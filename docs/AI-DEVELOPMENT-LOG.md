@@ -1,3 +1,17 @@
+## 2026-12-02 — Run 27: enforce the x86_64 architectural MAXPHYADDR floor
+
+- **Baseline:** continued from `main` at merge commit `7ba310aa80ce465d4eb29bd14b07073d6d056f30` (PR #92 / Run 23). Main was not modified directly; work is isolated on branch `fix/cr3-maxphyaddr-minimum-2026-12-02`.
+- **Repository audit:** confirmed the 30-member Rust workspace and inspected the x86_64 CR3/TLB contract, CPUID discovery work, boot entry, linker layout and readiness records. The live image still executes from a lower-half identity mapping at 1 MiB; the kernel-half page-table builder remains unpublished and the CR3 activation predicate remains deliberately false.
+- **Defect found:** `MIN_PHYSICAL_ADDRESS_BITS` in `kernel/src/arch/x86_64/cr3_contract.rs` was 12. That is a page-offset/alignment-sized value, not a valid x86_64 MAXPHYADDR minimum. The CPUID discovery implementation on PRs #93/#94 already rejects widths below 32, so the shared CR3 contract was inconsistent and could accept an impossible caller-supplied width.
+- **Implemented:** changed the CR3 contract's minimum accepted x86_64 physical-address width to 32, retained the existing public constant name for compatibility, clarified its meaning, and added a boundary regression test: 31 bits is rejected and 32 bits is accepted for a valid 4 KiB-aligned root.
+- **Changed files:** `kernel/src/arch/x86_64/cr3_contract.rs`, `PROJECT_STATUS.md`, `PRODUCT_READINESS.md`, `docs/AI-DEVELOPMENT-LOG.md`.
+- **Validation:** no local Cargo/Rust/QEMU toolchain is available in this development path. The new code and regression test have **not** yet been executed locally. Exact-head GitHub Actions are required; no test pass is claimed.
+- **Open-PR/CI audit:** PR #94's latest observed head `f6586410c962c8d71ee1fea89a47a9063081f2e8` has successful runs for the current workflow families, including the live CPUID QEMU self-test. PR #95's latest head `eb26213624787ece160e3792e1dc714d619fcdc4` has `action_required` results (not successful validation); its earlier head failed formatting/compilation before follow-up fixes. PR #93 remains a draft dependency for #94. PRs #93/#94/#95 contain overlapping CPUID work and must be reconciled rather than merged independently without rebasing. The main-branch scheduled branch-audit workflow also needs its log reviewed because the prior audit was reported green despite shell interpolation errors; PR #83 remains open.
+- **Safety/non-claims:** no force-push, deletion, direct main write, merge, CR3/CR4 mutation, TLB operation, higher-half transition, Ring 3 or process-isolation change. This patch only tightens a pure validation boundary.
+- **Next priorities:** (1) run exact-head CI and fix any regressions; (2) reconcile CPUID branches so the parser, CR3 contract and tests all use the same 32..=52 range; (3) implement a separately validated higher-half load/entry/stack/exception/serial mapping before considering any CR3 activation; (4) continue with real VirtIO block I/O and NIC-backed CellNet only after the memory boundary is safe.
+
+---
+
 ## 2026-11-29 — Run 23: close CR3/TLB contract review gaps
 
 - **Baseline:** continued on open PR #92, branch `feat/cr3-contract-revival-2026-11-28`; exact validated code head `8a940112f3d49266217e6b42c729a6db5d9a292f`. `main` remains at `77ded5fcf3a9ba89ba8dc38a51c589589b376484`. The initial Run 23 commit exposed two formatting-only diffs; the rustfmt bot corrected them, and the final author commit was revalidated.
