@@ -2,7 +2,7 @@
 
 **Project track:** AWE development project #2  
 **Status:** Active development / preserved for continued work  
-**Date:** 2026-11-29  
+**Date:** 2026-12-02  
 **Primary branch:** `main`  
 **Preserved snapshot:** `archive/pre-restructure-2026-08-27`
 
@@ -26,6 +26,8 @@ The immediate focus is **engineering the bootable and testable AWE_OS core**, wi
 8. recovery, validation and release evidence
 
 ## Current implementation evidence (2026-11-29)
+
+- Run 27 (2026-12-02): tightened `kernel/src/arch/x86_64/cr3_contract.rs` so the supplied x86_64 MAXPHYADDR must be in the architectural `32..=52` range. The previous lower bound of 12 bits was inconsistent with the x86_64 architectural minimum and with the CPUID discovery parser already developed on PRs #93/#94. Added regression coverage for rejecting 31 and accepting 32. This is a validation-contract correction only; it does not activate CR3, alter CR4, invalidate TLBs, or enable Ring 3. Exact-head CI is pending; no test pass is claimed.
 
 - Run 23 (2026-11-29): addressed both P2 CR3/TLB review findings on PR #92. Root validation now requires CPU MAXPHYADDR from CPUID `0x80000008`, EAX[7:0]; the activation gate rejects PCIDE, no-flush and reserved CR3 encodings. Exact code head `8a940112f3d49266217e6b42c729a6db5d9a292f` passed 16/16 GitHub checks: 493 kernel tests, 4 kernel-bin tests, Clippy/format/workspace checks, UEFI loader, QEMU ISO smoke boot, exception-injection self-test, VirtIO PCI enumeration/RUNNING, multi-architecture images, Cloud Security/Release and all four installers. Both review threads are resolved; PR #92 remains open and unmerged. The readiness document now explicitly distinguishes the precondition contract from an actual CR3 switch. No CR3 write, CR4 mutation, TLB invalidation, Ring 3 or process isolation is enabled.
 
