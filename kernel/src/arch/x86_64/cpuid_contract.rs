@@ -123,7 +123,10 @@ pub const fn parse_maxphyaddr_eax(eax: u32) -> Result<PhysicalAddressWidth, Disc
     if physical_bits > virtual_bits {
         return Err(DiscoveryError::PhysicalExceedsVirtual);
     }
-    Ok(PhysicalAddressWidth { physical_bits, virtual_bits })
+    Ok(PhysicalAddressWidth {
+        physical_bits,
+        virtual_bits,
+    })
 }
 
 /// Detect the running CPU address widths, fail-closed.
@@ -184,7 +187,10 @@ mod tests {
 
     #[test]
     fn parse_rejects_zero_and_garbage() {
-        assert_eq!(parse_maxphyaddr_eax(0), Err(DiscoveryError::InvalidPhysicalBits));
+        assert_eq!(
+            parse_maxphyaddr_eax(0),
+            Err(DiscoveryError::InvalidPhysicalBits)
+        );
         assert_eq!(
             parse_maxphyaddr_eax(0xffff_ffff),
             Err(DiscoveryError::InvalidPhysicalBits)
