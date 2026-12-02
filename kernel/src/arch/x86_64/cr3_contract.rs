@@ -37,8 +37,11 @@ pub const CR3_PHYSICAL_MASK: u64 = 0x000f_ffff_ffff_f000;
 /// highest usable bit).
 pub const MAX_PHYSICAL_LIMIT: u64 = 1 << 52;
 
-/// Minimum accepted width for a page-table root address.
-pub const MIN_PHYSICAL_ADDRESS_BITS: u8 = 12;
+/// Architectural minimum physical-address width for x86_64.
+///
+/// This is the CPU-reported MAXPHYADDR floor, not the 12-bit page offset
+/// or the page-table root alignment. x86_64 CPUs report at least 32 bits.
+pub const MIN_PHYSICAL_ADDRESS_BITS: u8 = 32;
 
 /// Maximum physical-address width representable by this four-level CR3 mask.
 pub const MAX_PHYSICAL_ADDRESS_BITS: u8 = 52;
@@ -244,6 +247,15 @@ mod tests {
             validate_root_physical(0xffff_f000_0000_0000, 52),
             Err(RootValidationError::BeyondPhysicalAddressSpace)
         );
+    }
+
+    #[test]
+    fn x86_64_architectural_maxphyaddr_floor_is_enforced() {
+        assert_eq!(
+            validate_root_physical(0x1000, 31),
+            Err(RootValidationError::InvalidPhysicalAddressWidth)
+        );
+        assert_eq!(validate_root_physical(0x1000, 32), Ok(()));
     }
 
     #[test]
