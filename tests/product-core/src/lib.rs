@@ -1080,6 +1080,19 @@ mod product_core {
             final_log.contains("AWEOS: [cell:kernmap] probe result: PASS"),
             "the live supervisor-only kernel-half root probe did not pass:\n{final_log}"
         );
+
+        assert!(
+            final_log.contains("AWEOS: [cell:cpuid] phys="),
+            "the live CPUID MAXPHYADDR discovery probe produced no evidence line:\n{final_log}"
+        );
+        assert!(
+            final_log.contains("AWEOS: [cell:cpuid] probe result: PASS"),
+            "the live CPUID MAXPHYADDR discovery probe did not pass:\n{final_log}"
+        );
+        assert!(
+            final_log.contains("root-check=PASS"),
+            "the live CPUID probe did not validate a sample root with the discovered MAXPHYADDR:\n{final_log}"
+        );
         assert!(
             !final_log.contains("AWEOS SELFTEST: FAIL"),
             "selftest reported a validation failure:

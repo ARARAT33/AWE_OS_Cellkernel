@@ -15,6 +15,7 @@ The current tree contains foundations for:
 
 - AWE loader and versioned boot information contract.
 - x86_64 paging and early identity mapping, plus a fail-closed CR3/TLB activation precondition contract. No production CR3 write or TLB invalidation is enabled.
+- x86_64 CPUID MAXPHYADDR discovery from the extended-leaf range and leaf `0x80000008`, plus a `kernel-selftest` QEMU probe that passes the detected physical width into the shared CR3 root validator. The combined branch adds a required `root-check=PASS` serial assertion and checks that leaf `0x80000008` is supported before querying it. Exact code head `b6d408a74c3541d916920034262a5d419d68e783` passed 16/16 check-runs and 689/0 tests across 57 Rust test binaries, including the QEMU exception-injection self-test. This is detection/validation only, not CR3 activation.
 - Per-process x86_64 address-space metadata and a four-level user page-table builder; currently verified through a test-only `TableMemory` backend, not the live frame allocator.
 - Process, scheduler, syscall, IPC, capability and security foundations.
 - PCI, ACPI, APIC/IOAPIC and VirtIO hardware contracts/execution primitives.
@@ -102,6 +103,8 @@ the PML4, and is covered by host unit tests. The latest validated PR head
 passed 564 tests across 57 test binaries and all nine substantive CI workflows.
 
 Run 23 (2026-11-29) adds a fail-closed x86_64 CR3/TLB precondition contract. It requires the caller to provide the CPU's MAXPHYADDR and rejects PCID-enabled, no-flush and reserved-bit CR3 values. This is validation logic only: no CR3 write, TLB invalidation or process-root activation is wired into boot.
+
+Run 27 (2026-12-02) corrects the CR3 contract's x86_64 physical-address-width floor from 12 to the architectural minimum of 32 bits (maximum remains 52 for the current four-level CR3 mask). Regression cases reject 31 and accept 32. This remains pure validation logic; no CR3 write, TLB invalidation, higher-half transition or process isolation is enabled. Code-head validation on `51be4eca2060673267165b427f723b95ba5a5012` reported 680 passed / 0 failed across 57 test binaries; the remaining multi-architecture image workflow was still running at the time of this update.
 
 This is **not yet process memory isolation**. The current `TableMemory`
 implementation is test-only; it is not wired to the physical frame allocator
