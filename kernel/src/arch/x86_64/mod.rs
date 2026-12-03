@@ -1,6 +1,7 @@
 #![no_std]
 
 pub mod boot;
+pub mod cpuid_discovery;
 pub mod cr3_contract;
 pub mod entry;
 pub mod gdt;
