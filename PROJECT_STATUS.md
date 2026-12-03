@@ -2,7 +2,7 @@
 
 **Project track:** AWE development project #2  
 **Status:** Active development / preserved for continued work  
-**Date:** 2026-12-02  
+**Date:** 2026-12-03  
 **Primary branch:** `main`  
 **Preserved snapshot:** `archive/pre-restructure-2026-08-27`
 
@@ -25,7 +25,9 @@ The immediate focus is **engineering the bootable and testable AWE_OS core**, wi
 7. AYUI and first-party userspace
 8. recovery, validation and release evidence
 
-## Current implementation evidence (2026-11-29)
+## Current implementation evidence (updated 2026-12-03)
+
+- Run 28 candidate (2026-12-03): reconciles the live CPUID discovery/QEMU probe from PR #94 with the 32..=52 MAXPHYADDR floor from PR #96. The detected physical width is passed into the shared CR3 root validator; the QEMU self-test now requires a sample-root validation marker and a 52/48 physical/linear regression test. Exact-head CI is pending on the combined branch. This is still read-only validation: no CR3/CR4/TLB operation, higher-half activation or process isolation.
 
 - Run 27 (2026-12-02): tightened `kernel/src/arch/x86_64/cr3_contract.rs` so the supplied x86_64 MAXPHYADDR must be in the architectural `32..=52` range. The previous lower bound of 12 bits was inconsistent with the x86_64 architectural minimum and with the CPUID discovery parser already developed on PRs #93/#94. Added regression coverage for rejecting 31 and accepting 32. This is a validation-contract correction only; it does not activate CR3, alter CR4, invalidate TLBs, or enable Ring 3. On code head `51be4eca2060673267165b427f723b95ba5a5012`, workspace CI reported 680 passed / 0 failed across 57 test binaries; formatting, Clippy, Quality Gate, CI Pipeline, Cloud Security, bootable-image QEMU, VirtIO QEMU, CI diagnostics and installer workflows passed. The multi-architecture image workflow was still running at the time of this update.
 
@@ -90,7 +92,7 @@ Prioritize the next missing runtime boundary, not additional feature labels:
 2. Keep the current `TableArena` as a bounded self-test resource. Define a permanent, QEMU-proven direct-map window and allocator lifetime before retaining a production table-frame pool.
 3. Resolve the lower-half bootstrap identity-map conflict with user mappings by defining the kernel's permanent higher-half mapping strategy.
 4. Build each process root with supervisor-only kernel mappings preserved; define root/table ownership and teardown before activating a process address space.
-5. The fail-closed CR3-switch/TLB contract now exists on the main line as `kernel/src/arch/x86_64/cr3_contract.rs` (revived Run 22, pending CI). Implement the controlled switch only after the higher-half image unlock and per-process root ownership/teardown exist; add failure-path and QEMU isolation tests before any Ring 3 entry.
+5. The fail-closed CR3/TLB precondition contract is merged on `main` through PR #92 (Run 23; 16/16 checks passed on its exact validated head). The combined CPUID candidate adds live MAXPHYADDR discovery and sample-root validation, but its exact-head CI is pending. Do not activate CR3 until a QEMU-proven higher-half image maps the instruction stream, stack, IDT/IST, data and serial path, and per-process root ownership/teardown is defined.
 6. Connect checked user-copy to a verified physical-access backend and test mapped/unmapped, read-only, cross-page and fault cases in QEMU.
 7. Implement actual VirtIO block request/completion, read-after-write, flush and power-loss recovery tests.
 8. Connect the network contracts to a real NIC/UDP transport and test two independent nodes, reconnect and partition behavior.
