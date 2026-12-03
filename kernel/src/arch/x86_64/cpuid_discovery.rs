@@ -88,10 +88,7 @@ impl AddressSizes {
         &self,
         root: u64,
     ) -> Result<(), crate::arch::x86_64::cr3_contract::RootValidationError> {
-        crate::arch::x86_64::cr3_contract::validate_root_physical(
-            root,
-            self.physical_address_bits,
-        )
+        crate::arch::x86_64::cr3_contract::validate_root_physical(root, self.physical_address_bits)
     }
 }
 
