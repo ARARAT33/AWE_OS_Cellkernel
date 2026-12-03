@@ -1,3 +1,16 @@
+## 2026-12-03 — Run 28: reconcile CPUID discovery with the CR3 root contract
+
+- **Baseline:** audited `main` at `7ba310aa80ce465d4eb29bd14b07073d6d056f30`, the open CPUID/CR3 PRs, exact-head workflow results, the x86_64 boot entry, linker layout, page-table builder, project status and readiness gates. The current boot image is still linked at 1 MiB and executes under a supervisor-only 1 GiB identity map; the higher-half builder remains unpublished.
+- **Branch strategy:** created `feat/cpuid-live-discovery-reconciled-2026-12-03` from the exact tested PR #96 head `9daa4e41531f32a1b2e35392ba6c425f59cf190e`, preserving its 32..=52 MAXPHYADDR floor correction. Ported the live CPUID discovery and QEMU self-test integration from PR #94 rather than introducing a second CPUID module.
+- **Implementation:** `AddressSizes::validate_root` now passes the detected physical-address width into the shared `cr3_contract::validate_root_physical` gate. The QEMU self-test prints `root-check=PASS` only when a sample aligned root passes that same gate; the product-core QEMU test requires this marker. No CR3 write, CR4 mutation, TLB invalidation, higher-half transition or Ring 3 entry is added.
+- **Regression coverage:** added an end-to-end parser/contract test for a valid 52-bit physical / 48-bit linear report (`0x3034`), including acceptance of a root below 2^52 and rejection of a root at 2^52. Physical and linear widths are intentionally validated independently; MAXPHYADDR is not required to be less than or equal to linear width.
+- **PR/CI audit:** PR #94 exact head `f6586410c962c8d71ee1fea89a47a9063081f2e8` had 16/16 successful check-runs; PR #96 exact head `9daa4e41531f32a1b2e35392ba6c425f59cf190e` had 9/9 substantive workflow families successful. PR #97 duplicates the CPUID implementation and contains a contradictory 52/48 boundary assertion versus a `physical_bits > virtual_bits` rejection, plus manual EBX inline assembly previously rejected by CI. A review comment was added to PR #97; its latest observed workflows were `action_required` with no jobs, not test passes.
+- **Validation:** the combined branch is new, so exact-head GitHub Actions validation is pending. This automation environment has Git but no Cargo, rustc or QEMU binaries; no local Rust build or runtime result is claimed. Prior PR #94/#96 green results are not treated as validation of this combined head.
+- **Changed files:** `kernel/src/arch/x86_64/cpuid_discovery.rs`, `kernel/src/arch/x86_64/mod.rs`, `kernel/src/entry.rs`, `tests/product-core/src/lib.rs`, `PROJECT_STATUS.md`, `PRODUCT_READINESS.md`, and `docs/AI-DEVELOPMENT-LOG.md`.
+- **Next priorities:** run exact-head CI and QEMU self-test; then design the higher-half ELF VMA/LMA layout and bootstrap mapping for kernel text, read-only data, writable/NX data, stack, IDT/IST and serial output. Keep CR3 activation disabled until every post-switch instruction/data/stack/exception path is proven mapped and rollback/teardown semantics are tested.
+
+---
+
 ## 2026-12-02 — Run 27: enforce the x86_64 architectural MAXPHYADDR floor
 
 - **Baseline:** continued from `main` at merge commit `7ba310aa80ce465d4eb29bd14b07073d6d056f30` (PR #92 / Run 23). Main was not modified directly; work is isolated on branch `fix/cr3-maxphyaddr-minimum-2026-12-02`.
@@ -10,6 +23,57 @@
 - **Open-PR/CI audit:** PR #94's latest observed head `f6586410c962c8d71ee1fea89a47a9063081f2e8` has successful runs for the current workflow families, including the live CPUID QEMU self-test. PR #95's latest head `eb26213624787ece160e3792e1dc714d619fcdc4` has `action_required` results (not successful validation); its earlier head failed formatting/compilation before follow-up fixes. PR #93 remains a draft dependency for #94. PRs #93/#94/#95 contain overlapping CPUID work and must be reconciled rather than merged independently without rebasing. The main-branch scheduled branch-audit workflow also needs its log reviewed because the prior audit was reported green despite shell interpolation errors; PR #83 remains open.
 - **Safety/non-claims:** no force-push, deletion, direct main write, merge, CR3/CR4 mutation, TLB operation, higher-half transition, Ring 3 or process-isolation change. This patch only tightens a pure validation boundary.
 - **Next priorities:** (1) run exact-head CI and fix any regressions; (2) reconcile CPUID branches so the parser, CR3 contract and tests all use the same 32..=52 range; (3) implement a separately validated higher-half load/entry/stack/exception/serial mapping before considering any CR3 activation; (4) continue with real VirtIO block I/O and NIC-backed CellNet only after the memory boundary is safe.
+
+---
+
+
+
+---
+
+## 2026-12-01 — Run 26: CPUID probe compile repair, QEMU validation, and repository audit
+
+- **Baseline and safety:** continued from draft PR #94, based on PR #93. No writes were made to `main`; no branches or commits were deleted; no force-push or merge was performed. PR #93 and PR #94 remain open and draft.
+- **Repository audit:** the workspace manifest contains 30 members. The kernel tree contains 159 Rust source files. The x86_64 boot image is still linked at physical/identity address 1 MiB; the boot stub establishes a supervisor-only 1 GiB identity map before entering Rust. The kernel entry validates BootInfo and the memory map, enforces the bounded direct-map precondition, reserves boot-owned ranges, and only runs the table-pool, unpublished kernel-root, and CPUID probes in the `kernel-selftest` configuration.
+- **Architecture findings (code-backed, not readiness percentages):**
+  - Memory: the higher-half region contract, supervisor-only kernel-half page-table builder, physical table pool, and QEMU table/root construction probes exist. The root is deliberately never installed in CR3. `cr3_contract` explains why: the currently executing image, stack, and serial path remain in the identity-mapped user half. There is no production per-process address-space switch, TLB shootdown, Ring 3 isolation, or live user-memory backend.
+  - Cells/services: lifecycle, process ownership, IPC, capability and service contracts exist, but these do not yet prove independent per-cell address spaces or fault containment at hardware isolation boundaries.
+  - Networking: `netd` has bounded interface/socket/firewall state; `cellnetd` has peer/session/discovery/remote-IPC logic over a caller-supplied datagram transport. No NIC-backed multi-node CellNet runtime was demonstrated in this run.
+  - Storage: `storaged` explicitly describes itself as metadata/cache only and does not perform device I/O or durable filesystem writes. The test named `persistent_storage_runtime_round_trip_and_recovery` uses an in-memory `RamBlockDevice` plus an in-memory VFS journal; it is not power-loss or physical-disk persistence evidence.
+  - AYUI and other userspace crates exist, but this audit found no QEMU evidence for a real display/GPU/input driver path. ARM64 and RISC-V boot crates/build artifacts are not runtime-port validation.
+- **Compile defects found and fixed on both PR branches:**
+  - Restored the missing `value` return in `read_rflags() -> u64`.
+  - Corrected CPUID inline-assembly operand syntax, replacing the invalid comma form with Rust's `inlateout(... ) input => output` form.
+  - Replaced `?` in a `const fn` with explicit `match`/early return because const-try is not stable on the pinned toolchain.
+  - GitHub CI then exposed LLVM's x86_64 `rbx` reservation. Replaced the manual CPUID asm with `core::arch::x86_64::__cpuid`, which handles the register constraint correctly, and removed the now-unnecessary `unsafe` block reported by Clippy.
+- **Files changed:** `kernel/src/arch/x86_64/mod.rs` and `kernel/src/arch/x86_64/cpuid_discovery.rs` on both `feat/cpuid-maxphyaddr-discovery-2026-11-29` (PR #93) and `feat/cpuid-live-probe-2026-11-30` (PR #94); this log was updated on the PR #94 branch.
+- **Exact-head validation:**
+  - PR #94 head `0ca5bf11d99674cae6bc34a8abb2d1c9f14b19e6`: **16/16 GitHub check-runs successful**. Workspace formatting/check/tests/Clippy, Cloud Security/Release, CI diagnostics, installer builds, multi-architecture image builds, bootable ISO QEMU smoke test, exception-injection QEMU self-test, and VirtIO QEMU boot all passed. The exception-injection self-test also requires the live `[cell:cpuid]` PASS marker, so its success validates that the CPUID probe ran in QEMU.
+  - PR #93 head `bb9b1c95784635fe4033f5a210563dc74eea85b6`: 14/16 check-runs successful at log time; VirtIO and multi-architecture jobs were still running. PR #94 contains the same CPUID implementation plus the live boot integration and has the complete 16/16 pass result.
+  - The local automation container has no Cargo/Rust/QEMU toolchain, so no local build is claimed; the validation above is from the exact-head GitHub Actions runs.
+- **CI audit finding:** the scheduled Safe branch integration audit on `main` (run [#46560597697](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/46560597697)) reported `success`, but its raw log still shows Bash command-substitution errors (`main: command not found` and branch names treated as commands). Draft PR #83 already contains the `printf`/safe command-substitution repair and its exact head `01c5c9f0a94c7c5a85c971bd58aa5d5e0c2f5653` has 16/16 checks successful. PR #83 was updated with the latest false-green evidence; it remains unmerged because the scheduled workflow has not yet run from the corrected default branch. Repository auto-merge is disabled.
+- **Unresolved / next priorities:** finish PR #93's two remaining checks, then review the dependency order (#93 before #94). Keep all PRs unmerged until their exact heads are green. After the CPUID probe is merged, the next kernel milestone is a separately tested higher-half load/entry transition: code, stack, exception paths and serial/MMIO access must all remain valid under the new root before the CR3 activation gate can ever be lifted. Keep storage persistence, NIC networking, hardware UI and ARM64/RISC-V runtime claims explicitly incomplete.
+
+## 2026-11-30 — Run 25: live CPUID MAXPHYADDR QEMU evidence probe
+
+- **Baseline:** continued from open PR #93 (Run 24), exact branch head `71658c00f176ffb639fdbb45788b43671f7b14a9`. New branch `feat/cpuid-live-probe-2026-11-30` created from that head; no force push, no branch deletion, no main-branch direct writes. PR #93 remains a draft pending exact-head CI, so no green result is asserted for it here.
+- **Priority taken:** PR #93's recorded next priority: wire `discover_address_sizes_on_cpu()` into the kernel-selftest boot probe with a serial tag so the QEMU self-test asserts a discovered MAXPHYADDR that satisfies the CR3 contract.
+- **Implemented:** `kernel/src/arch/x86_64/cpuid_discovery.rs` gains a stable `error_code` mapping for every `MaxPhysAddrError`, plus a feature-gated `boot_cpuid_probe()` that runs the live CPUID instruction, prints `AWEOS: [cell:cpuid] phys=<bits> linear=<bits>`, cross-checks the discovered MAXPHYADDR against both the parser bounds and the CR3 contract's accepted range, and fails closed with `[cell:cpuid] probe result: FAIL`. `kernel/src/entry.rs` calls the probe in kernel-selftest builds right after the kernel-half root probe, before any allocator or CR3 state.
+- **Test hardening:** `tests/product-core/src/lib.rs` now requires the exact serial markers `AWEOS: [cell:cpuid] phys=` and `AWEOS: [cell:cpuid] probe result: PASS` in the QEMU exception-injection self-test, so a skipped or failed discovery probe fails the integration test.
+- **Explicit non-claims:** the probe is read-only CPUID: no CR3 write, no CR4 mutation, no TLB invalidation, no Ring 3 change, no production boot-path change. The discovered width is not yet fed into an activation-gate caller. No live QEMU evidence is claimed from this run; CI validation on this branch head is pending.
+- **Changed files:** `kernel/src/arch/x86_64/cpuid_discovery.rs`, `kernel/src/entry.rs`, `tests/product-core/src/lib.rs`, `docs/AI-DEVELOPMENT-LOG.md`, and this dated run log.
+- **Next priorities:** once this branch's CI is green, merge it and PR #93 in dependency order; then lift the identity-image structural block so the CR3/TLB activation-gate caller can consume the discovered MAXPHYADDR, keeping the fail-closed contract.
+
+## 2026-11-29 — Run 24: fail-closed CPUID MAXPHYADDR discovery
+
+- **Baseline:** `main` at merge commit `7ba310aa80ce465d4eb29bd14b07073d6d056f30` after merging validated PR #92 (Runs 22-23). New branch `feat/cpuid-maxphyaddr-discovery-2026-11-29`; no force push, no branch deletion, no main-branch direct writes.
+- **Priority taken:** PR #92's recorded non-claim stated that no CPUID discovery routine is wired into the kernel and every future activation caller must supply the detected MAXPHYADDR. This run removes that gap's first half.
+- **Implemented:** new `kernel/src/arch/x86_64/cpuid_discovery.rs`. A pure, host-testable `discover_address_sizes(extended_maximum_leaf_eax, address_size_leaf_eax)` parses CPUID leaf `0x80000008` EAX[7:0] (MAXPHYADDR) and EAX[15:8] (linear width) and fails closed with `ExtendedLeafMissing`, `ZeroWidth`, `WidthBelowArchitecturalMinimum` (below 32) or `WidthBeyondFourLevelLimit` (above 52). A `raw_cpuid` wrapper exposes the real instruction for bare-metal callers, and `discover_address_sizes_on_cpu` performs live discovery. Module registered in `kernel/src/arch/x86_64/mod.rs`.
+- **Tests:** six unit tests cover QEMU-typical 40/48 widths, 36- and 52-bit widths, zero and sub-32 rejection, beyond-52 rejection, missing-extended-leaf rejection with no fallback width, and that every successful discovery result satisfies the CR3 contract's accepted-width range.
+- **Explicit non-claims:** the discovery routine is not yet called from the boot path or the QEMU probes, so no live CPUID evidence is claimed. No CR3 write, CR4 mutation, TLB invalidation or Ring 3 change. CI results on this branch head are pending; no green result is asserted from this run.
+- **Changed files:** `kernel/src/arch/x86_64/cpuid_discovery.rs` (new), `kernel/src/arch/x86_64/mod.rs`, `docs/AI-DEVELOPMENT-LOG.md`.
+- **Next priorities:** wire `discover_address_sizes_on_cpu()` into the kernel-selftest boot probe (serial tag, e.g. `[cell:cpuid]`) so the QEMU self-test asserts a discovered MAXPHYADDR that satisfies the CR3 contract; then feed the discovered width into a future activation-gate caller once the identity-image structural block is lifted.
+
+
 
 ---
 
