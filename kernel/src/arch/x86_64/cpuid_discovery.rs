@@ -128,12 +128,29 @@ pub fn raw_cpuid(leaf: u32) -> (u32, u32, u32, u32) {
     (result.eax, result.ebx, result.ecx, result.edx)
 }
 
+/// Query address-size CPUID leaves in a fail-closed order.
+///
+/// The address-size leaf is never queried unless the extended maximum-leaf
+/// response explicitly advertises it. The closure makes that ordering
+/// testable without executing CPUID on the host.
+fn discover_address_sizes_with<F>(mut read_eax: F) -> Result<AddressSizes, MaxPhysAddrError>
+where
+    F: FnMut(u32) -> u32,
+{
+    let extended_max = read_eax(CPUID_EXTENDED_MAXIMUM_LEAF);
+    if extended_max < CPUID_ADDRESS_SIZE_LEAF {
+        return Err(MaxPhysAddrError::ExtendedLeafMissing);
+    }
+    let address_size_eax = read_eax(CPUID_ADDRESS_SIZE_LEAF);
+    discover_address_sizes(extended_max, address_size_eax)
+}
+
 /// Discover the CPU's address sizes with the real CPUID instruction.
 ///
-/// Returns the same fail-closed errors as `discover_address_sizes`.
+/// Leaf 0x80000008 is queried only after leaf 0x80000000 confirms that it is
+/// supported. Returns fail-closed errors; there is no fallback width.
 pub fn discover_address_sizes_on_cpu() -> Result<AddressSizes, MaxPhysAddrError> {
-    let (extended_max, _ebx, _ecx, _edx) = raw_cpuid(CPUID_EXTENDED_MAXIMUM_LEAF);
-    discover_address_sizes(extended_max, raw_cpuid(CPUID_ADDRESS_SIZE_LEAF).0)
+    discover_address_sizes_with(|leaf| raw_cpuid(leaf).0)
 }
 
 /// Stable short serial codes for discovery failures. The QEMU evidence
@@ -275,6 +292,21 @@ mod tests {
         );
         // Exactly 0x80000008 is sufficient.
         assert!(discover_address_sizes(0x8000_0008, 0x0000_3028).is_ok());
+    }
+
+    #[test]
+    fn unsupported_address_size_leaf_is_never_queried() {
+        let mut address_leaf_queried = false;
+        let result = discover_address_sizes_with(|leaf| match leaf {
+            CPUID_EXTENDED_MAXIMUM_LEAF => 0x8000_0007,
+            CPUID_ADDRESS_SIZE_LEAF => {
+                address_leaf_queried = true;
+                0x0000_3028
+            }
+            _ => 0,
+        });
+        assert_eq!(result, Err(MaxPhysAddrError::ExtendedLeafMissing));
+        assert!(!address_leaf_queried);
     }
 
     #[test]
