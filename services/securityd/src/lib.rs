@@ -204,8 +204,7 @@ impl SecurityDaemon {
     ) -> bool {
         for token in self.tokens.iter().flatten() {
             if token.token_id == token_id && token.subject_pid == subject_pid {
-                return self.token_signature_valid(token)
-                    && token.is_valid_at(now, required_cap);
+                return self.token_signature_valid(token) && token.is_valid_at(now, required_cap);
             }
         }
         false
