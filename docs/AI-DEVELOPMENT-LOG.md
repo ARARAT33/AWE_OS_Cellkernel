@@ -1,3 +1,15 @@
+## 2026-12-04 — Run 33: merge the securityd HMAC hardening after full CI validation
+
+- **Baseline:** resumed from main at 8120147ff786b4f914714e921450c2164926caeb with open PR #100 (fix/securityd-token-hmac-verification-2026-12-04) carrying Runs 31-32 securityd work. Re-verified the repository state before any write.
+- **PR validation on exact head f6ec4319f86081cb801e01e76263ba7c99e50a92:** all 17 substantive check-runs reported success: Rust workspace, Workspace Build & Validation, Clippy with PR diagnostics, cargo failure diagnostics, rustfmt, UEFI loader, build-and-smoke-test-image, exception-injection-selftest, virtio-block-contract-and-qemu, Build Multi-Arch Boot Images, cloud-security, cloud-release-contract, all four AOSIN installer jobs, and the read-only branch-audit validate job. The integrate job was skipped by design on the pull_request event.
+- **Merge:** PR #100 marked ready for review and merged into main with merge method merge and expectedHeadSha f6ec4319f86081cb801e01e76263ba7c99e50a92. Main is now at merge commit 33037b50f7242ebd0579c9f1eb7c0be43c18bdde. No force push, no branch deletion, no commit rewrite.
+- **Merged content:** securityd capability tokens now require a reconstructed-payload HMAC verification with constant-time tag comparison before authorization; TTLs outside the u32 signed range, expiry overflow, token-ID exhaustion and key-ID exhaustion are rejected without partial state; the zero-secret Default was removed and the constructor documents the trusted-RNG requirement; regression tests cover tampered claims, tampered tags, and both overflow boundaries.
+- **Honest limits:** this remains a software security service. There is no hardware TPM binding, no secure-boot signature verification (the bootloader manifest gate still checks only FLAG_SIGNED), and no local Cargo/QEMU run was possible in this environment; all validation evidence is from GitHub Actions on the exact code head.
+- **Changed files in this run:** docs/AI-DEVELOPMENT-LOG.md (this entry). PR #100 itself brought services/securityd/src/lib.rs and the Runs 31-32 log entries to main.
+- **Next priorities:** verify the post-merge main-head workflow results for 33037b5; then implement boot-image signature verification with an explicit trust-root format and tests, followed by verified user-copy/process address-space activation contracts, durable VirtIO block request/completion/flush I/O, and a NIC-backed multi-node CellNet transport.
+
+---
+
 ## 2026-12-04 — Run 32: harden securityd key-ID exhaustion and audit current CI
 
 - **Baseline:** resumed the existing securityd hardening PR from main at `8120147ff786b4f914714e921450c2164926caeb`. Audited the recursive repository tree (485 paths), the 30-member Rust workspace, all 11 workflow definitions, the current project/readiness documents, latest main-head workflow results, and the open PR #100.
