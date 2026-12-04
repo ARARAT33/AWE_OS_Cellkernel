@@ -101,19 +101,20 @@ impl SecurityDaemon {
     }
 
     pub fn store_key(&mut self, owner_pid: u32, key_data: [u8; 32]) -> Result<u32, &'static str> {
+        let Some(index) = self.keys.iter().position(Option::is_none) else {
+            return Err("Vault key capacity reached");
+        };
+
         let kid = self.key_counter;
-        for slot in self.keys.iter_mut() {
-            if slot.is_none() {
-                *slot = Some(VaultKey {
-                    key_id: kid,
-                    owner_pid,
-                    key_data,
-                });
-                self.key_counter += 1;
-                return Ok(kid);
-            }
-        }
-        Err("Vault key capacity reached")
+        let next_key_counter = kid.checked_add(1).ok_or("Vault key ID exhausted")?;
+
+        self.keys[index] = Some(VaultKey {
+            key_id: kid,
+            owner_pid,
+            key_data,
+        });
+        self.key_counter = next_key_counter;
+        Ok(kid)
     }
 
     pub fn get_key(&self, key_id: u32, requester_pid: u32) -> Result<[u8; 32], &'static str> {
@@ -270,5 +271,18 @@ mod tests {
         sec.token_counter = u64::MAX;
         assert!(sec.issue_token(1, 1, 0, 1).is_err());
         assert!(sec.tokens.iter().all(Option::is_none));
+    }
+
+    #[test]
+    fn key_issuance_rejects_identifier_overflow_without_storing_a_key() {
+        let mut sec = SecurityDaemon::new([0xA5; 16]);
+        sec.key_counter = u32::MAX;
+
+        assert_eq!(
+            sec.store_key(7, [0xCC; 32]),
+            Err("Vault key ID exhausted")
+        );
+        assert!(sec.keys.iter().all(Option::is_none));
+        assert_eq!(sec.key_counter, u32::MAX);
     }
 }
