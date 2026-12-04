@@ -1,3 +1,22 @@
+## 2026-12-04 — Run 30: make the branch audit fail visibly and testable
+
+- **Baseline:** audited main at 1091107c07b1d3fe1c17bf1e54957167efc1dd6e, the latest commits, all visible branches, open pull requests, current status/readiness documents, the x86_64 CR3 contract, higher-half page-table builder, linker layout, and the latest Actions runs.
+- **Repository shape:** the default branch is main; the Rust workspace declares 30 members. The recursive repository tree contains 483 paths. The project remains an active development OS, not a finished daily-driver product.
+- **CI evidence:** the main-head Quality Gate, CI Pipeline, Bootable Image Pipeline, VirtIO Runtime, Cloud Security Gate, Multi-Architecture Images, and installer workflow runs all completed successfully on commit 1091107. Safe branch integration audit run 47314495828 (run #43) also reported success, but its raw job log still contains main: command not found and many branch names reported as No such file or directory. This is a false-green audit: the scheduled workflow on main still uses the old inline backtick-bearing echo commands.
+- **Open-PR review:** PR #83 contains the earlier printf fix and has 16/16 check-runs successful on its head, but remains draft and is not mergeable against the current main history; the scheduled workflow has not executed the corrected version. PRs #55 and #64 have existing comments documenting that their work is superseded by changes already on main; their branches remain preserved.
+- **Kernel audit:** the image is still linked at 1 MiB and the active bootstrap path is a lower-half identity map. The kernel-half page-table builder is a validation/building layer, not an active mapper. identity_image_can_activate_kernel_half_root() remains const false. A repository code search finds only the public write_cr3 definition and no call site. No CR3 activation, TLB invalidation, higher-half transition, Ring 3 or production process isolation is enabled. Do not enable CR3 switching until the instruction stream, stack, IDT/IST and device windows are mapped and verified in QEMU.
+- **Implemented on fix/branch-audit-regression-tests-2026-12-04:**
+  - Extracted the scheduled audit into scripts/branch-integration-audit.sh so the exact production logic can be tested independently.
+  - Kept branch/default-branch/PR names as data with fixed printf format strings; captured both paginated branch API output and jq PR rows before iteration so command failures propagate under set -euo pipefail.
+  - Added scripts/test-branch-integration-audit.sh with a fake gh client. It checks slash/backtick/percent branch names, empty branch lists, the no-auto-merge policy, and failure propagation from the paginated branch request.
+  - Split the workflow into a read-only pull_request validation job and a scheduled/workflow_dispatch integration job with write permissions. Pull-request runs cannot reach the auto-merge job.
+- **Changed files:** .github/workflows/branch-integration.yml; scripts/branch-integration-audit.sh; scripts/test-branch-integration-audit.sh; docs/AI-DEVELOPMENT-LOG.md.
+- **Local validation:** bash -n passed for both scripts; the regression harness passed in the local shell. The container has Git but no Cargo, rustc, QEMU or ShellCheck; cloning the public repository was blocked by DNS, so no local Rust/kernel build was attempted. GitHub Actions on the new PR head is the required next validation.
+- **Kernel scope:** this run changes CI tooling only. It adds no kernel, storage, networking, security or userspace runtime capability.
+- **Next priorities:** require the PR-triggered read-only branch-audit regression job and the normal workspace/boot/security checks to pass; after merge, inspect the next scheduled audit log for zero command-substitution errors. Then resume the kernel memory milestone: design the higher-half ELF VMA/LMA and bootstrap mappings for text, read-only data, writable/NX data, stack, IDT/IST and serial/MMIO before any CR3 activation work.
+
+---
+
 ## 2026-12-03 — Run 28: reconcile CPUID discovery with the CR3 root contract
 
 - **Baseline:** audited `main` at `7ba310aa80ce465d4eb29bd14b07073d6d056f30`, the open CPUID/CR3 PRs, exact-head workflow results, the x86_64 boot entry, linker layout, page-table builder, project status and readiness gates. The current boot image is still linked at 1 MiB and executes under a supervisor-only 1 GiB identity map; the higher-half builder remains unpublished.
