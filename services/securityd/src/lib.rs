@@ -278,10 +278,7 @@ mod tests {
         let mut sec = SecurityDaemon::new([0xA5; 16]);
         sec.key_counter = u32::MAX;
 
-        assert_eq!(
-            sec.store_key(7, [0xCC; 32]),
-            Err("Vault key ID exhausted")
-        );
+        assert_eq!(sec.store_key(7, [0xCC; 32]), Err("Vault key ID exhausted"));
         assert!(sec.keys.iter().all(Option::is_none));
         assert_eq!(sec.key_counter, u32::MAX);
     }
