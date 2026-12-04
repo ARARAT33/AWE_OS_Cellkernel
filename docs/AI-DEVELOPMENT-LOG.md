@@ -1,3 +1,35 @@
+## 2026-12-04 — Run 32: harden securityd key-ID exhaustion and audit current CI
+
+- **Baseline:** resumed the existing securityd hardening PR from main at `8120147ff786b4f914714e921450c2164926caeb`. Audited the recursive repository tree (485 paths), the 30-member Rust workspace, all 11 workflow definitions, the current project/readiness documents, latest main-head workflow results, and the open PR #100.
+- **Repository map:** the active workspace is split across the boot protocol/loader, `kernel`, `kernel-bin`, system-service crates (including `cellnetd`, `storaged`, `securityd`, `initd`, `netd`, and `ayui`), first-party apps, tools, and product-core tests. Kernel foundations include x86_64 entry/GDT/IDT/IST/interrupt/timer code, CPUID address-width discovery, CR3 precondition contracts, frame allocation and boot reservations, page-table builders, kernel/user address-space contracts, scheduler, IPC and syscall modules.
+- **Evidence-based subsystem limits:** the current main documentation correctly does not claim production CR3 activation, TLB shootdown, Ring 3 or process isolation. CellNet is a fixed-capacity authenticated/encrypted protocol state-machine layer but explicitly transport-neutral (no socket/NIC data path). Storage has block/GPT/VFS/journal contracts and tests, but QEMU VirtIO boot/transport evidence does not yet prove durable block I/O, flush or crash recovery. Multi-architecture image builds are not ARM64/RISC-V runtime validation.
+- **Main CI baseline:** the eight push-triggered workflow families associated with main head `8120147ff786b4f914714e921450c2164926caeb` reported success: CI Pipeline, Multi-Architecture Images, VirtIO Runtime, AOSIN Installers, Cloud Security Gate, Quality Gate, Bootable Image Pipeline and rustfmt-fix. This is baseline evidence for main, not validation of the open PR.
+- **PR #100 CI diagnosis:** the earlier PR head `7fadbab5b43c6c6fe3f82eadee59f7a0c4be23be` failed Cloud Security and VirtIO workflows at their formatting steps only; compilation, tests and QEMU stages were skipped. The log identified one rustfmt-only line-wrap difference in `services/securityd/src/lib.rs:204`. The formatter follow-up `9287a67195b87c722b89839bf257042e9bac0ad4` already has the formatted one-line expression. Runs on that follow-up reported `action_required`, so they are not test passes.
+- **Implemented on `fix/securityd-token-hmac-verification-2026-12-04`:** `SecurityDaemon::store_key` now finds a free slot before mutation, uses `checked_add` for the next key identifier, and returns `Vault key ID exhausted` without storing a key or changing the counter at exhaustion. Added a regression test for the `u32::MAX` boundary. This complements PR #100's HMAC verification, constant-time tag comparison, token TTL/expiry checks, token-ID overflow handling, and removal of the zero-secret `Default`.
+- **Changed files:** `services/securityd/src/lib.rs`; `docs/AI-DEVELOPMENT-LOG.md`.
+- **Validation:** source and workflow-log inspection completed. This execution environment does not provide Cargo/rustc/QEMU, so no local Rust tests or formatter were run. The final PR head at this log update is `0002ecceda3ed0de2551c5be45323fcdd6cf0154`. Its 10 pull-request workflow runs all reported `action_required` and returned zero jobs, so no compile, test, Clippy or QEMU job actually executed on this head. The new key-ID regression test and the full PR suite remain unvalidated. No green result is claimed for PR #100; it remains a draft and must not be merged before fresh checks pass.
+- **Next priorities:** inspect every check on the new PR head and address failures before merge; then continue with a real boot-image signature/trust-root design (the current signed-flag check is not cryptographic verification), followed by verified user-copy/process address-space activation contracts, durable VirtIO block I/O, and a NIC-backed multi-node CellNet transport.
+
+---
+
+## 2026-12-04 — Run 31: verify securityd capability-token HMACs
+
+- **Baseline:** continued from main at 8120147ff786b4f914714e921450c2164926caeb. Reviewed securityd token issuance/validation, its callers, the bootloader manifest gate and the current cryptographic service surface.
+- **Security finding:** SecurityDaemon::issue_token generated a truncated HMAC-SHA256 tag, but validate_token only checked the in-memory token ID, subject, time window and capability mask; it never verified the stored hmac_signature. The lifetime path also used unchecked now + ttl, truncated ttl to u32, and incremented token_counter without overflow handling. The Default implementation silently selected an all-zero secret. No in-repository callers used SecurityDaemon::default.
+- **Implemented on fix/securityd-token-hmac-verification-2026-12-04:**
+  - Reconstruct the signed token payload from the stored claims and verify the 128-bit HMAC tag before any authorization succeeds.
+  - Compare the tag in constant time and make the metadata-only is_valid_at helper private so callers cannot mistake it for signature verification.
+  - Reject TTL values that do not fit the signed format, checked-add expiry timestamps, and reject token-ID exhaustion without inserting a token.
+  - Remove the zero-secret Default implementation; callers must supply a secret and the constructor documents the trusted-RNG requirement.
+  - Add tests for tampered claims, tampered HMAC tags, expiry overflow, oversized TTL and token-ID exhaustion.
+  - Clarify that the current PCR table is a software model, not a hardware TPM PCR extension.
+- **Related security blocker:** boot/aweloader/src/security.rs validates the manifest's FLAG_SIGNED bit but explicitly states that cryptographic verification is not implemented there. A production secure-boot signature/trust-root path remains required; this PR does not claim to complete secure boot or TPM hardware integration.
+- **Changed files:** services/securityd/src/lib.rs; docs/AI-DEVELOPMENT-LOG.md.
+- **Validation:** source-level review completed. This container has no Cargo/rustc, so Rust tests were not run locally; exact-head GitHub Actions workspace, Clippy, security and boot checks are required before merge.
+- **Next priorities:** review the exact-head CI results; then implement boot-image signature verification with an explicit trust-root format and tests, while keeping the higher-half/CR3 transition blocked until its mapping proof exists.
+
+---
+
 ## 2026-12-04 — Run 30: make the branch audit fail visibly and testable
 
 - **Baseline:** audited main at 1091107c07b1d3fe1c17bf1e54957167efc1dd6e, the latest commits, all visible branches, open pull requests, current status/readiness documents, the x86_64 CR3 contract, higher-half page-table builder, linker layout, and the latest Actions runs.
