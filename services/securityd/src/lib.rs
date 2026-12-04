@@ -257,6 +257,7 @@ mod tests {
             .flatten()
             .find(|stored| stored.token_id == token.token_id)
             .unwrap();
+        stored.capabilities = token.capabilities;
         stored.hmac_signature[0] ^= 1;
         assert!(!sec.validate_token(token.token_id, 42, 0b0001, 200));
     }
