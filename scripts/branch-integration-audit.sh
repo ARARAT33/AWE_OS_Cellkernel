@@ -73,7 +73,7 @@ main() {
 
   # Capture jq output before looping so malformed PR JSON fails the job.
   pr_rows="$(jq -r '.[] | [.number, .headRefName, .baseRefName, (.isDraft|tostring)] | @tsv' <<<"$prs_json")"
-  while IFS=$'$t' read -r number head base draft; do
+  while IFS=$'\t' read -r number head base draft; do
     [[ -z "${number:-}" || "$draft" == "true" || "$base" != "$default_branch" ]] && continue
 
     local checks count all_passed
