@@ -1,3 +1,21 @@
+## 2026-12-04 — Run 31: verify securityd capability-token HMACs
+
+- **Baseline:** continued from main at 8120147ff786b4f914714e921450c2164926caeb. Reviewed securityd token issuance/validation, its callers, the bootloader manifest gate and the current cryptographic service surface.
+- **Security finding:** SecurityDaemon::issue_token generated a truncated HMAC-SHA256 tag, but validate_token only checked the in-memory token ID, subject, time window and capability mask; it never verified the stored hmac_signature. The lifetime path also used unchecked now + ttl, truncated ttl to u32, and incremented token_counter without overflow handling. The Default implementation silently selected an all-zero secret. No in-repository callers used SecurityDaemon::default.
+- **Implemented on fix/securityd-token-hmac-verification-2026-12-04:**
+  - Reconstruct the signed token payload from the stored claims and verify the 128-bit HMAC tag before any authorization succeeds.
+  - Compare the tag in constant time and make the metadata-only is_valid_at helper private so callers cannot mistake it for signature verification.
+  - Reject TTL values that do not fit the signed format, checked-add expiry timestamps, and reject token-ID exhaustion without inserting a token.
+  - Remove the zero-secret Default implementation; callers must supply a secret and the constructor documents the trusted-RNG requirement.
+  - Add tests for tampered claims, tampered HMAC tags, expiry overflow, oversized TTL and token-ID exhaustion.
+  - Clarify that the current PCR table is a software model, not a hardware TPM PCR extension.
+- **Related security blocker:** boot/aweloader/src/security.rs validates the manifest's FLAG_SIGNED bit but explicitly states that cryptographic verification is not implemented there. A production secure-boot signature/trust-root path remains required; this PR does not claim to complete secure boot or TPM hardware integration.
+- **Changed files:** services/securityd/src/lib.rs; docs/AI-DEVELOPMENT-LOG.md.
+- **Validation:** source-level review completed. This container has no Cargo/rustc, so Rust tests were not run locally; exact-head GitHub Actions workspace, Clippy, security and boot checks are required before merge.
+- **Next priorities:** review the exact-head CI results; then implement boot-image signature verification with an explicit trust-root format and tests, while keeping the higher-half/CR3 transition blocked until its mapping proof exists.
+
+---
+
 ## 2026-12-04 — Run 30: make the branch audit fail visibly and testable
 
 - **Baseline:** audited main at 1091107c07b1d3fe1c17bf1e54957167efc1dd6e, the latest commits, all visible branches, open pull requests, current status/readiness documents, the x86_64 CR3 contract, higher-half page-table builder, linker layout, and the latest Actions runs.
