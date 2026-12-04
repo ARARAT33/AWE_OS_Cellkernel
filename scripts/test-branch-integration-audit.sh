@@ -49,15 +49,15 @@ if grep -Fq -- 'Branches awaiting an explicit PR proposal' "$empty_summary"; the
   exit 1
 fi
 
-# Exercise the complete read-only path with a fake gh client. Auto-merge is
-# disabled in this fixture, so the script must never call gh pr merge.
+# Exercise the production path with a fake gh client. The fake records any
+# merge request so policy and TSV parsing can be tested without GitHub writes.
 mkdir -p "$tmp_dir/bin"
 cat > "$tmp_dir/bin/gh" <<'GH'
 #!/usr/bin/env bash
 set -euo pipefail
 case "${1:-}:${2:-}" in
   api:repos/*)
-    printf '%s\n' '{"allow_auto_merge":false}'
+    printf '{"allow_auto_merge":%s}\n' "${FAKE_AUTO_MERGE:-false}"
     ;;
   api:--paginate)
     if [[ "${FAKE_BRANCH_API_FAIL:-0}" == "1" ]]; then
@@ -71,11 +71,17 @@ case "${1:-}:${2:-}" in
     fi
     ;;
   pr:list)
-    printf '%s\n' '[]'
+    printf '%s\n' "${FAKE_PRS:-[]}"
+    ;;
+  pr:checks)
+    if [[ "${3:-}" == "7" ]]; then
+      printf '%s\n' '[{"name":"quality","state":"SUCCESS"}]'
+    else
+      printf '%s\n' '[{"name":"quality","state":"PENDING"}]'
+    fi
     ;;
   pr:merge)
-    echo 'unexpected auto-merge attempt' >&2
-    exit 99
+    printf '%s\n' "$*" >> "${FAKE_GH_CALLS:?FAKE_GH_CALLS must be set}"
     ;;
   *)
     echo "unexpected gh invocation: $*" >&2
@@ -97,6 +103,28 @@ grep -Fq -- '- Branches discovered: 2' "$full_summary"
 grep -Fq -- '- Branches without an open PR: 1' "$full_summary"
 grep -Fq -- '- feat/with-slash' "$full_summary"
 grep -Fq -- 'Auto-merge: disabled in repository settings' "$full_summary"
+
+# The merge path must split the tab-separated PR rows correctly, skip drafts
+# and non-default-base PRs, and request auto-merge only for fully green checks.
+merge_summary="$tmp_dir/merge-summary.md"
+merge_calls="$tmp_dir/merge-calls.txt"
+GH_REPO='ARARAT33/AWE_OS_Cellkernel' \
+DEFAULT_BRANCH='main' \
+GITHUB_STEP_SUMMARY="$merge_summary" \
+FAKE_AUTO_MERGE=true \
+FAKE_BRANCHES=$'main\n' \
+FAKE_PRS='[{"number":7,"headRefName":"feat/ready","baseRefName":"main","isDraft":false},{"number":8,"headRefName":"feat/pending","baseRefName":"main","isDraft":false},{"number":9,"headRefName":"feat/draft","baseRefName":"main","isDraft":true},{"number":10,"headRefName":"feat/other-base","baseRefName":"dev","isDraft":false}]' \
+FAKE_GH_CALLS="$merge_calls" \
+PATH="$tmp_dir/bin:$PATH" \
+bash "$script_dir/branch-integration-audit.sh" >/dev/null
+
+grep -Fq -- 'pr merge 7 --repo ARARAT33/AWE_OS_Cellkernel --merge --auto' "$merge_calls"
+if grep -Eq -- 'pr merge (8|9|10) ' "$merge_calls"; then
+  echo "branch audit requested auto-merge for a non-green, draft or wrong-base PR" >&2
+  exit 1
+fi
+grep -Fq -- 'PR #7 (feat/ready): all reported checks passed; auto-merge requested.' "$merge_summary"
+grep -Fq -- 'PR #8 (feat/pending): left untouched' "$merge_summary"
 
 # A paginated API failure must fail the job instead of silently producing a
 # green/partial audit. The command substitution in main must preserve exit 42.
