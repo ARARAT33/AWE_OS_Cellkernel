@@ -1,3 +1,17 @@
+## 2026-12-05 — Run 34: merge PR #101 and add the fail-closed boot trust store
+
+- **Baseline:** resumed from main at 05f5a39086da71a9f6eb092959689a8c09a6a382 with open PR #101 (feat/boot-ed25519-image-verifier-2026-12-05). Verified its validation record (code head 1c9722cb: 697 passed / 0 failed across 57 test binaries, 17 substantive check-runs green) and confirmed mergeable_state "clean" on head b9c990b before merging.
+- **Merge:** merged PR #101 into main with merge method "merge" and expectedHeadSha b9c990b. Main is now at merge commit fc1dce07360942106042fb9ff243f7702e6542a0. This lands the no-std SHA-256 + strict Ed25519 signed-image verifier with its 72-byte detached signature block.
+- **This run's implementation:** new boot/aweloader/src/trust.rs on branch feat/boot-trust-store-2026-12-05. BootTrustStore is a fixed-capacity, insertion-only Ed25519 key store with explicit revocation, designed as the next step toward UEFI integration:
+  - enrollment fails closed on reserved key ID 0, all-zero key material, duplicate key IDs and capacity exhaustion;
+  - an empty store authenticates nothing; keys come from loader configuration, never from the image;
+  - revoked key IDs are rejected by policy before any cryptographic work (typed VerificationFailure::RevokedKeyId / UntrustedKeyId vs cryptographic VerificationRejected);
+  - verification delegates to the existing verify_signed_image strict verifier;
+  - nine new unit tests cover empty-store, enrollment, capacity, typed-failure and revocation contracts, including end-to-end accept/reject with real Ed25519 signatures.
+- **Changed files:** boot/aweloader/src/trust.rs (new); boot/aweloader/src/lib.rs (module export); docs/AI-DEVELOPMENT-LOG.md (this entry).
+- **Honest limits:** the UEFI adapter still does not load image bytes, pin a production trust root, or call the verifier/trust store before kernel handoff; no end-to-end Secure Boot is claimed. Revocation capacity is 16 IDs; enrollment capacity is 8 keys. Local Cargo/QEMU execution is unavailable in this environment, so validation depends on GitHub Actions on the exact branch head.
+- **Next priorities:** wire the verifier and trust store into the UEFI boot path with an immutable configuration key source and a fail-closed serial marker plus QEMU assertion; then durable VirtIO block I/O and the NIC-backed two-node CellNet transport.
+
 ## 2026-12-05 — Run 34: add a no-std signed-image verification primitive
 
 - **Baseline:** resumed from main at d1cc444ee3532c88156f8cafba8ffdf42538d9e0. PR #100 is merged; main is now at d1cc444ee3532c88156f8cafba8ffdf42538d9e0. Audited the current PR list, branches, workspace manifest, bootloader security modules, cryptographic dependencies, latest Actions runs, and the scheduled branch-audit job before editing.
