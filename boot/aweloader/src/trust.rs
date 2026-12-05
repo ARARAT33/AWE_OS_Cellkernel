@@ -234,7 +234,7 @@ mod tests {
             image_offset: 128,
             image_size: 64,
             kernel_entry: 0xffff_8000_0000_1000,
-            min_boot_protocol: 0,
+            min_boot_version: 0,
             reserved: 0,
             image_digest: Sha256::digest(&image[128..192]).into(),
         };
