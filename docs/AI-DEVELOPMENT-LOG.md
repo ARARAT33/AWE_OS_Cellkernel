@@ -7,7 +7,7 @@
 - **Implemented on feat/boot-ed25519-image-verifier-2026-12-05:**
   - Added no-std SHA-256 payload-digest verification and strict Ed25519 signature verification using the existing workspace-locked crypto versions; no custom cryptography and no private key material were added.
   - Defined a fixed 72-byte detached signature block and a 120-byte domain-separated canonical manifest message. The signed message binds the manifest fields, digest, signature algorithm and key ID without signing raw Rust struct padding.
-  - Added fail-closed handling for malformed/unsupported signature metadata, unknown or duplicate trusted key IDs, bad payload ranges, digest mismatch, manifest tampering, wrong architecture and signature tampering.
+  - Added fail-closed handling for malformed/unsupported signature metadata, unknown or duplicate trusted key IDs, bad payload ranges, digest mismatch, manifest tampering, wrong architecture and signature tampering. The fixed-length digest comparison is local to aweloader, so the verifier does not depend on an unregistered module.
   - Added unit tests using a deterministic test-only Ed25519 key; the key is not a production trust root.
   - Documented the signature format and the crucial integration boundary: the current UEFI path does not yet load/verify images or provision a production trust root, so this does not complete Secure Boot.
 - **Changed files:** boot/aweloader/src/security.rs, boot/aweloader/Cargo.toml, Cargo.lock, boot/README.md, docs/SECURE_BOOT_IMAGE_FORMAT.md, and this log.
