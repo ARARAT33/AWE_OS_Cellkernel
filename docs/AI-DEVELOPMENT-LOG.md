@@ -1,3 +1,22 @@
+## 2026-12-05 — Run 34: add a no-std signed-image verification primitive
+
+- **Baseline:** resumed from main at d1cc444ee3532c88156f8cafba8ffdf42538d9e0. PR #100 is merged; main is now at d1cc444ee3532c88156f8cafba8ffdf42538d9e0. Audited the current PR list, branches, workspace manifest, bootloader security modules, cryptographic dependencies, latest Actions runs, and the scheduled branch-audit job before editing.
+- **Post-merge CI:** the seven push-triggered workflow families on exact main head d1cc444ee3532c88156f8cafba8ffdf42538d9e0 completed successfully: CI Pipeline, Bootable Image Pipeline, Quality Gate, VirtIO Runtime, Multi-Architecture Images, Cloud Security Gate, and AOSIN installers. The direct push runs on merge commit 33037b50f7242ebd0579c9f1eb7c0be43c18bdde had several jobs cancelled when the following documentation commit triggered a newer run; the subsequent main-head runs are the completed evidence. Scheduled branch-audit run #54 completed successfully; its log reported 72 branches without an open PR, did not create PRs, and correctly reported that repository auto-merge is disabled. The audit job log contains no shell/quoting errors.
+- **Repository state:** two unrelated open PRs remain untouched: #64 (draft initd restart-policy work) and #55 (workspace manifest/service-test work). No branch was deleted and no existing PR was merged by this run.
+- **Finding:** boot/aweloader/src/security.rs only checked the FLAG_SIGNED bit and the image range. It did not hash the payload or verify a signature. signature_required was only a flag query. The current UEFI adapter only provides memory-descriptor conversion and a boot-info initializer; it does not load an image, pin a trust root, or call a verifier.
+- **Implemented on feat/boot-ed25519-image-verifier-2026-12-05:**
+  - Added no-std SHA-256 payload-digest verification and strict Ed25519 signature verification using the existing workspace-locked crypto versions; no custom cryptography and no private key material were added.
+  - Defined a fixed 72-byte detached signature block and a 120-byte domain-separated canonical manifest message. The signed message binds the manifest fields, digest, signature algorithm and key ID without signing raw Rust struct padding.
+  - Added fail-closed handling for malformed/unsupported signature metadata, unknown or duplicate trusted key IDs, bad payload ranges, digest mismatch, manifest tampering, wrong architecture and signature tampering.
+  - Added unit tests using a deterministic test-only Ed25519 key; the key is not a production trust root.
+  - Documented the signature format and the crucial integration boundary: the current UEFI path does not yet load/verify images or provision a production trust root, so this does not complete Secure Boot.
+- **Changed files:** boot/aweloader/src/security.rs, boot/aweloader/Cargo.toml, Cargo.lock, boot/README.md, docs/SECURE_BOOT_IMAGE_FORMAT.md, and this log.
+- **Validation:** source-level review and lockfile consistency inspection completed. This GitHub-only session has no local Cargo/rustc/QEMU execution; exact-head GitHub Actions checks are pending on the new draft PR. No local test pass or end-to-end Secure Boot claim is made.
+- **Unresolved:** the verifier is not wired into an actual firmware image-loading path; production key provisioning/rotation/revocation, persistent anti-rollback state, real UEFI Secure Boot, and physical firmware validation remain open.
+- **Next priorities:** review exact-head CI and fix all failures before advancing the PR; then add a real image-loading/pre-handoff integration point with a pinned trust root and QEMU tamper-rejection tests. Keep CR3 activation/Ring 3 blocked until address-space ownership, teardown and TLB semantics are independently proven. Durable VirtIO block I/O and NIC-backed two-node CellNet remain separate runtime milestones.
+
+---
+
 ## 2026-12-04 — Run 33: merge the securityd HMAC hardening after full CI validation
 
 - **Baseline:** resumed from main at 8120147ff786b4f914714e921450c2164926caeb with open PR #100 (fix/securityd-token-hmac-verification-2026-12-04) carrying Runs 31-32 securityd work. Re-verified the repository state before any write.

@@ -197,6 +197,8 @@ name = "aweloader"
 version = "0.1.0"
 dependencies = [
  "awe-boot-protocol",
+ "ed25519-dalek",
+ "sha2",
 ]
 
 [[package]]
