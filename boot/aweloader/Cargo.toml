@@ -6,3 +6,5 @@ publish = false
 
 [dependencies]
 awe-boot-protocol = { path = "../protocol" }
+ed25519-dalek = { version = "3.0.0", default-features = false, features = ["alloc"] }
+sha2 = { version = "0.11.0", default-features = false }
