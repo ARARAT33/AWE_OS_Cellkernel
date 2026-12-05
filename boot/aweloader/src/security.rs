@@ -207,7 +207,9 @@ pub fn verify_signed_image(
     };
     let signed_bytes = manifest_signing_bytes(manifest, signature);
     let signature = Signature::from_bytes(&signature.signature);
-    verifying_key.verify_strict(&signed_bytes, &signature).is_ok()
+    verifying_key
+        .verify_strict(&signed_bytes, &signature)
+        .is_ok()
 }
 
 pub fn validate_boot_info(info: &BootInfo, arch: Architecture) -> bool {
