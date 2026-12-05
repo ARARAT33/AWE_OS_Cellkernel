@@ -257,8 +257,8 @@ mod tests {
         }
     }
 
-    fn signed_fixture() -> (Manifest, Vec<u8>, SignatureBlock, TrustedKey) {
-        let mut image = vec![0u8; 256];
+    fn signed_fixture() -> (Manifest, [u8; 256], SignatureBlock, TrustedKey) {
+        let mut image = [0u8; 256];
         for (index, byte) in image[128..192].iter_mut().enumerate() {
             *byte = (index as u8).wrapping_add(1);
         }
