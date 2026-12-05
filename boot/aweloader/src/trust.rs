@@ -16,9 +16,7 @@
 //! verified. The UEFI adapter does not yet wire this store into the boot
 //! path; that integration remains explicit future work.
 
-use crate::security::{
-    Manifest, SignatureBlock, TrustedKey, verify_signed_image,
-};
+use crate::security::{Manifest, SignatureBlock, TrustedKey, verify_signed_image};
 use awe_boot_protocol::Architecture;
 
 /// Maximum number of simultaneously trusted keys.
@@ -154,7 +152,10 @@ impl BootTrustStore {
     /// Placeholders use the reserved ID 0, which verification rejects, so
     /// they can never satisfy a lookup.
     fn trusted_snapshot(&self) -> ([TrustedKey; TRUST_STORE_CAPACITY], usize) {
-        let mut snapshot = [TrustedKey { key_id: 0, public_key: [0; 32] }; TRUST_STORE_CAPACITY];
+        let mut snapshot = [TrustedKey {
+            key_id: 0,
+            public_key: [0; 32],
+        }; TRUST_STORE_CAPACITY];
         let mut count = 0;
         for entry in &self.entries[..self.used] {
             if let Some(key) = entry {
@@ -219,7 +220,10 @@ mod tests {
         )
     }
 
-    fn signed_image_fixture(signing_key: &SigningKey, key_id: u32) -> (Manifest, [u8; 256], SignatureBlock) {
+    fn signed_image_fixture(
+        signing_key: &SigningKey,
+        key_id: u32,
+    ) -> (Manifest, [u8; 256], SignatureBlock) {
         let mut image = [0u8; 256];
         for (index, byte) in image[128..192].iter_mut().enumerate() {
             *byte = (index as u8).wrapping_add(1);
@@ -268,8 +272,20 @@ mod tests {
     #[test]
     fn enrollment_rejects_reserved_ids_zero_keys_and_duplicates() {
         let mut store = BootTrustStore::new();
-        assert_eq!(store.enroll(TrustedKey { key_id: 0, public_key: [1; 32] }), Err(TrustStoreError::KeyIdReserved));
-        assert_eq!(store.enroll(TrustedKey { key_id: 5, public_key: [0; 32] }), Err(TrustStoreError::InvalidKeyMaterial));
+        assert_eq!(
+            store.enroll(TrustedKey {
+                key_id: 0,
+                public_key: [1; 32]
+            }),
+            Err(TrustStoreError::KeyIdReserved)
+        );
+        assert_eq!(
+            store.enroll(TrustedKey {
+                key_id: 5,
+                public_key: [0; 32]
+            }),
+            Err(TrustStoreError::InvalidKeyMaterial)
+        );
 
         let (key, _) = trusted_fixture(5, 0x11);
         assert_eq!(store.enroll(key), Ok(()));
@@ -294,7 +310,10 @@ mod tests {
         let (key, signing_key) = trusted_fixture(7, 0x42);
         store.enroll(key).unwrap();
         let (manifest, image, signature) = signed_image_fixture(&signing_key, 7);
-        assert_eq!(store.verify_signed_image(&manifest, &image, &signature, Architecture::X86_64), Ok(()));
+        assert_eq!(
+            store.verify_signed_image(&manifest, &image, &signature, Architecture::X86_64),
+            Ok(())
+        );
 
         // Unknown key ID.
         let (_, other_key) = trusted_fixture(9, 0x99);
@@ -327,7 +346,10 @@ mod tests {
         let (key, signing_key) = trusted_fixture(7, 0x42);
         store.enroll(key).unwrap();
         let (manifest, image, signature) = signed_image_fixture(&signing_key, 7);
-        assert_eq!(store.verify_signed_image(&manifest, &image, &signature, Architecture::X86_64), Ok(()));
+        assert_eq!(
+            store.verify_signed_image(&manifest, &image, &signature, Architecture::X86_64),
+            Ok(())
+        );
 
         assert_eq!(store.revoke(0), Err(TrustStoreError::KeyIdReserved));
         assert_eq!(store.revoke(8), Err(TrustStoreError::KeyIdUnknown));
@@ -358,6 +380,9 @@ mod tests {
             store.verify_signed_image(&manifest_a, &image_a, &signature_a, Architecture::X86_64),
             Err(VerificationFailure::RevokedKeyId)
         );
-        assert_eq!(store.verify_signed_image(&manifest_b, &image_b, &signature_b, Architecture::X86_64), Ok(()));
+        assert_eq!(
+            store.verify_signed_image(&manifest_b, &image_b, &signature_b, Architecture::X86_64),
+            Ok(())
+        );
     }
 }
