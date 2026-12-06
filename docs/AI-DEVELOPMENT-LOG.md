@@ -1,3 +1,18 @@
+## 2026-12-06 — Run 36: verify-before-handoff secure boot contract
+
+- **Baseline:** resumed from main at ef808296df5e5e03465a86b4027bfa7b73473fb2 after merging PR #102 (fail-closed BootTrustStore) this run. Audited the latest commits, open PRs, boot verifier, trust store, UEFI adapter stub, workspace manifest and prior dev-log entries before editing.
+- **This run's implementation:** new `boot/aweloader/src/handoff.rs` on branch `feat/secure-handoff-contract-2026-12-06`, the verify-before-handoff contract that Run 35 listed as the next priority:
+  - fixed wire layout: manifest (88 bytes) + detached signature block (72 bytes) + verified payload, with fail-closed typed errors (`LayoutTooShort`, `ManifestHeaderInvalid`, `SignatureBlockInvalid`, `Verification`, `PayloadRangeInvalid`);
+  - `secure_handoff()` parses the manifest and signature block from fixed offsets, then delegates policy and cryptographic verification to the PR #102 trust store; no code path returns a partially verified payload;
+  - `TrustConfig` turns immutable loader configuration (key IDs, public keys, revocations) into a `BootTrustStore` and fails closed on malformed or inconsistent configuration, including revocation of an unenrolled key;
+  - `VerifiedImage::apply_to()` populates `LoaderState` with the verified payload range only after verification, rejecting overflow and zero-size ranges while leaving loader state untouched;
+  - `HANDOFF_VERIFIED_MARKER` is defined as the serial marker the UEFI stage must print only after a verified handoff is prepared;
+  - eight new unit tests cover accept, tampered payload/manifest/signature rejection, untrusted/revoked/empty-store policy failures before cryptography, short and malformed layouts, out-of-range payloads, unusable BootInfo ranges, fail-closed trust configs and end-to-end accept/revoke.
+- **Changed files:** `boot/aweloader/src/handoff.rs` (new); `boot/aweloader/src/lib.rs` (module export); `docs/AI-DEVELOPMENT-LOG.md` (this entry).
+- **Honest limits:** this run has no local Cargo/QEMU toolchain, so validation depends on GitHub Actions on the exact branch head; this entry will be corrected with real test results after CI completes. The UEFI boot stage still does not consume this contract: no image bytes are loaded, no production trust root is pinned, the marker is not yet printed, and no QEMU unsigned/tampered-image rejection assertion exists yet. No end-to-end Secure Boot is claimed. The UEFI handoff wiring, persistent revocation/anti-rollback, durable VirtIO block I/O and NIC-backed two-node CellNet remain separate future milestones.
+- **Next priorities:** observe CI on this branch, fix any failures, then wire `secure_handoff()` into the UEFI entry with an immutable trust root and fail-closed serial output; add QEMU assertions that an unsigned or tampered image aborts boot before kernel entry.
+
+---
 ## 2026-12-06 — Run 35: harden boot trust-store revocation
 
 - **Baseline:** `main` remained at `fc1dce07360942106042fb9ff243f7702e6542a0`; PR #102 was resumed on `feat/boot-trust-store-2026-12-05`. PR #101's signed-image verifier is already merged. PR #102 remains open and unmerged.
