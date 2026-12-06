@@ -81,14 +81,10 @@ impl BootTrustStore {
 
     /// Whether a key ID has an enrollment record, including revoked keys.
     fn contains_enrolled_key_id(&self, key_id: u32) -> bool {
-        for entry in &self.entries[..self.used] {
-            if let Some(enrolled) = entry {
-                if enrolled.key_id == key_id {
-                    return true;
-                }
-            }
-        }
-        false
+        self.entries[..self.used]
+            .iter()
+            .flatten()
+            .any(|enrolled| enrolled.key_id == key_id)
     }
 
     /// Enroll a trusted key. Fails closed on reserved IDs, zero key
