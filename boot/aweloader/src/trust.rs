@@ -143,7 +143,7 @@ impl BootTrustStore {
     }
 
     /// The enrolled key for this ID, if it exists and is not revoked.
-    pub fn trusted_entry(&self, key_id: u32) -> Option<&TrustedKey> {
+    fn trusted_entry(&self, key_id: u32) -> Option<&TrustedKey> {
         if key_id == 0 || self.is_revoked(key_id) {
             return None;
         }
