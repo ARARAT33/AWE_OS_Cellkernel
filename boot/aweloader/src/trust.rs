@@ -147,15 +147,10 @@ impl BootTrustStore {
         if key_id == 0 || self.is_revoked(key_id) {
             return None;
         }
-        let mut found = None;
-        for entry in &self.entries[..self.used] {
-            if let Some(key) = entry {
-                if key.key_id == key_id {
-                    found = Some(key);
-                }
-            }
-        }
-        found
+        self.entries[..self.used]
+            .iter()
+            .flatten()
+            .find(|key| key.key_id == key_id)
     }
 
     /// Number of enrolled (not necessarily still trusted) keys.
@@ -172,12 +167,10 @@ impl BootTrustStore {
             public_key: [0; 32],
         }; TRUST_STORE_CAPACITY];
         let mut count = 0;
-        for entry in &self.entries[..self.used] {
-            if let Some(key) = entry {
-                if !self.is_revoked(key.key_id) {
-                    snapshot[count] = *key;
-                    count += 1;
-                }
+        for key in self.entries[..self.used].iter().flatten() {
+            if !self.is_revoked(key.key_id) {
+                snapshot[count] = *key;
+                count += 1;
             }
         }
         (snapshot, count)
