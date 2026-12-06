@@ -1,3 +1,42 @@
+## 2026-12-06 — Run 35: harden boot trust-store revocation
+
+- **Baseline:** `main` remained at `fc1dce07360942106042fb9ff243f7702e6542a0`; PR #102 was resumed on `feat/boot-trust-store-2026-12-05`. PR #101's signed-image verifier is already merged. PR #102 remains open and unmerged.
+- **Audit:** reviewed the latest branches, commits, open PRs, workspace manifest, boot verifier and trust-store code, UEFI adapter, workflow definitions and live Actions results. Also checked `PROJECT_STATUS.md` and `PRODUCT_READINESS.md`: the 90% checkpoint is historical, and the current release gates explicitly remain incomplete for production process isolation, full storage/network I/O, and native userspace.
+- **Security findings addressed:** the original PR review identified that `BootTrustStore: Copy + Clone` could preserve stale pre-revocation trust. Static review also found that revoked IDs were treated as absent by duplicate enrollment and by the revocation precondition, breaking duplicate rejection and idempotent revocation.
+- **Code changes on the existing PR branch:**
+  - `daaffa7fb293c3f212924b06f1ed344220a559e0`: removed `Clone`/`Copy` from `BootTrustStore`; added membership detection that includes revoked enrollment records; rejected re-enrollment of revoked IDs; made repeated revocation idempotent.
+  - `e483d4fcc511bec27f0e6964dd3e0638d291e290`: changed key lookup and verification snapshots to iterator-based traversal to satisfy strict Clippy.
+  - `f59b7ac189b63261d5653ab4912becdf86aa4c29`: made `trusted_entry` private so consumers use the revocation-aware store verification API rather than extracting a stale key through that helper.
+  - `0988c2df4af21ac006e7e974edc3b3b7084edd6f`: replaced the remaining manual `Option` loop with `.iter().flatten().any(...)`, clearing the final Clippy findings.
+- **Changed files:** `boot/aweloader/src/trust.rs` and this development log. The PR description was also corrected to report six trust-store test functions, not nine.
+- **Exact code-head validation:** commit `0988c2df4af21ac006e7e974edc3b3b7084edd6f` passed the complete observed PR workflow set: AWEOS CI Pipeline, Quality Gate, Bootable Image Pipeline, VirtIO Runtime, Multi-Architecture Images, Cloud Security Gate, AOSIN Cross-Platform Installers, Clippy, CI Diagnostics, rustfmt, and Safe Branch Integration Audit. All concluded success.
+  - Workspace evidence: **503 kernel tests**, **4 kernel-bin tests**, and **18 aweloader tests** passed; all six new trust-store tests are included in the 18 aweloader tests. Workspace formatting, compilation and Clippy passed.
+  - Boot evidence: UEFI loader build passed; QEMU ISO smoke boot printed `ISO Boot Successful!`; the QEMU exception-injection self-test passed **1/1**.
+  - VirtIO evidence: QEMU exposed `virtio-blk-pci`, boot protocol validation passed, and the kernel reached `RUNNING`. This proves device exposure and boot, **not** block request/completion, read-after-write, flush, or durable persistence.
+  - Multi-architecture image builds and all four Linux/Windows GUI/CLI installer jobs passed. These are build/CI results, not ARM64/RISC-V hardware runtime proof.
+  - Cloud Security and release-contract gates passed; the gate reported no high/critical release-blocker marker.
+- **CI correction history:** earlier exact-head attempts failed Clippy on manual-flatten/collapsible-if findings in the trust-store traversal. Those failures are retained as failures; the iterator corrections above were then tested successfully on exact code head `0988c2d`.
+- **Review/merge state:** the three original P2 review threads are outdated after the fixes, but the automated code review for `0988c2d` was still running when this entry was written. PR #102 was not merged. No force push, branch deletion, or main-branch write was performed.
+- **Unresolved security boundary:** this is still an in-memory trust-store primitive. The UEFI adapter does not yet load a kernel image, obtain an immutable production trust root, call verification before handoff, persist revocations across reboot, or enforce anti-rollback. No end-to-end Secure Boot claim is made.
+- **Next priorities:** finish independent review of PR #102; then implement the UEFI image-load/verify-before-handoff path with immutable trust-root provisioning and QEMU unsigned/tampered-image rejection assertions. Keep persistent revocation/anti-rollback, durable VirtIO block I/O, and NIC-backed two-node CellNet as separate milestones.
+
+
+---
+
+## 2026-12-05 — Run 34: merge PR #101 and add the fail-closed boot trust store
+
+- **Baseline:** resumed from main at 05f5a39086da71a9f6eb092959689a8c09a6a382 with open PR #101 (feat/boot-ed25519-image-verifier-2026-12-05). Verified its validation record (code head 1c9722cb: 697 passed / 0 failed across 57 test binaries, 17 substantive check-runs green) and confirmed mergeable_state "clean" on head b9c990b before merging.
+- **Merge:** merged PR #101 into main with merge method "merge" and expectedHeadSha b9c990b. Main is now at merge commit fc1dce07360942106042fb9ff243f7702e6542a0. This lands the no-std SHA-256 + strict Ed25519 signed-image verifier with its 72-byte detached signature block.
+- **This run's implementation:** new boot/aweloader/src/trust.rs on branch feat/boot-trust-store-2026-12-05. BootTrustStore is a fixed-capacity, insertion-only Ed25519 key store with explicit revocation, designed as the next step toward UEFI integration:
+  - enrollment fails closed on reserved key ID 0, all-zero key material, duplicate key IDs and capacity exhaustion;
+  - an empty store authenticates nothing; keys come from loader configuration, never from the image;
+  - revoked key IDs are rejected by policy before any cryptographic work (typed VerificationFailure::RevokedKeyId / UntrustedKeyId vs cryptographic VerificationRejected);
+  - verification delegates to the existing verify_signed_image strict verifier;
+  - six new unit tests cover empty-store, enrollment, capacity, typed-failure and revocation contracts, including end-to-end accept/reject with real Ed25519 signatures.
+- **Changed files:** boot/aweloader/src/trust.rs (new); boot/aweloader/src/lib.rs (module export); docs/AI-DEVELOPMENT-LOG.md (this entry).
+- **Honest limits:** the UEFI adapter still does not load image bytes, pin a production trust root, or call the verifier/trust store before kernel handoff; no end-to-end Secure Boot is claimed. Revocation capacity is 16 IDs; enrollment capacity is 8 keys. Local Cargo/QEMU execution is unavailable in this environment, so validation depends on GitHub Actions on the exact branch head.
+- **Next priorities:** wire the verifier and trust store into the UEFI boot path with an immutable configuration key source and a fail-closed serial marker plus QEMU assertion; then durable VirtIO block I/O and the NIC-backed two-node CellNet transport.
+
 ## 2026-12-05 — Run 34: add a no-std signed-image verification primitive
 
 - **Baseline:** resumed from main at d1cc444ee3532c88156f8cafba8ffdf42538d9e0. PR #100 is merged; main is now at d1cc444ee3532c88156f8cafba8ffdf42538d9e0. Audited the current PR list, branches, workspace manifest, bootloader security modules, cryptographic dependencies, latest Actions runs, and the scheduled branch-audit job before editing.
