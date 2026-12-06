@@ -54,7 +54,9 @@ pub enum VerificationFailure {
 }
 
 /// Fixed-capacity, insertion-only trust store with explicit revocation.
-#[derive(Clone, Copy)]
+///
+/// This type intentionally does not implement `Clone` or `Copy`: a stale
+/// copy must not retain trust after another instance revokes a key.
 pub struct BootTrustStore {
     entries: [Option<TrustedKey>; TRUST_STORE_CAPACITY],
     used: usize,
@@ -77,8 +79,20 @@ impl BootTrustStore {
         }
     }
 
+    /// Whether a key ID has an enrollment record, including revoked keys.
+    fn contains_enrolled_key_id(&self, key_id: u32) -> bool {
+        for entry in &self.entries[..self.used] {
+            if let Some(enrolled) = entry {
+                if enrolled.key_id == key_id {
+                    return true;
+                }
+            }
+        }
+        false
+    }
+
     /// Enroll a trusted key. Fails closed on reserved IDs, zero key
-    /// material, duplicates and capacity exhaustion.
+    /// material, duplicates (including revoked IDs) and capacity exhaustion.
     pub fn enroll(&mut self, key: TrustedKey) -> Result<(), TrustStoreError> {
         if key.key_id == 0 {
             return Err(TrustStoreError::KeyIdReserved);
@@ -86,7 +100,7 @@ impl BootTrustStore {
         if is_zero_key(&key.public_key) {
             return Err(TrustStoreError::InvalidKeyMaterial);
         }
-        if self.trusted_entry(key.key_id).is_some() {
+        if self.contains_enrolled_key_id(key.key_id) {
             return Err(TrustStoreError::DuplicateKeyId);
         }
         if self.used >= TRUST_STORE_CAPACITY {
@@ -103,16 +117,17 @@ impl BootTrustStore {
         if key_id == 0 {
             return Err(TrustStoreError::KeyIdReserved);
         }
-        if self.trusted_entry(key_id).is_none() {
+        if !self.contains_enrolled_key_id(key_id) {
             return Err(TrustStoreError::KeyIdUnknown);
         }
-        if !self.is_revoked(key_id) {
-            if self.revoked_len >= REVOCATION_CAPACITY {
-                return Err(TrustStoreError::CapacityExhausted);
-            }
-            self.revoked[self.revoked_len] = key_id;
-            self.revoked_len += 1;
+        if self.is_revoked(key_id) {
+            return Ok(());
         }
+        if self.revoked_len >= REVOCATION_CAPACITY {
+            return Err(TrustStoreError::CapacityExhausted);
+        }
+        self.revoked[self.revoked_len] = key_id;
+        self.revoked_len += 1;
         Ok(())
     }
 
