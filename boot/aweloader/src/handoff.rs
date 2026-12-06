@@ -21,9 +21,9 @@
 //! unsigned/tampered-image rejection assertions remains explicit future
 //! work. Nothing here claims end-to-end Secure Boot.
 
-use crate::security::{Manifest, SignatureBlock, SIGNATURE_BLOCK_SIZE, parse_signature_block};
-use crate::trust::{BootTrustStore, VerificationFailure};
 use crate::LoaderState;
+use crate::security::{Manifest, SIGNATURE_BLOCK_SIZE, SignatureBlock, parse_signature_block};
+use crate::trust::{BootTrustStore, VerificationFailure};
 use awe_boot_protocol::Architecture;
 
 /// Wire size of the manifest header. Must match the in-memory Manifest
@@ -388,7 +388,11 @@ mod tests {
     fn short_images_bad_headers_and_bad_signature_layouts_are_rejected() {
         let (image, store, _) = signed_image_fixture(0x42, 7);
         assert_eq!(
-            secure_handoff(&image[..MIN_SIGNED_IMAGE_SIZE - 1], Architecture::X86_64, &store),
+            secure_handoff(
+                &image[..MIN_SIGNED_IMAGE_SIZE - 1],
+                Architecture::X86_64,
+                &store
+            ),
             Err(HandoffFailure::LayoutTooShort)
         );
 
