@@ -1,3 +1,21 @@
+## 2026-12-06 — Run 35: make boot trust-store revocation authoritative
+
+- **Baseline:** main was at `fc1dce07360942106042fb9ff243f7702e6542a0`; open PR #102 was on `feat/boot-trust-store-2026-12-05` at `b4a53f6f7297d9f0a8083ee430bd5fca1e02f651`. PR #101's signed-image verifier is merged. PR #102 remains open and was not merged.
+- **Audit:** checked repository metadata, the current branch list, latest commits, open PRs, the workspace manifest, the existing development log, the boot verifier/trust-store implementation, workflow definitions, recent Actions runs, and the PR #102 review feedback.
+- **Security finding:** PR #102's review identified that deriving `Clone` and `Copy` for `BootTrustStore` allowed a caller to retain a pre-revocation snapshot and continue authenticating a key after the authoritative store revoked it. Static inspection found two additional defects in the same lifecycle path: `enroll` used `trusted_entry` to detect duplicates, so a revoked ID appeared absent and could be enrolled again; and `revoke` also used `trusted_entry`, making a second revocation incorrectly return `KeyIdUnknown` despite the documented idempotent behavior.
+- **Implemented on the existing PR branch:** commit `daaffa7fb293c3f212924b06f1ed344220a559e0` updates `boot/aweloader/src/trust.rs`:
+  - removed `Clone` and `Copy` from `BootTrustStore`, preventing ordinary stale store snapshots;
+  - added a private membership check that includes revoked enrollment records;
+  - made duplicate enrollment fail closed even after revocation;
+  - made repeated revocation idempotent while preserving `KeyIdUnknown` for IDs never enrolled;
+  - retained the existing regression tests that assert repeated revocation and re-enrollment rejection.
+- **Changed files:** `boot/aweloader/src/trust.rs`; this development-log entry.
+- **Validation:** no local Rust/Cargo/QEMU toolchain is available in this execution environment, so no local compile, rustfmt, Clippy or unit-test result is claimed. The latest PR #102 Actions runs for the prior head `b4a53f6` ended with `action_required` and returned zero jobs; this is an approval/dispatch gate, not a passing test result. The previous earlier head `c57c44b` had failed CI runs, which remain failures and are not counted as validation. The new commit has not yet been validated by Actions at the time of this entry.
+- **Unresolved security boundary:** this remains an in-memory trust-store primitive. The UEFI adapter still does not load the kernel image, provide an immutable production trust root, invoke verification before handoff, persist revocations across reboot, or enforce anti-rollback. No end-to-end Secure Boot claim is made.
+- **Next priorities:** obtain an Actions run on the updated PR head and resolve any compile/test/review findings; then design and test the UEFI image-load/verify-before-handoff integration with an immutable trust-root source and explicit rejection evidence. Keep persistent revocation/anti-rollback, durable VirtIO block I/O, and NIC-backed two-node CellNet as separate milestones.
+
+---
+
 ## 2026-12-05 — Run 34: merge PR #101 and add the fail-closed boot trust store
 
 - **Baseline:** resumed from main at 05f5a39086da71a9f6eb092959689a8c09a6a382 with open PR #101 (feat/boot-ed25519-image-verifier-2026-12-05). Verified its validation record (code head 1c9722cb: 697 passed / 0 failed across 57 test binaries, 17 substantive check-runs green) and confirmed mergeable_state "clean" on head b9c990b before merging.
