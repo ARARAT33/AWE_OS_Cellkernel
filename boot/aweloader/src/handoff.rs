@@ -98,17 +98,17 @@ impl VerifiedImage {
 
 /// Immutable boot-time trust configuration. Keys and revocations come from
 /// loader configuration only, never from the image being verified.
-pub struct TrustConfig {
-    pub key_ids: &'static [u32],
-    pub public_keys: &'static [[u8; 32]],
-    pub revoked_key_ids: &'static [u32],
+pub struct TrustConfig<'a> {
+    pub key_ids: &'a [u32],
+    pub public_keys: &'a [[u8; 32]],
+    pub revoked_key_ids: &'a [u32],
 }
 
 /// The trust configuration could not be turned into a trust store.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct TrustConfigInvalid;
 
-impl TrustConfig {
+impl TrustConfig<'_> {
     /// Whether every key has an ID and matching key material.
     pub const fn is_well_formed(&self) -> bool {
         self.key_ids.len() == self.public_keys.len()
