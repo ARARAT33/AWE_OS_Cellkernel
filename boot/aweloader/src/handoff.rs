@@ -529,10 +529,7 @@ mod tests {
 
         // The base fits, but the complete [base, base + size) range does not.
         let mut end_overflow = LoaderState::new(Architecture::X86_64);
-        assert!(!verified.apply_to(
-            &mut end_overflow,
-            u64::MAX - PAYLOAD_OFFSET
-        ));
+        assert!(!verified.apply_to(&mut end_overflow, u64::MAX - PAYLOAD_OFFSET));
         assert_eq!(end_overflow.info.kernel_base, 0);
         assert_eq!(end_overflow.info.kernel_size, 0);
 
