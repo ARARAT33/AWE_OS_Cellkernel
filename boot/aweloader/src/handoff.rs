@@ -62,6 +62,18 @@ pub struct VerifiedImage {
     architecture: Architecture,
 }
 
+impl core::fmt::Debug for VerifiedImage {
+    fn fmt(&self, formatter: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        formatter
+            .debug_struct("VerifiedImage")
+            .field("image_offset", &self.image_offset)
+            .field("image_size", &self.image_size)
+            .field("kernel_entry", &self.kernel_entry)
+            .field("architecture", &(self.architecture as u32))
+            .finish()
+    }
+}
+
 impl VerifiedImage {
     /// Offset of the verified payload within the loaded image bytes.
     pub const fn image_offset(&self) -> u64 {
@@ -237,7 +249,11 @@ impl VerifiedImage {
 
 #[cfg(test)]
 mod tests {
+    extern crate std;
+
     use super::*;
+    use std::vec;
+    use std::vec::Vec;
     use crate::security::{
         AWEOS_IMAGE_MAGIC, AWEOS_MANIFEST_VERSION, FLAG_SIGNED, SIGNATURE_ALGORITHM_ED25519,
         SIGNATURE_BLOCK_VERSION, TrustedKey, manifest_signing_bytes,
@@ -557,14 +573,14 @@ mod tests {
             revoked_key_ids: &[],
         };
         assert!(!mismatched.is_well_formed());
-        assert_eq!(mismatched.build_store(), Err(TrustConfigInvalid));
+        assert_eq!(mismatched.build_store().err(), Some(TrustConfigInvalid));
 
         let revoked_unknown = TrustConfig {
             key_ids: &[7],
             public_keys: &[*signing.verifying_key().as_bytes()],
             revoked_key_ids: &[9],
         };
-        assert_eq!(revoked_unknown.build_store(), Err(TrustConfigInvalid));
+        assert_eq!(revoked_unknown.build_store().err(), Some(TrustConfigInvalid));
     }
 
     #[test]
