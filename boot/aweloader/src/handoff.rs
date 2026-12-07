@@ -56,14 +56,32 @@ pub enum HandoffFailure {
 /// verification. It carries no capability beyond what was verified.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct VerifiedImage {
+    image_offset: u64,
+    image_size: u64,
+    kernel_entry: u64,
+    architecture: Architecture,
+}
+
+impl VerifiedImage {
     /// Offset of the verified payload within the loaded image bytes.
-    pub image_offset: u64,
+    pub const fn image_offset(&self) -> u64 {
+        self.image_offset
+    }
+
     /// Length of the verified payload in bytes.
-    pub image_size: u64,
+    pub const fn image_size(&self) -> u64 {
+        self.image_size
+    }
+
     /// Kernel entry point declared by the verified manifest.
-    pub kernel_entry: u64,
+    pub const fn kernel_entry(&self) -> u64 {
+        self.kernel_entry
+    }
+
     /// Architecture the image was verified for.
-    pub architecture: Architecture,
+    pub const fn architecture(&self) -> Architecture {
+        self.architecture
+    }
 }
 
 /// Immutable boot-time trust configuration. Keys and revocations come from
@@ -168,6 +186,12 @@ pub fn secure_handoff(
     let signature =
         parse_signature_at_offset(image).ok_or(HandoffFailure::SignatureBlockInvalid)?;
 
+    // The fixed wire format reserves the manifest and signature block.
+    // A signed payload must never alias either metadata region.
+    if manifest.image_offset < MIN_SIGNED_IMAGE_SIZE as u64 {
+        return Err(HandoffFailure::PayloadRangeInvalid);
+    }
+
     store
         .verify_signed_image(&manifest, image, &signature, architecture)
         .map_err(HandoffFailure::Verification)?;
@@ -194,13 +218,18 @@ impl VerifiedImage {
     /// state untouched when the payload range does not describe a usable
     /// BootInfo range.
     pub fn apply_to(&self, loader: &mut LoaderState, image_load_address: u64) -> bool {
+        if loader.info.architecture != self.architecture || self.image_size == 0 {
+            return false;
+        }
+
         let base = match image_load_address.checked_add(self.image_offset) {
             Some(base) => base,
             None => return false,
         };
-        if self.image_size == 0 {
+        if base.checked_add(self.image_size).is_none() {
             return false;
         }
+
         loader.set_kernel_payload(base, self.image_size);
         true
     }
@@ -302,9 +331,9 @@ mod tests {
     fn a_correctly_signed_image_is_verified_and_applied() {
         let (image, store, _) = signed_image_fixture(0x42, 7);
         let verified = secure_handoff(&image, Architecture::X86_64, &store).unwrap();
-        assert_eq!(verified.image_offset, PAYLOAD_OFFSET);
-        assert_eq!(verified.image_size, PAYLOAD_SIZE);
-        assert_eq!(verified.kernel_entry, 0xffff_8000_0000_1000);
+        assert_eq!(verified.image_offset(), PAYLOAD_OFFSET);
+        assert_eq!(verified.image_size(), PAYLOAD_SIZE);
+        assert_eq!(verified.kernel_entry(), 0xffff_8000_0000_1000);
 
         let mut loader = LoaderState::new(Architecture::X86_64);
         assert!(verified.apply_to(&mut loader, 0x0010_0000));
@@ -433,14 +462,85 @@ mod tests {
     }
 
     #[test]
+    fn payload_must_start_after_manifest_and_signature() {
+        let signing = signing_key(0x33);
+        let manifest = Manifest {
+            magic: AWEOS_IMAGE_MAGIC,
+            version: AWEOS_MANIFEST_VERSION,
+            header_size: MANIFEST_WIRE_SIZE as u16,
+            boot_protocol: awe_boot_protocol::AWE_BOOT_VERSION,
+            architecture: Architecture::X86_64 as u32,
+            flags: FLAG_SIGNED,
+            image_offset: 0,
+            image_size: 8,
+            kernel_entry: 0xffff_8000_0000_1000,
+            min_boot_version: 0,
+            reserved: 0,
+            image_digest: Sha256::digest(AWEOS_IMAGE_MAGIC).into(),
+        };
+        let unsigned_block = SignatureBlock {
+            version: SIGNATURE_BLOCK_VERSION,
+            algorithm: SIGNATURE_ALGORITHM_ED25519,
+            key_id: 7,
+            signature: [0; 64],
+        };
+        let signature = SignatureBlock {
+            signature: signing
+                .sign(&manifest_signing_bytes(&manifest, &unsigned_block))
+                .to_bytes(),
+            ..unsigned_block
+        };
+
+        let mut image = Vec::new();
+        image.extend_from_slice(&encode_manifest(&manifest));
+        image.extend_from_slice(&encode_signature_block(&signature));
+        image.extend_from_slice(&[0u8; 8]);
+
+        let mut store = BootTrustStore::new();
+        store
+            .enroll(TrustedKey {
+                key_id: 7,
+                public_key: *signing.verifying_key().as_bytes(),
+            })
+            .unwrap();
+
+        // Prove the fixture is cryptographically valid: only the handoff
+        // layout policy must reject its metadata-overlapping payload.
+        assert_eq!(
+            store.verify_signed_image(&manifest, &image, &signature, Architecture::X86_64),
+            Ok(())
+        );
+        assert_eq!(
+            secure_handoff(&image, Architecture::X86_64, &store),
+            Err(HandoffFailure::PayloadRangeInvalid)
+        );
+    }
+
+    #[test]
     fn verified_payload_never_applies_an_unusable_range() {
         let (image, store, _) = signed_image_fixture(0x42, 7);
         let verified = secure_handoff(&image, Architecture::X86_64, &store).unwrap();
-        let mut loader = LoaderState::new(Architecture::X86_64);
-        // A load address that overflows must leave the loader untouched.
-        assert!(!verified.apply_to(&mut loader, u64::MAX));
-        assert_eq!(loader.info.kernel_base, 0);
-        assert_eq!(loader.info.kernel_size, 0);
+
+        // Overflow in image_load_address + image_offset.
+        let mut base_overflow = LoaderState::new(Architecture::X86_64);
+        assert!(!verified.apply_to(&mut base_overflow, u64::MAX));
+        assert_eq!(base_overflow.info.kernel_base, 0);
+        assert_eq!(base_overflow.info.kernel_size, 0);
+
+        // The base fits, but the complete [base, base + size) range does not.
+        let mut end_overflow = LoaderState::new(Architecture::X86_64);
+        assert!(!verified.apply_to(
+            &mut end_overflow,
+            u64::MAX - PAYLOAD_OFFSET
+        ));
+        assert_eq!(end_overflow.info.kernel_base, 0);
+        assert_eq!(end_overflow.info.kernel_size, 0);
+
+        // A verified image cannot be applied to a loader for another target.
+        let mut wrong_architecture = LoaderState::new(Architecture::Aarch64);
+        assert!(!verified.apply_to(&mut wrong_architecture, 0x0010_0000));
+        assert_eq!(wrong_architecture.info.kernel_base, 0);
+        assert_eq!(wrong_architecture.info.kernel_size, 0);
     }
 
     #[test]
