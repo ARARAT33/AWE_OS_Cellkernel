@@ -252,14 +252,14 @@ mod tests {
     extern crate std;
 
     use super::*;
-    use std::vec;
-    use std::vec::Vec;
     use crate::security::{
         AWEOS_IMAGE_MAGIC, AWEOS_MANIFEST_VERSION, FLAG_SIGNED, SIGNATURE_ALGORITHM_ED25519,
         SIGNATURE_BLOCK_VERSION, TrustedKey, manifest_signing_bytes,
     };
     use ed25519_dalek::{Signer, SigningKey};
     use sha2::{Digest, Sha256};
+    use std::vec;
+    use std::vec::Vec;
 
     const PAYLOAD_OFFSET: u64 = 256;
     const PAYLOAD_SIZE: u64 = 64;
@@ -580,7 +580,10 @@ mod tests {
             public_keys: &[*signing.verifying_key().as_bytes()],
             revoked_key_ids: &[9],
         };
-        assert_eq!(revoked_unknown.build_store().err(), Some(TrustConfigInvalid));
+        assert_eq!(
+            revoked_unknown.build_store().err(),
+            Some(TrustConfigInvalid)
+        );
     }
 
     #[test]
