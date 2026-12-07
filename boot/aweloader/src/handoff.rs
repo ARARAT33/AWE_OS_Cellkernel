@@ -54,7 +54,7 @@ pub enum HandoffFailure {
 
 /// A kernel payload that has passed manifest, digest and trust-store
 /// verification. It carries no capability beyond what was verified.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub struct VerifiedImage {
     image_offset: u64,
     image_size: u64,
