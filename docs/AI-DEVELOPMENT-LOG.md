@@ -1,3 +1,19 @@
+## 2026-12-07 — Run 37: close secure-handoff review findings
+
+- **Baseline:** resumed from main at `ef808296df5e5e03465a86b4027bfa7b73473fb2` and the existing open PR #103 on `feat/secure-handoff-contract-2026-12-06`. The PR head under review was `b6548cabe7ab1ffbf3b77699d6c789525de4fdfd`. Read the previous Run 36 entry, the handoff implementation, signed-image verifier, trust store, loader state, UEFI adapter and PR review threads before editing.
+- **Review findings:** the independent review identified four P2 issues in `handoff.rs`: callers could forge `VerifiedImage` through public fields; a correctly signed payload could overlap the manifest/signature metadata; `apply_to` checked base-address overflow but not the full physical range; and a verified image could be applied to a loader configured for another architecture.
+- **Implemented on the existing PR branch:** commit `5f26afac203d9c5b166d8821776223806c76080c`:
+  - made all `VerifiedImage` fields private and added read-only `const` accessors, so external safe callers cannot construct the proof-bearing value directly;
+  - rejected payload offsets below `MIN_SIGNED_IMAGE_SIZE` before returning a verified descriptor;
+  - made `apply_to` reject a mismatched loader architecture, zero-sized payloads, base overflow and end-of-range overflow before mutating `LoaderState`;
+  - added regression tests for a cryptographically valid image whose declared payload aliases the manifest, both physical-address overflow cases, and architecture mismatch; updated the successful-path assertions to use the read-only accessors.
+- **Changed files:** `boot/aweloader/src/handoff.rs` and this development log. No existing work was deleted, no force push was used, and main was not modified.
+- **Validation status:** source-level review and exact-text edit checks completed. This execution environment has no local Cargo/rustc/QEMU toolchain, so the new Rust tests, formatting, Clippy and boot tests were **not run locally**. The previous PR head `b6548cabe7ab1ffbf3b77699d6c789525de4fdfd` had 10 workflow runs conclude `action_required`; the jobs endpoint returned zero jobs for the inspected workflows, so those runs are not test evidence. Fresh checks on commit `5f26afac203d9c5b166d8821776223806c76080c` are required before the PR can be considered validated.
+- **Remaining boundaries:** PR #103 still contains a library-level verify-before-handoff contract only. The UEFI entry does not load image bytes, provision a production immutable trust root, call `secure_handoff`, emit `HANDOFF_VERIFIED_MARKER`, or assert unsigned/tampered-image rejection in QEMU. No end-to-end Secure Boot claim is made. Persistent revocation/anti-rollback, durable VirtIO block I/O and NIC-backed two-node CellNet also remain separate milestones.
+- **Next priorities:** obtain fresh exact-head CI for PR #103 and resolve any further review findings; then implement the UEFI image-loading and verify-before-transfer path with a production trust-root provisioning design and QEMU negative boot assertions. Do not merge PR #103 while its tests are unverified.
+
+---
+
 ## 2026-12-06 — Run 36: verify-before-handoff secure boot contract
 
 - **Baseline:** resumed from main at ef808296df5e5e03465a86b4027bfa7b73473fb2 after merging PR #102 (fail-closed BootTrustStore) this run. Audited the latest commits, open PRs, boot verifier, trust store, UEFI adapter stub, workspace manifest and prior dev-log entries before editing.
