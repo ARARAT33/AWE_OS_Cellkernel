@@ -673,7 +673,6 @@ mod tests {
     #[test]
     fn verified_payload_never_applies_an_unusable_range() {
         let (image, store, _) = signed_image_fixture(0x42, 7);
-        let verified = secure_handoff(&image, Architecture::X86_64, &store).unwrap();
 
         // Overflow in image_load_address + image_offset.
         let mut base_overflow = LoaderState::new(Architecture::X86_64);
