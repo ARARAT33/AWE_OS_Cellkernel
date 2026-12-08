@@ -1,3 +1,15 @@
+## 2026-12-08 — Run 39: harden the verified boot handoff contract
+
+- Resumed PR #103 from its Run 38 log, audited the current main/PR heads, Rust workspace, key kernel/runtime modules, boot scripts, workflow definitions, CI runs and outstanding review threads.
+- Hardened `boot/aweloader/src/handoff.rs`: `VerifiedImage<'image>` retains immutable verified bytes; `apply_to` consumes it and returns a one-shot `VerifiedHandoff` token retaining the image and loader state; transfer binds the entry pointer to the signed manifest; the load address must match the exact verified slice pointer; unsupported/mismatched architectures fail closed.
+- Added regression coverage for immutable bytes, signed-entry mismatch, image-address mismatch, unsupported targets and loader-architecture mismatch. The intermediate unused-binding Clippy failure was fixed before the final code-head validation.
+- Exact code head `c84df32e271e64fef383d49eee3a25f76cd375b2`: **715 passed / 0 failed across 57 Rust test targets**; formatting, workspace build, Clippy, Quality Gate, CI Diagnostics, QEMU ISO smoke, exception-injection self-test, VirtIO Runtime, Cloud Security/Release, safe-branch audit and four AOSIN installer jobs passed. Multi-Architecture Images was still queued behind an earlier run; no exact-head result is claimed.
+- Audit finding: the current UEFI image artifact is not proven bootable. `aweloader` is a library without a UEFI executable entry point; the build script ignores UEFI build failure; the image builder can substitute a stub and does not populate `EFI/BOOT/BOOTX64.EFI` on the FAT ESP. No OVMF UEFI boot or end-to-end secure handoff is claimed.
+- PR #103 remains open and unmerged. All six inline review threads are now resolved; no force push, branch deletion or main-branch write was performed.
+- Detailed architecture audit, exact workflow evidence, honest limitations and next priorities: [Run 39 report](AI-DEVELOPMENT-LOG-2026-12-08-run39.md).
+
+---
+
 ## 2026-12-07 — Run 37: close secure-handoff review findings
 
 - **Baseline:** resumed from main at `ef808296df5e5e03465a86b4027bfa7b73473fb2` and the existing open PR #103 on `feat/secure-handoff-contract-2026-12-06`. The PR head under review was `b6548cabe7ab1ffbf3b77699d6c789525de4fdfd`. Read the previous Run 36 entry, the handoff implementation, signed-image verifier, trust store, loader state, UEFI adapter and PR review threads before editing.
