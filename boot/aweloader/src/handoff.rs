@@ -80,7 +80,7 @@ impl core::fmt::Debug for VerifiedImage<'_> {
     }
 }
 
-impl VerifiedImage<'_> {
+impl<'image> VerifiedImage<'image> {
     /// Offset of the verified payload within the loaded image bytes.
     pub const fn image_offset(&self) -> u64 {
         self.image_offset
@@ -244,7 +244,7 @@ pub fn secure_handoff<'image>(
     })
 }
 
-impl VerifiedImage<'_> {
+impl<'image> VerifiedImage<'image> {
     /// Populate the loader state with the verified kernel payload.
     ///
     /// image_load_address is the address at which the UEFI stage placed
