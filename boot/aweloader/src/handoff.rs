@@ -158,10 +158,7 @@ impl<'image, 'loader> VerifiedHandoff<'image, 'loader> {
     /// The kernel entry must be valid for the verified image architecture,
     /// and loader memory (including BootInfo and the image buffer) must
     /// remain mapped and readable after the transfer.
-    pub unsafe fn transfer(
-        self,
-        kernel_entry: extern "C" fn(*const BootInfo) -> !,
-    ) -> ! {
+    pub unsafe fn transfer(self, kernel_entry: extern "C" fn(*const BootInfo) -> !) -> ! {
         unsafe { crate::handoff(kernel_entry, &self.loader.info) }
     }
 }
@@ -437,7 +434,10 @@ mod tests {
 
         let mut loader = LoaderState::new(Architecture::X86_64);
         let handoff = verified.apply_to(&mut loader, 0x0010_0000).unwrap();
-        assert_eq!(handoff.boot_info().kernel_base, 0x0010_0000 + PAYLOAD_OFFSET);
+        assert_eq!(
+            handoff.boot_info().kernel_base,
+            0x0010_0000 + PAYLOAD_OFFSET
+        );
         assert_eq!(handoff.boot_info().kernel_size, PAYLOAD_SIZE);
         assert_eq!(
             handoff.verified_payload(),
