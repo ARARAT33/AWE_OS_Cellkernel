@@ -1,5 +1,6 @@
 #![no_std]
 
+pub mod handoff;
 pub mod security;
 pub mod trust;
 pub mod validate;

@@ -1,3 +1,56 @@
+## 2026-12-08 — Run 39: harden the verified boot handoff contract
+
+- Resumed PR #103 from its Run 38 log, audited the current main/PR heads, Rust workspace, key kernel/runtime modules, boot scripts, workflow definitions, CI runs and outstanding review threads.
+- Hardened `boot/aweloader/src/handoff.rs`: `VerifiedImage<'image>` retains immutable verified bytes; `apply_to` consumes it and returns a one-shot `VerifiedHandoff` token retaining the image and loader state; transfer binds the entry pointer to the signed manifest; the load address must match the exact verified slice pointer; unsupported/mismatched architectures fail closed.
+- Added regression coverage for immutable bytes, signed-entry mismatch, image-address mismatch, unsupported targets and loader-architecture mismatch. The intermediate unused-binding Clippy failure was fixed before the final code-head validation.
+- Exact code head `c84df32e271e64fef383d49eee3a25f76cd375b2`: **715 passed / 0 failed across 57 Rust test targets**; formatting, workspace build, Clippy, Quality Gate, CI Diagnostics, QEMU ISO smoke, exception-injection self-test, VirtIO Runtime, Cloud Security/Release, safe-branch audit and four AOSIN installer jobs passed. Multi-Architecture Images was still queued behind an earlier run; no exact-head result is claimed.
+- Audit finding: the current UEFI image artifact is not proven bootable. `aweloader` is a library without a UEFI executable entry point; the build script ignores UEFI build failure; the image builder can substitute a stub and does not populate `EFI/BOOT/BOOTX64.EFI` on the FAT ESP. No OVMF UEFI boot or end-to-end secure handoff is claimed.
+- PR #103 remains open and unmerged. All six inline review threads are now resolved; no force push, branch deletion or main-branch write was performed.
+- Detailed architecture audit, exact workflow evidence, honest limitations and next priorities: [Run 39 report](AI-DEVELOPMENT-LOG-2026-12-08-run39.md).
+
+---
+
+## 2026-12-07 — Run 37: close secure-handoff review findings
+
+- **Baseline:** resumed from main at `ef808296df5e5e03465a86b4027bfa7b73473fb2` and the existing open PR #103 on `feat/secure-handoff-contract-2026-12-06`. The PR head under review was `b6548cabe7ab1ffbf3b77699d6c789525de4fdfd`. Read the previous Run 36 entry, the handoff implementation, signed-image verifier, trust store, loader state, UEFI adapter and PR review threads before editing.
+- **Review findings:** the independent review identified four P2 issues in `handoff.rs`: callers could forge `VerifiedImage` through public fields; a correctly signed payload could overlap the manifest/signature metadata; `apply_to` checked base-address overflow but not the full physical range; and a verified image could be applied to a loader configured for another architecture.
+- **Implemented on the existing PR branch:** commit `5f26afac203d9c5b166d8821776223806c76080c`:
+  - made all `VerifiedImage` fields private and added read-only `const` accessors, so external safe callers cannot construct the proof-bearing value directly;
+  - rejected payload offsets below `MIN_SIGNED_IMAGE_SIZE` before returning a verified descriptor;
+  - made `apply_to` reject a mismatched loader architecture, zero-sized payloads, base overflow and end-of-range overflow before mutating `LoaderState`;
+  - added regression tests for a cryptographically valid image whose declared payload aliases the manifest, both physical-address overflow cases, and architecture mismatch; updated the successful-path assertions to use the read-only accessors.
+- **Changed files:** `boot/aweloader/src/handoff.rs` and this development log. No existing work was deleted, no force push was used, and main was not modified.
+- **Validation status:** no local Cargo/rustc/QEMU toolchain was available, so validation was performed by GitHub Actions. The initial `b6548cabe7ab1ffbf3b77699d6c789525de4fdfd` runs concluded `action_required` with zero jobs and are not test evidence. Subsequent exact-head compile failures are recorded below; the later successful exact-head results are recorded in the validation checkpoint.
+- **CI-driven corrections:** the first exact-head compile exposed an unsupported derived `Debug` implementation because `Architecture` intentionally has no `Debug` trait; `VerifiedImage` now keeps its fields private and uses a manual diagnostic formatter that prints the architecture's numeric ABI value. The next test compile exposed missing `std::vec` imports in the `no_std` test module and assertions that compared non-`PartialEq` values; those were corrected. The subsequent run then exposed four `E0716` errors because `TrustConfig` required `'static` slices even though its tests use local deterministic key fixtures; its references now carry a normal borrow lifetime. The rustfmt workflow completed successfully and applied formatting in bot commit `21368689e16b5c00315285f364a19c78707e7752`. These failed attempts are retained as failures, not counted as passes.
+- **Exact current PR-head validation:** PR head `6ba6344bb7b884ffb085710c135850c6052daad6` (code changes in `49853b13a7c86b76b2cff95cf888f830369761d3`, followed by this log commit) has successful evidence from the observed workflows:
+  - AWEOS CI Pipeline: workspace compilation, all workspace tests, formatting, boot-image build and artifact verification passed.
+  - Quality Gate: UEFI loader and Rust workspace jobs passed; the workspace log records **723 passed / 0 failed** across the test binaries, including **503 kernel tests**, **4 kernel-bin tests** and **27 aweloader tests** (including the nine new handoff tests).
+  - Clippy report: passed on the exact PR head.
+  - Bootable Image Pipeline: QEMU ISO smoke boot and the exception-injection self-test both passed.
+  - VirtIO Runtime: storage/driver contract tests, kernel build, ELF validation, QEMU VirtIO PCI-device exposure and boot to `AWEOS: kernel state = RUNNING` passed. This still proves transport exposure and boot, **not** block read/write, flush or durable persistence.
+  - Cloud Security and Cloud Release Contract passed; all four Linux/Windows GUI/CLI installer jobs passed; safe-branch integration audit passed.
+  - Multi-Architecture Images was still running when this entry was updated. Even if its image build passes, that remains build evidence, not ARM64/RISC-V hardware runtime proof.
+- **Review state:** all four P2 inline review threads on PR #103 were resolved after the corresponding code fixes and successful compile/test/Clippy evidence. PR #103 remains open and unmerged; no main-branch write, force push or branch deletion was performed.
+- **Remaining boundaries:** PR #103 still contains a library-level verify-before-handoff contract only. The UEFI entry does not load image bytes, provision a production immutable trust root, call `secure_handoff`, emit `HANDOFF_VERIFIED_MARKER`, or assert unsigned/tampered-image rejection in QEMU. No end-to-end Secure Boot claim is made. Persistent revocation/anti-rollback, durable VirtIO block I/O and NIC-backed two-node CellNet also remain separate milestones.
+- **Next priorities:** finish or record the current Multi-Architecture Images rerun (build-only evidence), then wire `secure_handoff()` into the actual UEFI image-loading path with immutable trust-root provisioning, fail-closed serial output and QEMU unsigned/tampered-image rejection assertions. Keep persistent revocation/anti-rollback, durable VirtIO block I/O and NIC-backed two-node CellNet as separate milestones. PR #103 remains open and must not be merged until all required checks and review approval are complete.
+
+---
+
+## 2026-12-06 — Run 36: verify-before-handoff secure boot contract
+
+- **Baseline:** resumed from main at ef808296df5e5e03465a86b4027bfa7b73473fb2 after merging PR #102 (fail-closed BootTrustStore) this run. Audited the latest commits, open PRs, boot verifier, trust store, UEFI adapter stub, workspace manifest and prior dev-log entries before editing.
+- **This run's implementation:** new `boot/aweloader/src/handoff.rs` on branch `feat/secure-handoff-contract-2026-12-06`, the verify-before-handoff contract that Run 35 listed as the next priority:
+  - fixed wire layout: manifest (88 bytes) + detached signature block (72 bytes) + verified payload, with fail-closed typed errors (`LayoutTooShort`, `ManifestHeaderInvalid`, `SignatureBlockInvalid`, `Verification`, `PayloadRangeInvalid`);
+  - `secure_handoff()` parses the manifest and signature block from fixed offsets, then delegates policy and cryptographic verification to the PR #102 trust store; no code path returns a partially verified payload;
+  - `TrustConfig` turns immutable loader configuration (key IDs, public keys, revocations) into a `BootTrustStore` and fails closed on malformed or inconsistent configuration, including revocation of an unenrolled key;
+  - `VerifiedImage::apply_to()` populates `LoaderState` with the verified payload range only after verification, rejecting overflow and zero-size ranges while leaving loader state untouched;
+  - `HANDOFF_VERIFIED_MARKER` is defined as the serial marker the UEFI stage must print only after a verified handoff is prepared;
+  - eight new unit tests cover accept, tampered payload/manifest/signature rejection, untrusted/revoked/empty-store policy failures before cryptography, short and malformed layouts, out-of-range payloads, unusable BootInfo ranges, fail-closed trust configs and end-to-end accept/revoke.
+- **Changed files:** `boot/aweloader/src/handoff.rs` (new); `boot/aweloader/src/lib.rs` (module export); `docs/AI-DEVELOPMENT-LOG.md` (this entry).
+- **Honest limits:** this run has no local Cargo/QEMU toolchain, so validation depends on GitHub Actions on the exact branch head; this entry will be corrected with real test results after CI completes. The UEFI boot stage still does not consume this contract: no image bytes are loaded, no production trust root is pinned, the marker is not yet printed, and no QEMU unsigned/tampered-image rejection assertion exists yet. No end-to-end Secure Boot is claimed. The UEFI handoff wiring, persistent revocation/anti-rollback, durable VirtIO block I/O and NIC-backed two-node CellNet remain separate future milestones.
+- **Next priorities:** observe CI on this branch, fix any failures, then wire `secure_handoff()` into the UEFI entry with an immutable trust root and fail-closed serial output; add QEMU assertions that an unsigned or tampered image aborts boot before kernel entry.
+
+---
 ## 2026-12-06 — Run 35: harden boot trust-store revocation
 
 - **Baseline:** `main` remained at `fc1dce07360942106042fb9ff243f7702e6542a0`; PR #102 was resumed on `feat/boot-trust-store-2026-12-05`. PR #101's signed-image verifier is already merged. PR #102 remains open and unmerged.

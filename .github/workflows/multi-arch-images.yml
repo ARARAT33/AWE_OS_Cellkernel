@@ -10,9 +10,13 @@ on:
 permissions:
   contents: read
 
+# Multi-arch image builds back required checks on open PRs. Cancelling an
+# in-progress run on every new push (rustfmt-fix bot, follow-up commits) left
+# the check in the "cancelled" state and blocked PR merge validation. Each run
+# is cheap and idempotent, so let every triggered run finish instead.
 concurrency:
   group: multi-arch-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   build-multi-arch-images:
