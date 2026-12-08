@@ -24,7 +24,7 @@
 use crate::LoaderState;
 use crate::security::{Manifest, SIGNATURE_BLOCK_SIZE, SignatureBlock, parse_signature_block};
 use crate::trust::{BootTrustStore, VerificationFailure};
-use awe_boot_protocol::Architecture;
+use awe_boot_protocol::{Architecture, BootInfo};
 
 /// Wire size of the manifest header. Must match the in-memory Manifest
 /// struct size.
@@ -52,11 +52,13 @@ pub enum HandoffFailure {
     Verification(VerificationFailure),
     /// The verified payload does not describe a usable BootInfo range.
     PayloadRangeInvalid,
+    /// The destination loader targets a different architecture.
+    LoaderArchitectureMismatch,
 }
 
 /// A kernel payload that has passed manifest, digest and trust-store
 /// verification. It carries no capability beyond what was verified.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(PartialEq, Eq)]
 pub struct VerifiedImage<'image> {
     // Keep the exact verified bytes immutably borrowed for the lifetime of
     // this descriptor. Safe Rust callers cannot mutate or replace the source
@@ -111,6 +113,56 @@ impl<'image> VerifiedImage<'image> {
         let size = usize::try_from(self.image_size).ok()?;
         let end = start.checked_add(size)?;
         self.image.get(start..end)
+    }
+}
+
+/// A one-shot, verified handoff token.
+///
+/// The token retains both the immutable image bytes and a borrow of the
+/// populated loader state. Safe Rust cannot mutate the source image or
+/// rewrite the BootInfo while this token is alive. The intended transfer
+/// path consumes the token with VerifiedHandoff::transfer.
+pub struct VerifiedHandoff<'image, 'loader> {
+    image: &'image [u8],
+    loader: &'loader LoaderState,
+}
+
+impl<'image, 'loader> VerifiedHandoff<'image, 'loader> {
+    /// Borrow the payload bytes whose digest and signature were verified.
+    pub fn verified_payload(&self) -> Option<&'image [u8]> {
+        let start = usize::try_from(self.image_offset()).ok()?;
+        let size = usize::try_from(self.image_size()).ok()?;
+        let end = start.checked_add(size)?;
+        self.image.get(start..end)
+    }
+
+    /// Borrow the exact BootInfo that will be passed to the kernel.
+    pub fn boot_info(&self) -> &BootInfo {
+        &self.loader.info
+    }
+
+    fn image_offset(&self) -> u64 {
+        let bytes = self.image.get(..MANIFEST_WIRE_SIZE)?;
+        u64::from_le_bytes(bytes[24..32].try_into().ok()?)
+    }
+
+    fn image_size(&self) -> u64 {
+        let bytes = self.image.get(..MANIFEST_WIRE_SIZE)?;
+        u64::from_le_bytes(bytes[32..40].try_into().ok()?)
+    }
+
+    /// Transfer control while the verified image and BootInfo borrows remain
+    /// live. This method consumes the token and cannot return.
+    ///
+    /// # Safety
+    /// The kernel entry must be valid for the verified image architecture,
+    /// and loader memory (including BootInfo and the image buffer) must
+    /// remain mapped and readable after the transfer.
+    pub unsafe fn transfer(
+        self,
+        kernel_entry: extern "C" fn(*const BootInfo) -> !,
+    ) -> ! {
+        unsafe { crate::handoff(kernel_entry, &self.loader.info) }
     }
 }
 
@@ -245,31 +297,37 @@ pub fn secure_handoff<'image>(
 }
 
 impl<'image> VerifiedImage<'image> {
-    /// Populate the loader state with the verified kernel payload.
+    /// Populate BootInfo and return a one-shot token that retains the
+    /// immutable image borrow until the verified transfer is consumed.
     ///
-    /// image_load_address is the address at which the UEFI stage placed
-    /// the complete image bytes. Returns false and leaves the loader
-    /// state untouched when the payload range does not describe a usable
-    /// BootInfo range.
-    pub fn apply_to(&self, loader: &mut LoaderState, image_load_address: u64) -> bool {
-        if !self.architecture.is_supported()
-            || loader.info.architecture != self.architecture
-            || self.image_size == 0
-            || self.verified_payload().is_none()
-        {
-            return false;
+    /// image_load_address is the address at which the complete signed image
+    /// was loaded. On every error the loader state remains unchanged.
+    pub fn apply_to<'loader>(
+        self,
+        loader: &'loader mut LoaderState,
+        image_load_address: u64,
+    ) -> Result<VerifiedHandoff<'image, 'loader>, HandoffFailure> {
+        if !self.architecture.is_supported() {
+            return Err(HandoffFailure::UnsupportedArchitecture);
+        }
+        if loader.info.architecture != self.architecture {
+            return Err(HandoffFailure::LoaderArchitectureMismatch);
+        }
+        if self.image_size == 0 || self.verified_payload().is_none() {
+            return Err(HandoffFailure::PayloadRangeInvalid);
         }
 
-        let base = match image_load_address.checked_add(self.image_offset) {
-            Some(base) => base,
-            None => return false,
-        };
-        if base.checked_add(self.image_size).is_none() {
-            return false;
-        }
+        let base = image_load_address
+            .checked_add(self.image_offset)
+            .ok_or(HandoffFailure::PayloadRangeInvalid)?;
+        base.checked_add(self.image_size)
+            .ok_or(HandoffFailure::PayloadRangeInvalid)?;
 
         loader.set_kernel_payload(base, self.image_size);
-        true
+        Ok(VerifiedHandoff {
+            image: self.image,
+            loader,
+        })
     }
 }
 
@@ -378,9 +436,13 @@ mod tests {
         assert_eq!(verified.kernel_entry(), 0xffff_8000_0000_1000);
 
         let mut loader = LoaderState::new(Architecture::X86_64);
-        assert!(verified.apply_to(&mut loader, 0x0010_0000));
-        assert_eq!(loader.info.kernel_base, 0x0010_0000 + PAYLOAD_OFFSET);
-        assert_eq!(loader.info.kernel_size, PAYLOAD_SIZE);
+        let handoff = verified.apply_to(&mut loader, 0x0010_0000).unwrap();
+        assert_eq!(handoff.boot_info().kernel_base, 0x0010_0000 + PAYLOAD_OFFSET);
+        assert_eq!(handoff.boot_info().kernel_size, PAYLOAD_SIZE);
+        assert_eq!(
+            handoff.verified_payload(),
+            Some(&image[PAYLOAD_OFFSET as usize..])
+        );
     }
 
     #[test]
@@ -586,19 +648,31 @@ mod tests {
 
         // Overflow in image_load_address + image_offset.
         let mut base_overflow = LoaderState::new(Architecture::X86_64);
-        assert!(!verified.apply_to(&mut base_overflow, u64::MAX));
+        let verified = secure_handoff(&image, Architecture::X86_64, &store).unwrap();
+        assert!(matches!(
+            verified.apply_to(&mut base_overflow, u64::MAX),
+            Err(HandoffFailure::PayloadRangeInvalid)
+        ));
         assert_eq!(base_overflow.info.kernel_base, 0);
         assert_eq!(base_overflow.info.kernel_size, 0);
 
         // The base fits, but the complete [base, base + size) range does not.
         let mut end_overflow = LoaderState::new(Architecture::X86_64);
-        assert!(!verified.apply_to(&mut end_overflow, u64::MAX - PAYLOAD_OFFSET));
+        let verified = secure_handoff(&image, Architecture::X86_64, &store).unwrap();
+        assert!(matches!(
+            verified.apply_to(&mut end_overflow, u64::MAX - PAYLOAD_OFFSET),
+            Err(HandoffFailure::PayloadRangeInvalid)
+        ));
         assert_eq!(end_overflow.info.kernel_base, 0);
         assert_eq!(end_overflow.info.kernel_size, 0);
 
         // A verified image cannot be applied to a loader for another target.
         let mut wrong_architecture = LoaderState::new(Architecture::Aarch64);
-        assert!(!verified.apply_to(&mut wrong_architecture, 0x0010_0000));
+        let verified = secure_handoff(&image, Architecture::X86_64, &store).unwrap();
+        assert!(matches!(
+            verified.apply_to(&mut wrong_architecture, 0x0010_0000),
+            Err(HandoffFailure::LoaderArchitectureMismatch)
+        ));
         assert_eq!(wrong_architecture.info.kernel_base, 0);
         assert_eq!(wrong_architecture.info.kernel_size, 0);
     }
