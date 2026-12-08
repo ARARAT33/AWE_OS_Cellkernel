@@ -54,6 +54,8 @@ pub enum HandoffFailure {
     PayloadRangeInvalid,
     /// The destination loader targets a different architecture.
     LoaderArchitectureMismatch,
+    /// The supplied entry point does not match the signed manifest.
+    EntryPointMismatch,
 }
 
 /// A kernel payload that has passed manifest, digest and trust-store
@@ -124,16 +126,24 @@ impl<'image> VerifiedImage<'image> {
 /// path consumes the token with VerifiedHandoff::transfer.
 pub struct VerifiedHandoff<'image, 'loader> {
     image: &'image [u8],
+    image_offset: u64,
+    image_size: u64,
+    kernel_entry: u64,
     loader: &'loader LoaderState,
 }
 
 impl<'image, 'loader> VerifiedHandoff<'image, 'loader> {
     /// Borrow the payload bytes whose digest and signature were verified.
     pub fn verified_payload(&self) -> Option<&'image [u8]> {
-        let start = usize::try_from(self.image_offset()).ok()?;
-        let size = usize::try_from(self.image_size()).ok()?;
+        let start = usize::try_from(self.image_offset).ok()?;
+        let size = usize::try_from(self.image_size).ok()?;
         let end = start.checked_add(size)?;
         self.image.get(start..end)
+    }
+
+    /// Entry point authenticated by the signed manifest.
+    pub const fn kernel_entry(&self) -> u64 {
+        self.kernel_entry
     }
 
     /// Borrow the exact BootInfo that will be passed to the kernel.
@@ -141,24 +151,21 @@ impl<'image, 'loader> VerifiedHandoff<'image, 'loader> {
         &self.loader.info
     }
 
-    fn image_offset(&self) -> u64 {
-        let bytes = self.image.get(..MANIFEST_WIRE_SIZE)?;
-        u64::from_le_bytes(bytes[24..32].try_into().ok()?)
-    }
-
-    fn image_size(&self) -> u64 {
-        let bytes = self.image.get(..MANIFEST_WIRE_SIZE)?;
-        u64::from_le_bytes(bytes[32..40].try_into().ok()?)
-    }
-
     /// Transfer control while the verified image and BootInfo borrows remain
-    /// live. This method consumes the token and cannot return.
+    /// live. This method consumes the token and cannot return on success.
     ///
     /// # Safety
-    /// The kernel entry must be valid for the verified image architecture,
-    /// and loader memory (including BootInfo and the image buffer) must
-    /// remain mapped and readable after the transfer.
-    pub unsafe fn transfer(self, kernel_entry: extern "C" fn(*const BootInfo) -> !) -> ! {
+    /// The supplied function pointer must be executable and mapped at the
+    /// exact entry address authenticated by the manifest. Loader memory
+    /// (including BootInfo and the image buffer) must remain mapped and
+    /// readable after the transfer.
+    pub unsafe fn transfer(
+        self,
+        kernel_entry: extern "C" fn(*const BootInfo) -> !,
+    ) -> Result<(), HandoffFailure> {
+        if kernel_entry as usize as u64 != self.kernel_entry {
+            return Err(HandoffFailure::EntryPointMismatch);
+        }
         unsafe { crate::handoff(kernel_entry, &self.loader.info) }
     }
 }
@@ -323,6 +330,9 @@ impl<'image> VerifiedImage<'image> {
         loader.set_kernel_payload(base, self.image_size);
         Ok(VerifiedHandoff {
             image: self.image,
+            image_offset: self.image_offset,
+            image_size: self.image_size,
+            kernel_entry: self.kernel_entry,
             loader,
         })
     }
@@ -454,6 +464,25 @@ mod tests {
                 Err(HandoffFailure::UnsupportedArchitecture)
             );
         }
+    }
+
+    #[test]
+    fn verified_handoff_rejects_an_entrypoint_not_bound_to_the_signed_manifest() {
+        extern "C" fn unexpected_entry(_: *const BootInfo) -> ! {
+            loop {
+                core::hint::spin_loop();
+            }
+        }
+
+        let (image, store, _) = signed_image_fixture(0x42, 7);
+        let verified = secure_handoff(&image, Architecture::X86_64, &store).unwrap();
+        let mut loader = LoaderState::new(Architecture::X86_64);
+        let handoff = verified.apply_to(&mut loader, 0x0010_0000).unwrap();
+        assert_eq!(handoff.kernel_entry(), 0xffff_8000_0000_1000);
+        assert_eq!(
+            unsafe { handoff.transfer(unexpected_entry) },
+            Err(HandoffFailure::EntryPointMismatch)
+        );
     }
 
     #[test]
