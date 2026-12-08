@@ -42,6 +42,8 @@ pub const HANDOFF_VERIFIED_MARKER: &[u8] = b"AWEOS:HANDOFF:VERIFIED";
 pub enum HandoffFailure {
     /// The image is shorter than the fixed manifest + signature layout.
     LayoutTooShort,
+    /// The requested architecture is not accepted by the boot protocol.
+    UnsupportedArchitecture,
     /// The manifest magic or header size is wrong for this wire layout.
     ManifestHeaderInvalid,
     /// The signature block does not parse at its fixed offset.
@@ -55,14 +57,18 @@ pub enum HandoffFailure {
 /// A kernel payload that has passed manifest, digest and trust-store
 /// verification. It carries no capability beyond what was verified.
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub struct VerifiedImage {
+pub struct VerifiedImage<'image> {
+    // Keep the exact verified bytes immutably borrowed for the lifetime of
+    // this descriptor. Safe Rust callers cannot mutate or replace the source
+    // buffer while a VerifiedImage remains live.
+    image: &'image [u8],
     image_offset: u64,
     image_size: u64,
     kernel_entry: u64,
     architecture: Architecture,
 }
 
-impl core::fmt::Debug for VerifiedImage {
+impl core::fmt::Debug for VerifiedImage<'_> {
     fn fmt(&self, formatter: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         formatter
             .debug_struct("VerifiedImage")
@@ -74,7 +80,7 @@ impl core::fmt::Debug for VerifiedImage {
     }
 }
 
-impl VerifiedImage {
+impl VerifiedImage<'_> {
     /// Offset of the verified payload within the loaded image bytes.
     pub const fn image_offset(&self) -> u64 {
         self.image_offset
@@ -93,6 +99,18 @@ impl VerifiedImage {
     /// Architecture the image was verified for.
     pub const fn architecture(&self) -> Architecture {
         self.architecture
+    }
+
+    /// Borrow the exact payload bytes covered by the verified digest.
+    ///
+    /// The returned slice has the same lifetime as the descriptor's source
+    /// image. Keeping this descriptor alive therefore keeps the verified
+    /// source bytes immutably borrowed until the caller completes handoff.
+    pub fn verified_payload(&self) -> Option<&'image [u8]> {
+        let start = usize::try_from(self.image_offset).ok()?;
+        let size = usize::try_from(self.image_size).ok()?;
+        let end = start.checked_add(size)?;
+        self.image.get(start..end)
     }
 }
 
@@ -183,11 +201,14 @@ fn parse_signature_at_offset(image: &[u8]) -> Option<SignatureBlock> {
 /// All rejection paths are typed and none returns a partially verified
 /// payload. The verification order is policy first (trust store), then
 /// structure, so revoked or untrusted keys never reach cryptographic work.
-pub fn secure_handoff(
-    image: &[u8],
+pub fn secure_handoff<'image>(
+    image: &'image [u8],
     architecture: Architecture,
     store: &BootTrustStore,
-) -> Result<VerifiedImage, HandoffFailure> {
+) -> Result<VerifiedImage<'image>, HandoffFailure> {
+    if !architecture.is_supported() {
+        return Err(HandoffFailure::UnsupportedArchitecture);
+    }
     if image.len() < MIN_SIGNED_IMAGE_SIZE {
         return Err(HandoffFailure::LayoutTooShort);
     }
@@ -215,6 +236,7 @@ pub fn secure_handoff(
         .ok_or(HandoffFailure::PayloadRangeInvalid)?;
 
     Ok(VerifiedImage {
+        image,
         image_offset: manifest.image_offset,
         image_size: manifest.image_size,
         kernel_entry: manifest.kernel_entry,
@@ -222,7 +244,7 @@ pub fn secure_handoff(
     })
 }
 
-impl VerifiedImage {
+impl VerifiedImage<'_> {
     /// Populate the loader state with the verified kernel payload.
     ///
     /// image_load_address is the address at which the UEFI stage placed
@@ -230,7 +252,11 @@ impl VerifiedImage {
     /// state untouched when the payload range does not describe a usable
     /// BootInfo range.
     pub fn apply_to(&self, loader: &mut LoaderState, image_load_address: u64) -> bool {
-        if loader.info.architecture != self.architecture || self.image_size == 0 {
+        if !self.architecture.is_supported()
+            || loader.info.architecture != self.architecture
+            || self.image_size == 0
+            || self.verified_payload().is_none()
+        {
             return false;
         }
 
@@ -355,6 +381,27 @@ mod tests {
         assert!(verified.apply_to(&mut loader, 0x0010_0000));
         assert_eq!(loader.info.kernel_base, 0x0010_0000 + PAYLOAD_OFFSET);
         assert_eq!(loader.info.kernel_size, PAYLOAD_SIZE);
+    }
+
+    #[test]
+    fn secure_handoff_rejects_unsupported_architectures_before_verification() {
+        let (image, store, _) = signed_image_fixture(0x42, 7);
+        for architecture in [Architecture::X86, Architecture::Arm, Architecture::RiscV32] {
+            assert_eq!(
+                secure_handoff(&image, architecture, &store),
+                Err(HandoffFailure::UnsupportedArchitecture)
+            );
+        }
+    }
+
+    #[test]
+    fn verified_image_retains_an_immutable_borrow_of_the_verified_payload() {
+        let (image, store, _) = signed_image_fixture(0x42, 7);
+        let verified = secure_handoff(&image, Architecture::X86_64, &store).unwrap();
+        assert_eq!(
+            verified.verified_payload(),
+            Some(&image[PAYLOAD_OFFSET as usize..])
+        );
     }
 
     #[test]
