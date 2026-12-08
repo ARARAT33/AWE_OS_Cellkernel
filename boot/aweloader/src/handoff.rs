@@ -56,6 +56,8 @@ pub enum HandoffFailure {
     LoaderArchitectureMismatch,
     /// The supplied entry point does not match the signed manifest.
     EntryPointMismatch,
+    /// The supplied load address is not the address of the verified image slice.
+    ImageAddressMismatch,
 }
 
 /// A kernel payload that has passed manifest, digest and trust-store
@@ -304,8 +306,9 @@ impl<'image> VerifiedImage<'image> {
     /// Populate BootInfo and return a one-shot token that retains the
     /// immutable image borrow until the verified transfer is consumed.
     ///
-    /// image_load_address is the address at which the complete signed image
-    /// was loaded. On every error the loader state remains unchanged.
+    /// image_load_address must be the identity-mapped physical address of
+    /// this exact image slice. This prevents verifying one buffer and
+    /// handing off a different buffer. On every error loader state is unchanged.
     pub fn apply_to<'loader>(
         self,
         loader: &'loader mut LoaderState,
@@ -321,7 +324,12 @@ impl<'image> VerifiedImage<'image> {
             return Err(HandoffFailure::PayloadRangeInvalid);
         }
 
-        let base = image_load_address
+        let image_pointer = self.image.as_ptr() as usize as u64;
+        if image_load_address != image_pointer {
+            return Err(HandoffFailure::ImageAddressMismatch);
+        }
+
+        let base = image_pointer
             .checked_add(self.image_offset)
             .ok_or(HandoffFailure::PayloadRangeInvalid)?;
         base.checked_add(self.image_size)
@@ -443,10 +451,11 @@ mod tests {
         assert_eq!(verified.kernel_entry(), 0xffff_8000_0000_1000);
 
         let mut loader = LoaderState::new(Architecture::X86_64);
-        let handoff = verified.apply_to(&mut loader, 0x0010_0000).unwrap();
+        let image_load_address = image.as_ptr() as usize as u64;
+        let handoff = verified.apply_to(&mut loader, image_load_address).unwrap();
         assert_eq!(
             handoff.boot_info().kernel_base,
-            0x0010_0000 + PAYLOAD_OFFSET
+            image_load_address + PAYLOAD_OFFSET
         );
         assert_eq!(handoff.boot_info().kernel_size, PAYLOAD_SIZE);
         assert_eq!(
@@ -477,7 +486,8 @@ mod tests {
         let (image, store, _) = signed_image_fixture(0x42, 7);
         let verified = secure_handoff(&image, Architecture::X86_64, &store).unwrap();
         let mut loader = LoaderState::new(Architecture::X86_64);
-        let handoff = verified.apply_to(&mut loader, 0x0010_0000).unwrap();
+        let image_load_address = image.as_ptr() as usize as u64;
+        let handoff = verified.apply_to(&mut loader, image_load_address).unwrap();
         assert_eq!(handoff.kernel_entry(), 0xffff_8000_0000_1000);
         assert_eq!(
             unsafe { handoff.transfer(unexpected_entry) },
@@ -671,34 +681,25 @@ mod tests {
     }
 
     #[test]
-    fn verified_payload_never_applies_an_unusable_range() {
+    fn verified_payload_requires_exact_buffer_address_and_matching_loader() {
         let (image, store, _) = signed_image_fixture(0x42, 7);
 
-        // Overflow in image_load_address + image_offset.
-        let mut base_overflow = LoaderState::new(Architecture::X86_64);
+        // Verifying one byte buffer must not authorize a different load address.
+        let mut wrong_address = LoaderState::new(Architecture::X86_64);
         let verified = secure_handoff(&image, Architecture::X86_64, &store).unwrap();
         assert!(matches!(
-            verified.apply_to(&mut base_overflow, u64::MAX),
-            Err(HandoffFailure::PayloadRangeInvalid)
+            verified.apply_to(&mut wrong_address, 0x0010_0000),
+            Err(HandoffFailure::ImageAddressMismatch)
         ));
-        assert_eq!(base_overflow.info.kernel_base, 0);
-        assert_eq!(base_overflow.info.kernel_size, 0);
-
-        // The base fits, but the complete [base, base + size) range does not.
-        let mut end_overflow = LoaderState::new(Architecture::X86_64);
-        let verified = secure_handoff(&image, Architecture::X86_64, &store).unwrap();
-        assert!(matches!(
-            verified.apply_to(&mut end_overflow, u64::MAX - PAYLOAD_OFFSET),
-            Err(HandoffFailure::PayloadRangeInvalid)
-        ));
-        assert_eq!(end_overflow.info.kernel_base, 0);
-        assert_eq!(end_overflow.info.kernel_size, 0);
+        assert_eq!(wrong_address.info.kernel_base, 0);
+        assert_eq!(wrong_address.info.kernel_size, 0);
 
         // A verified image cannot be applied to a loader for another target.
         let mut wrong_architecture = LoaderState::new(Architecture::Aarch64);
         let verified = secure_handoff(&image, Architecture::X86_64, &store).unwrap();
+        let image_load_address = image.as_ptr() as usize as u64;
         assert!(matches!(
-            verified.apply_to(&mut wrong_architecture, 0x0010_0000),
+            verified.apply_to(&mut wrong_architecture, image_load_address),
             Err(HandoffFailure::LoaderArchitectureMismatch)
         ));
         assert_eq!(wrong_architecture.info.kernel_base, 0);
