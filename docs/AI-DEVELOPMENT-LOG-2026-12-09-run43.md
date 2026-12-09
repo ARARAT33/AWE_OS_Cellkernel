@@ -41,3 +41,10 @@ Inspect the new exact-head OVMF diagnostics. Count a pass only if entry, allocat
 - After the shell-command correction, the exact-head boot-image job still failed before any QEMU diagnostic files were created. The Actions trace shows that the smoke step stopped in its initial firmware-file checks/copy, before the `Starting QEMU` marker and before the QEMU process. The artifact again contained only the GPT image and extracted ESP. Therefore this attempt provides no evidence about USB enumeration or UEFI fallback behavior.
 - The workflow had hard-coded `/usr/share/OVMF/OVMF_CODE.fd` and `OVMF_VARS.fd`. The runner's installed OVMF package may expose size-suffixed firmware filenames (for example, `OVMF_CODE_4M.fd` / `OVMF_VARS_4M.fd`) or a different supported directory. Replaced the hard-coded assumption with bounded discovery of matching CODE/VARS pairs under `/usr/share/OVMF`, `/usr/share/edk2/ovmf`, and `/usr/share/qemu`; if none is found, the workflow prints available OVMF firmware files before failing.
 - Fix commit: `a24f590cd8fc7687dff3575ed137ea1e67c14bb8`. Exact-head CI is pending. The UEFI smoke will only be evaluated after the firmware pair is found and QEMU actually starts.
+
+
+### Run 43 shell-parse follow-up — 2026-12-09
+
+- Review of the firmware-discovery change found a second workflow-only defect before relying on its CI result: the diagnostic `find` expression had been written with doubled backslashes inside a YAML literal block. Bash parses the entire script before execution, so the escaped grouping produced a syntax error near `(` and prevented the smoke step from reaching the firmware discovery or QEMU launch.
+- Replaced the grouped expression with the simpler, shell-safe `find /usr/share -maxdepth 4 -type f -name 'OVMF_*.fd' -print || true`. A local `bash -n` check of the corrected discovery fragment passed. This is syntax validation only; it is not QEMU/OVMF runtime evidence.
+- Fix commit: `df3c5208ec14fa0a16c71fdfa0cea0762354cc15`. Exact-head Actions validation is pending. The next run must first demonstrate the selected firmware pair and the `Starting QEMU` host-log marker before any UEFI result is counted.
