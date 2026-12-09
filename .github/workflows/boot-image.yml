@@ -80,16 +80,14 @@ jobs:
           cp "$vars" dist/OVMF_VARS.fd
           rm -f dist/qemu-uefi-debug.log dist/qemu-uefi-serial.log dist/qemu-uefi-host.log dist/qemu-guest-errors.log
           echo "Starting QEMU UEFI smoke against the generated GPT disk" | tee dist/qemu-uefi-host.log
+          # Present the complete GPT image as removable USB media so OVMF
+          # can use the EFI/BOOT/BOOTX64.EFI removable-media fallback path.
           if timeout --signal=TERM --kill-after=2s 20s qemu-system-x86_64 \
             -machine pc,accel=tcg \
             -cpu qemu64 \
             -m 512M \
             -drive if=pflash,format=raw,unit=0,readonly=on,file="$code" \
             -drive if=pflash,format=raw,unit=1,file=dist/OVMF_VARS.fd \
-            # Present the complete GPT image as removable USB media. UEFI's
-            # default EFI/BOOT/BOOTX64.EFI fallback path is specified for
-            # removable media; a fixed IDE disk may require an NVRAM Boot####
-            # entry that this smoke test intentionally does not provision.
             -drive if=none,id=uefi_disk,format=raw,file=dist/aweos-uefi.img \
             -device qemu-xhci,id=xhci \
             -device usb-storage,drive=uefi_disk,bus=xhci.0,bootindex=1 \
