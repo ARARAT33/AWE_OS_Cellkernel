@@ -15,8 +15,8 @@ use core::sync::atomic::{AtomicUsize, Ordering};
 
 use aweloader::handoff::TrustConfig;
 use aweloader::uefi::{
-    validate_efi_table_header, EFI_BOOT_SERVICES_SIGNATURE, EFI_MAX_TABLE_SIZE,
-    EFI_SYSTEM_TABLE_SIGNATURE,
+    EFI_BOOT_SERVICES_SIGNATURE, EFI_MAX_TABLE_SIZE, EFI_SYSTEM_TABLE_SIGNATURE,
+    validate_efi_table_header,
 };
 const EFI_ERROR_BIT: usize = 1usize << (usize::BITS - 1);
 const EFI_INVALID_PARAMETER: usize = EFI_ERROR_BIT | 2;
@@ -176,10 +176,7 @@ unsafe fn table_header_is_valid(
         return false;
     }
     let bytes = unsafe {
-        core::slice::from_raw_parts(
-            (header as *const EfiTableHeader).cast::<u8>(),
-            header_size,
-        )
+        core::slice::from_raw_parts((header as *const EfiTableHeader).cast::<u8>(), header_size)
     };
     validate_efi_table_header(bytes, expected_signature, minimum_size)
 }
