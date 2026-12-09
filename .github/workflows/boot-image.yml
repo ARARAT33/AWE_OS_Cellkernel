@@ -128,6 +128,7 @@ jobs:
           cat dist/qemu-guest-errors.log || true
           grep -q 'AWEOS:UEFI:ENTRY:PASS' dist/qemu-uefi-debug.log
           grep -q 'AWEOS:UEFI:ALLOCATOR:PASS' dist/qemu-uefi-debug.log
+          grep -Eq 'AWEOS:UEFI:MEMMAP:PASS descriptors=[0-9]+ conventional=[1-9]' dist/qemu-uefi-debug.log
           grep -q 'AWEOS:UEFI:BOOT_BLOCKED:TRUST_ROOT_NOT_CONFIGURED' dist/qemu-uefi-debug.log
 
       - name: Upload UEFI OVMF diagnostics

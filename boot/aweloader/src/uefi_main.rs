@@ -15,7 +15,8 @@ use core::sync::atomic::{AtomicUsize, Ordering};
 
 use aweloader::handoff::TrustConfig;
 use aweloader::uefi::{
-    EFI_BOOT_SERVICES_SIGNATURE, EFI_MAX_TABLE_SIZE, EFI_SYSTEM_TABLE_SIGNATURE,
+    EFI_BOOT_SERVICES_SIGNATURE, EFI_DESCRIPTOR_MAX_SIZE, EFI_DESCRIPTOR_MIN_SIZE,
+    EFI_MAX_TABLE_SIZE, EFI_SYSTEM_TABLE_SIGNATURE, summarize_memory_map,
     validate_efi_table_header,
 };
 const EFI_ERROR_BIT: usize = 1usize << (usize::BITS - 1);
@@ -25,6 +26,15 @@ const EFI_OUT_OF_RESOURCES: usize = EFI_ERROR_BIT | 9;
 const EFI_SECURITY_VIOLATION: usize = EFI_ERROR_BIT | 26;
 const EFI_SUCCESS: usize = 0;
 const EFI_LOADER_DATA: u32 = 2;
+const EFI_BUFFER_TOO_SMALL: usize = EFI_ERROR_BIT | 5;
+
+pub type GetMemoryMapFn = unsafe extern "efiapi" fn(
+    *mut usize,
+    *mut u8,
+    *mut usize,
+    *mut usize,
+    *mut u32,
+) -> usize;
 
 pub type OutputStringFn =
     unsafe extern "efiapi" fn(*mut EfiSimpleTextOutputProtocol, *const u16) -> usize;
@@ -202,6 +212,147 @@ fn install_uefi_allocator(services: &EfiBootServices) -> bool {
     true
 }
 
+
+/// Captured UEFI memory-map evidence for the boot path.
+struct MemoryMapCapture {
+    descriptor_count: usize,
+    conventional_region_count: usize,
+}
+
+/// Upper bound on the memory-map buffer the loader is willing to allocate.
+const MAX_MEMORY_MAP_BYTES: usize = 1 << 20;
+/// The map must be captured before any further allocation; bound the retries.
+const MEMORY_MAP_RETRY_LIMIT: usize = 8;
+
+/// Capture the firmware memory map with the bounded two-phase
+/// GetMemoryMap contract: a size query, one allocation, and retries while
+/// loader allocations invalidate the map. Every unexpected answer fails
+/// closed; nothing is silently truncated or assumed.
+fn capture_memory_map(services: &EfiBootServices) -> Result<MemoryMapCapture, ()> {
+    if services.get_memory_map == 0 {
+        return Err(());
+    }
+    let get_memory_map: GetMemoryMapFn =
+        unsafe { core::mem::transmute(services.get_memory_map) };
+
+    // Phase one: ask the firmware how large the map buffer must be.
+    let mut map_size: usize = 0;
+    let mut map_key: usize = 0;
+    let mut descriptor_size: usize = 0;
+    let mut descriptor_version: u32 = 0;
+    let status = unsafe {
+        get_memory_map(
+            &mut map_size,
+            core::ptr::null_mut(),
+            &mut map_key,
+            &mut descriptor_size,
+            &mut descriptor_version,
+        )
+    };
+    if status != EFI_BUFFER_TOO_SMALL {
+        return Err(());
+    }
+    if !(EFI_DESCRIPTOR_MIN_SIZE..=EFI_DESCRIPTOR_MAX_SIZE).contains(&descriptor_size)
+        || map_size == 0
+        || map_size > MAX_MEMORY_MAP_BYTES
+    {
+        return Err(());
+    }
+
+    // Phase two: allocate and retry while allocations invalidate the map.
+    let mut buffer_size = map_size;
+    for _ in 0..MEMORY_MAP_RETRY_LIMIT {
+        let layout = Layout::from_size_align(buffer_size, core::mem::align_of::<u64>())
+            .map_err(|_| ())?;
+        let buffer = unsafe { UEFI_ALLOCATOR.alloc(layout) };
+        if buffer.is_null() {
+            return Err(());
+        }
+        let mut actual_size: usize = buffer_size;
+        let status = unsafe {
+            get_memory_map(
+                &mut actual_size,
+                buffer,
+                &mut map_key,
+                &mut descriptor_size,
+                &mut descriptor_version,
+            )
+        };
+        if status == EFI_BUFFER_TOO_SMALL {
+            unsafe { UEFI_ALLOCATOR.dealloc(buffer, layout) };
+            buffer_size = buffer_size.saturating_mul(2);
+            if buffer_size > MAX_MEMORY_MAP_BYTES {
+                return Err(());
+            }
+            continue;
+        }
+        if status != EFI_SUCCESS {
+            unsafe { UEFI_ALLOCATOR.dealloc(buffer, layout) };
+            return Err(());
+        }
+        if !(EFI_DESCRIPTOR_MIN_SIZE..=EFI_DESCRIPTOR_MAX_SIZE).contains(&descriptor_size)
+            || actual_size == 0
+            || actual_size > buffer_size
+        {
+            unsafe { UEFI_ALLOCATOR.dealloc(buffer, layout) };
+            return Err(());
+        }
+        let bytes = unsafe { core::slice::from_raw_parts(buffer, actual_size) };
+        let capture = summarize_memory_map(bytes, descriptor_size)
+            .map(|summary| MemoryMapCapture {
+                descriptor_count: summary.descriptor_count,
+                conventional_region_count: summary.conventional_region_count,
+            })
+            .map_err(|_| ());
+        unsafe { UEFI_ALLOCATOR.dealloc(buffer, layout) };
+        return capture;
+    }
+    Err(())
+}
+
+fn push_decimal(mut value: usize, out: &mut [u8], length: &mut usize) {
+    let mut digits = [0u8; 20];
+    let mut count = 0usize;
+    if value == 0 {
+        digits[0] = b'0';
+        count = 1;
+    }
+    while value > 0 {
+        digits[count] = b'0' + (value % 10) as u8;
+        value /= 10;
+        count += 1;
+    }
+    while count > 0 {
+        count -= 1;
+        if *length < out.len() {
+            out[*length] = digits[count];
+            *length += 1;
+        }
+    }
+}
+
+fn push_str(value: &str, out: &mut [u8], length: &mut usize) {
+    for &byte in value.as_bytes() {
+        if *length < out.len() {
+            out[*length] = byte;
+            *length += 1;
+        }
+    }
+}
+
+fn debugcon_write_numbered(prefix: &str, first: usize, middle: &str, second: usize, suffix: &str) {
+    let mut line = [0u8; 128];
+    let mut length = 0usize;
+    push_str(prefix, &mut line, &mut length);
+    push_decimal(first, &mut line, &mut length);
+    push_str(middle, &mut line, &mut length);
+    push_decimal(second, &mut line, &mut length);
+    push_str(suffix, &mut line, &mut length);
+    if let Ok(text) = core::str::from_utf8(&line[..length]) {
+        debugcon_write(text);
+    }
+}
+
 // The production trust root is intentionally empty until a public key is
 // provisioned through an authenticated release configuration.
 static TRUSTED_KEY_IDS: [u32; 0] = [];
@@ -297,6 +448,27 @@ pub unsafe extern "efiapi" fn efi_main(
         UEFI_ALLOCATOR.dealloc(probe, probe_layout);
     }
     debugcon_write("AWEOS:UEFI:ALLOCATOR:PASS\n");
+
+    let memory_map = match capture_memory_map(boot_services) {
+        Ok(capture) => capture,
+        Err(()) => {
+            debugcon_write("AWEOS:UEFI:BOOT_BLOCKED:MEMMAP_UNAVAILABLE\n");
+            let _ = output_ascii(
+                table,
+                "AWEOS: UEFI memory map capture failed; boot stopped.\r\n",
+            );
+            return EFI_OUT_OF_RESOURCES;
+        }
+    };
+    debugcon_write_numbered(
+        "AWEOS:UEFI:MEMMAP:PASS descriptors=",
+        memory_map.descriptor_count,
+        " conventional=",
+        memory_map.conventional_region_count,
+        "\n",
+    );
+
+
 
     let trust_config = TrustConfig {
         key_ids: &TRUSTED_KEY_IDS,

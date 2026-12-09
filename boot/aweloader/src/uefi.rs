@@ -170,6 +170,96 @@ pub fn descriptor_to_region(d: &UefiMemoryDescriptor) -> Option<MemoryRegion> {
     })
 }
 
+
+/// Smallest UEFI memory descriptor (the x86_64 `EFI_MEMORY_DESCRIPTOR`).
+pub const EFI_DESCRIPTOR_MIN_SIZE: usize = core::mem::size_of::<UefiMemoryDescriptor>();
+/// Upper bound accepted for firmware-reported descriptor sizes.
+pub const EFI_DESCRIPTOR_MAX_SIZE: usize = 512;
+/// Hard cap on normalized conventional-memory regions accepted at boot.
+pub const MAX_MEMORY_REGIONS: usize = 256;
+
+/// Bounded memory-map parsing failures. Every variant is fail-closed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MemoryMapParseError {
+    /// The firmware-reported descriptor size is outside the accepted bounds.
+    DescriptorSizeInvalid,
+    /// The buffer is too short to contain even one descriptor.
+    BufferTooShort,
+    /// Conventional-memory regions exceeded the boot-time capacity bound.
+    RegionCapacityExceeded,
+}
+
+/// Parse one memory descriptor from raw firmware bytes at fixed field
+/// offsets, without reinterpreting unaligned or oversized entries.
+pub fn parse_descriptor(bytes: &[u8]) -> Option<UefiMemoryDescriptor> {
+    if bytes.len() < EFI_DESCRIPTOR_MIN_SIZE {
+        return None;
+    }
+    Some(UefiMemoryDescriptor {
+        typ: u32::from_le_bytes(bytes[0..4].try_into().ok()?),
+        pad: u32::from_le_bytes(bytes[4..8].try_into().ok()?),
+        physical_start: u64::from_le_bytes(bytes[8..16].try_into().ok()?),
+        virtual_start: u64::from_le_bytes(bytes[16..24].try_into().ok()?),
+        number_of_pages: u64::from_le_bytes(bytes[24..32].try_into().ok()?),
+        attribute: u64::from_le_bytes(bytes[32..40].try_into().ok()?),
+    })
+}
+
+/// Bounded parse of a firmware memory-map buffer into validated
+/// descriptors. Any trailing partial descriptor shorter than
+/// `descriptor_size` is ignored, matching the firmware contract that the
+/// reported map size is a whole number of descriptors plus allowed slack.
+pub fn parse_memory_map<'a>(
+    buffer: &'a [u8],
+    descriptor_size: usize,
+) -> Result<impl Iterator<Item = UefiMemoryDescriptor> + 'a, MemoryMapParseError> {
+    if !(EFI_DESCRIPTOR_MIN_SIZE..=EFI_DESCRIPTOR_MAX_SIZE).contains(&descriptor_size) {
+        return Err(MemoryMapParseError::DescriptorSizeInvalid);
+    }
+    if buffer.len() < descriptor_size {
+        return Err(MemoryMapParseError::BufferTooShort);
+    }
+    Ok(buffer
+        .chunks_exact(descriptor_size)
+        .filter_map(parse_descriptor))
+}
+
+/// Summary of a validated firmware memory map.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MemoryMapSummary {
+    /// Total number of descriptors parsed from the buffer.
+    pub descriptor_count: usize,
+    /// Number of descriptors normalized into conventional-memory regions.
+    pub conventional_region_count: usize,
+}
+
+/// Validate and summarize a firmware memory map, normalizing
+/// conventional-memory descriptors into boot regions. Fails closed when
+/// the region count exceeds `MAX_MEMORY_REGIONS`, so an unexpectedly large
+/// firmware map can never be silently truncated.
+pub fn summarize_memory_map(
+    buffer: &[u8],
+    descriptor_size: usize,
+) -> Result<MemoryMapSummary, MemoryMapParseError> {
+    let mut regions = [MemoryRegion { base: 0, length: 0, kind: 0, reserved: 0 }; MAX_MEMORY_REGIONS];
+    let mut conventional_region_count = 0usize;
+    let mut descriptor_count = 0usize;
+    for descriptor in parse_memory_map(buffer, descriptor_size)? {
+        descriptor_count += 1;
+        if let Some(region) = descriptor_to_region(&descriptor) {
+            let slot = regions
+                .get_mut(conventional_region_count)
+                .ok_or(MemoryMapParseError::RegionCapacityExceeded)?;
+            *slot = region;
+            conventional_region_count += 1;
+        }
+    }
+    Ok(MemoryMapSummary {
+        descriptor_count,
+        conventional_region_count,
+    })
+}
+
 pub const fn initial_boot_info() -> BootInfo {
     BootInfo {
         magic: AWE_BOOT_MAGIC,
@@ -296,5 +386,84 @@ mod tests {
     fn zero_page_and_overflowing_descriptors_are_rejected() {
         assert!(descriptor_to_region(&descriptor(0x1000, 0)).is_none());
         assert!(descriptor_to_region(&descriptor(u64::MAX - 0xfff, 2)).is_none());
+    }
+
+    fn raw_descriptor_bytes(typ: u32, physical_start: u64, number_of_pages: u64) -> [u8; 40] {
+        let mut bytes = [0u8; 40];
+        bytes[0..4].copy_from_slice(&typ.to_le_bytes());
+        bytes[8..16].copy_from_slice(&physical_start.to_le_bytes());
+        bytes[24..32].copy_from_slice(&number_of_pages.to_le_bytes());
+        bytes
+    }
+
+    #[test]
+    fn parse_descriptor_reads_every_field_from_raw_bytes() {
+        let descriptor = parse_descriptor(&raw_descriptor_bytes(7, 0x20_0000, 16)).unwrap();
+        assert_eq!(descriptor.typ, 7);
+        assert_eq!(descriptor.pad, 0);
+        assert_eq!(descriptor.physical_start, 0x20_0000);
+        assert_eq!(descriptor.virtual_start, 0);
+        assert_eq!(descriptor.number_of_pages, 16);
+        assert_eq!(descriptor.attribute, 0);
+        assert!(parse_descriptor(&[0u8; 39]).is_none());
+    }
+
+    #[test]
+    fn memory_map_parsing_rejects_out_of_bounds_descriptor_sizes() {
+        let buffer = [0u8; 128];
+        assert_eq!(
+            parse_memory_map(&buffer, EFI_DESCRIPTOR_MIN_SIZE - 1).unwrap_err(),
+            MemoryMapParseError::DescriptorSizeInvalid
+        );
+        assert_eq!(
+            parse_memory_map(&buffer, EFI_DESCRIPTOR_MAX_SIZE + 1).unwrap_err(),
+            MemoryMapParseError::DescriptorSizeInvalid
+        );
+    }
+
+    #[test]
+    fn memory_map_parsing_rejects_buffers_shorter_than_one_descriptor() {
+        let buffer = [0u8; EFI_DESCRIPTOR_MIN_SIZE - 1];
+        assert_eq!(
+            parse_memory_map(&buffer, EFI_DESCRIPTOR_MIN_SIZE).unwrap_err(),
+            MemoryMapParseError::BufferTooShort
+        );
+    }
+
+    #[test]
+    fn summarize_counts_descriptors_and_skips_non_conventional_entries() {
+        let mut buffer = [0u8; 3 * EFI_DESCRIPTOR_MIN_SIZE];
+        buffer[0..40].copy_from_slice(&raw_descriptor_bytes(EFI_CONVENTIONAL_MEMORY, 0x1000, 4));
+        buffer[40..80].copy_from_slice(&raw_descriptor_bytes(3, 0x8000, 8));
+        buffer[80..120].copy_from_slice(&raw_descriptor_bytes(EFI_CONVENTIONAL_MEMORY, 0, 0));
+        let summary = summarize_memory_map(&buffer, EFI_DESCRIPTOR_MIN_SIZE).unwrap();
+        assert_eq!(summary.descriptor_count, 3);
+        assert_eq!(summary.conventional_region_count, 1);
+    }
+
+    #[test]
+    fn summarize_fails_closed_when_region_capacity_is_exceeded() {
+        extern crate std;
+        use std::vec::Vec;
+        let mut buffer = Vec::new();
+        for index in 0..=MAX_MEMORY_REGIONS {
+            let mut entry = raw_descriptor_bytes(EFI_CONVENTIONAL_MEMORY, (index as u64) * 0x10_0000, 16);
+            // Vary the first byte so each conventional region is distinct.
+            entry[0] = (index % 256) as u8;
+            buffer.extend_from_slice(&entry);
+        }
+        assert_eq!(
+            summarize_memory_map(&buffer, EFI_DESCRIPTOR_MIN_SIZE).unwrap_err(),
+            MemoryMapParseError::RegionCapacityExceeded
+        );
+    }
+
+    #[test]
+    fn trailing_partial_descriptors_do_not_break_summarization() {
+        let mut buffer = [0u8; EFI_DESCRIPTOR_MIN_SIZE + 7];
+        buffer[0..40].copy_from_slice(&raw_descriptor_bytes(EFI_CONVENTIONAL_MEMORY, 0x1000, 4));
+        let summary = summarize_memory_map(&buffer, EFI_DESCRIPTOR_MIN_SIZE).unwrap();
+        assert_eq!(summary.descriptor_count, 1);
+        assert_eq!(summary.conventional_region_count, 1);
     }
 }
