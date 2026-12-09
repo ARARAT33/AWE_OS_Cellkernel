@@ -153,6 +153,8 @@ def populate_fat16_esp(fat_bytes: bytearray, efi_loader_bytes: bytes):
     fat_capacity = (fat_sectors * bytes_per_sector) // 2
     if last_efi_cluster >= min(fat_capacity, 0xFFF0):
         raise ValueError('UEFI loader is too large for the configured FAT16 volume')
+    if data_area_offset + (last_efi_cluster - 1) * cluster_size > len(fat_bytes):
+        raise ValueError('UEFI loader does not fit in the FAT16 ESP data area')
 
     fat = bytearray(fat_sectors * bytes_per_sector)
 

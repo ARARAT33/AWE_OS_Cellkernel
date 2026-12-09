@@ -14,9 +14,10 @@ use core::panic::PanicInfo;
 use aweloader::handoff::TrustConfig;
 
 const EFI_SYSTEM_TABLE_SIGNATURE: u64 = 0x5453_5953_2049_4249;
-const EFI_INVALID_PARAMETER: usize = 2;
-const EFI_UNSUPPORTED: usize = 3;
-const EFI_SECURITY_VIOLATION: usize = 26;
+const EFI_ERROR_BIT: usize = 1usize << (usize::BITS - 1);
+const EFI_INVALID_PARAMETER: usize = EFI_ERROR_BIT | 2;
+const EFI_UNSUPPORTED: usize = EFI_ERROR_BIT | 3;
+const EFI_SECURITY_VIOLATION: usize = EFI_ERROR_BIT | 26;
 const EFI_SUCCESS: usize = 0;
 
 type OutputStringFn =
