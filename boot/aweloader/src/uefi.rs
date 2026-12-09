@@ -170,7 +170,6 @@ pub fn descriptor_to_region(d: &UefiMemoryDescriptor) -> Option<MemoryRegion> {
     })
 }
 
-
 /// Smallest UEFI memory descriptor (the x86_64 `EFI_MEMORY_DESCRIPTOR`).
 pub const EFI_DESCRIPTOR_MIN_SIZE: usize = core::mem::size_of::<UefiMemoryDescriptor>();
 /// Upper bound accepted for firmware-reported descriptor sizes.
@@ -241,7 +240,12 @@ pub fn summarize_memory_map(
     buffer: &[u8],
     descriptor_size: usize,
 ) -> Result<MemoryMapSummary, MemoryMapParseError> {
-    let mut regions = [MemoryRegion { base: 0, length: 0, kind: 0, reserved: 0 }; MAX_MEMORY_REGIONS];
+    let mut regions = [MemoryRegion {
+        base: 0,
+        length: 0,
+        kind: 0,
+        reserved: 0,
+    }; MAX_MEMORY_REGIONS];
     let mut conventional_region_count = 0usize;
     let mut descriptor_count = 0usize;
     for descriptor in parse_memory_map(buffer, descriptor_size)? {
@@ -447,7 +451,8 @@ mod tests {
         use std::vec::Vec;
         let mut buffer = Vec::new();
         for index in 0..=MAX_MEMORY_REGIONS {
-            let mut entry = raw_descriptor_bytes(EFI_CONVENTIONAL_MEMORY, (index as u64) * 0x10_0000, 16);
+            let mut entry =
+                raw_descriptor_bytes(EFI_CONVENTIONAL_MEMORY, (index as u64) * 0x10_0000, 16);
             // Vary the first byte so each conventional region is distinct.
             entry[0] = (index % 256) as u8;
             buffer.extend_from_slice(&entry);

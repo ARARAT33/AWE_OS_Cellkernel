@@ -28,13 +28,8 @@ const EFI_SUCCESS: usize = 0;
 const EFI_LOADER_DATA: u32 = 2;
 const EFI_BUFFER_TOO_SMALL: usize = EFI_ERROR_BIT | 5;
 
-pub type GetMemoryMapFn = unsafe extern "efiapi" fn(
-    *mut usize,
-    *mut u8,
-    *mut usize,
-    *mut usize,
-    *mut u32,
-) -> usize;
+pub type GetMemoryMapFn =
+    unsafe extern "efiapi" fn(*mut usize, *mut u8, *mut usize, *mut usize, *mut u32) -> usize;
 
 pub type OutputStringFn =
     unsafe extern "efiapi" fn(*mut EfiSimpleTextOutputProtocol, *const u16) -> usize;
@@ -212,7 +207,6 @@ fn install_uefi_allocator(services: &EfiBootServices) -> bool {
     true
 }
 
-
 /// Captured UEFI memory-map evidence for the boot path.
 struct MemoryMapCapture {
     descriptor_count: usize,
@@ -232,8 +226,7 @@ fn capture_memory_map(services: &EfiBootServices) -> Result<MemoryMapCapture, ()
     if services.get_memory_map == 0 {
         return Err(());
     }
-    let get_memory_map: GetMemoryMapFn =
-        unsafe { core::mem::transmute(services.get_memory_map) };
+    let get_memory_map: GetMemoryMapFn = unsafe { core::mem::transmute(services.get_memory_map) };
 
     // Phase one: ask the firmware how large the map buffer must be.
     let mut map_size: usize = 0;
@@ -262,8 +255,8 @@ fn capture_memory_map(services: &EfiBootServices) -> Result<MemoryMapCapture, ()
     // Phase two: allocate and retry while allocations invalidate the map.
     let mut buffer_size = map_size;
     for _ in 0..MEMORY_MAP_RETRY_LIMIT {
-        let layout = Layout::from_size_align(buffer_size, core::mem::align_of::<u64>())
-            .map_err(|_| ())?;
+        let layout =
+            Layout::from_size_align(buffer_size, core::mem::align_of::<u64>()).map_err(|_| ())?;
         let buffer = unsafe { UEFI_ALLOCATOR.alloc(layout) };
         if buffer.is_null() {
             return Err(());
@@ -467,8 +460,6 @@ pub unsafe extern "efiapi" fn efi_main(
         memory_map.conventional_region_count,
         "\n",
     );
-
-
 
     let trust_config = TrustConfig {
         key_ids: &TRUSTED_KEY_IDS,
