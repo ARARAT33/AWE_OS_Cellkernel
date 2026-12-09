@@ -55,7 +55,7 @@ class UefiImageBuilderTests(unittest.TestCase):
         self.assertEqual(header_size, 92)
         stored_crc = struct.unpack_from("<I", header, 16)[0]
         crc_input = bytearray(header[:header_size])
-        crc_input[16:20] = b"\\x00" * 4
+        crc_input[16:20] = b"\x00" * 4
         self.assertEqual(zlib.crc32(crc_input) & 0xFFFFFFFF, stored_crc)
         return header[:header_size]
 
