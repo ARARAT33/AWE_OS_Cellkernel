@@ -70,11 +70,12 @@ jobs:
           cp "$vars" dist/OVMF_VARS.fd
           rm -f dist/qemu-uefi-debug.log
           qemu-system-x86_64 \
-            -machine q35,accel=tcg \
+            -machine pc,accel=tcg \
             -m 512M \
             -drive if=pflash,format=raw,readonly=on,file="$code" \
             -drive if=pflash,format=raw,file=dist/OVMF_VARS.fd \
-            -drive if=ide,format=raw,file=dist/aweos-uefi.img \
+            -drive format=raw,file=dist/aweos-uefi.img
+            -boot order=c \
             -display none \
             -serial none \
             -debugcon file:dist/qemu-uefi-debug.log \

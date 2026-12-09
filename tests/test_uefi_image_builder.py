@@ -10,6 +10,15 @@ BUILDER = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(BUILDER)
 
 
+def valid_kernel_elf():
+    data = bytearray(128)
+    data[:4] = b"\x7fELF"
+    data[4] = 2
+    data[5] = 1
+    struct.pack_into("<H", data, 18, 0x3E)
+    return bytes(data)
+
+
 def valid_efi_application():
     data = bytearray(0x180)
     data[0:2] = b"MZ"
@@ -54,7 +63,7 @@ class UefiImageBuilderTests(unittest.TestCase):
         efi = valid_efi_application()
         with tempfile.TemporaryDirectory() as directory:
             image_path = Path(directory) / "aweos-uefi.img"
-            BUILDER.build_gpt_fat_img(b"\x7fELF" + bytes(128), efi, b"set timeout=0\n", str(image_path))
+            BUILDER.build_gpt_fat_img(valid_kernel_elf(), efi, b"set timeout=0\n", str(image_path))
             image = image_path.read_bytes()
 
         self.assertEqual(image[512:520], b"EFI PART")
