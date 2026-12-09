@@ -530,18 +530,32 @@ def main():
 
     efi_path.write_bytes(efi_loader_bytes)
 
-    if shutil.which('grub-mkrescue') and kernel_path.exists():
+    if shutil.which('grub-mkrescue') and shutil.which('xorriso') and kernel_path.exists():
         iso_root = out_dir / 'iso'
         grub_dir = iso_root / 'boot' / 'grub'
         grub_dir.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(kernel_path, iso_root / 'boot' / 'aweos')
         shutil.copyfile(root / 'kernel-bin' / 'grub.cfg', grub_dir / 'grub.cfg')
         try:
-            subprocess.run(['grub-mkrescue', '-o', str(iso_path), str(iso_root)], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            subprocess.run(
+                ['grub-mkrescue', '-o', str(iso_path), str(iso_root)],
+                check=True,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
             print(f"Created GRUB ISO image: {iso_path} ({iso_path.stat().st_size} bytes)")
-        except Exception:
+        except (OSError, subprocess.CalledProcessError) as error:
+            print(
+                f"WARNING: grub-mkrescue failed ({error}); using the Python ISO builder.",
+                file=sys.stderr,
+            )
             build_iso(kernel_bytes, efi_loader_bytes, grub_cfg, str(iso_path))
     else:
+        if shutil.which('grub-mkrescue') and not shutil.which('xorriso'):
+            print(
+                "WARNING: xorriso is missing; using the Python ISO builder.",
+                file=sys.stderr,
+            )
         build_iso(kernel_bytes, efi_loader_bytes, grub_cfg, str(iso_path))
 
     build_gpt_fat_img(kernel_bytes, efi_loader_bytes, grub_cfg, str(img_path))

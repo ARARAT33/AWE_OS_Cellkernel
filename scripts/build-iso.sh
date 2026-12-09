@@ -24,15 +24,19 @@ test -s "$ROOT/target/x86_64-unknown-uefi/release/aweloader.efi"
 printf '==> Generating AWEOS ISO and IMG images...\n'
 python3 "$ROOT/scripts/make_images.py"
 
-if command -v grub-mkrescue >/dev/null 2>&1; then
+if command -v grub-mkrescue >/dev/null 2>&1 && command -v xorriso >/dev/null 2>&1; then
     printf '==> Running grub-mkrescue for GRUB ISO...\n'
     rm -rf "$OUT/iso"
     mkdir -p "$OUT/iso/boot/grub"
     cp "$KERNEL" "$OUT/iso/boot/aweos"
     cp "$ROOT/kernel-bin/grub.cfg" "$OUT/iso/boot/grub/grub.cfg"
     grub-mkrescue -o "$ISO" "$OUT/iso"
+else
+    printf '==> grub-mkrescue/xorriso unavailable; retaining the Python-built ISO.\n'
 fi
 
+test -s "$ISO"
+test -s "$IMG"
 cp "$ISO" "$BUILD/aweos-x86_64.iso"
 cp "$IMG" "$BUILD/aweos-x86_64.img"
 
