@@ -93,7 +93,8 @@ jobs:
             -monitor none \
             -debugcon file:dist/qemu-uefi-debug.log \
             -global isa-debugcon.iobase=0x402 \
-            -no-reboot \
+            -d guest_errors,unimp \
+            -D dist/qemu-guest-errors.log \
             -no-shutdown \
             > dist/qemu-uefi-host.log 2>&1 &
           qemu_pid=$!
@@ -107,6 +108,15 @@ jobs:
             fi
             sleep 0.5
           done
+          if ! kill -0 "$qemu_pid" 2>/dev/null; then
+            set +e
+            wait "$qemu_pid"
+            qemu_status=$?
+            set -e
+            echo "QEMU exited before the expected UEFI marker (status=$qemu_status)"
+          else
+            echo "QEMU remained running after the UEFI marker wait window"
+          fi
           cat dist/qemu-uefi-debug.log || true
           cat dist/qemu-uefi-serial.log || true
           cat dist/qemu-uefi-host.log || true
@@ -126,6 +136,7 @@ jobs:
             dist/qemu-uefi-debug.log
             dist/qemu-uefi-serial.log
             dist/qemu-uefi-host.log
+            dist/qemu-guest-errors.log
             dist/aweos-uefi.img
             dist/esp.fat
           if-no-files-found: warn
