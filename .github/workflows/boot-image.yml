@@ -69,13 +69,6 @@ jobs:
       - name: Extract ESP for removable-media firmware smoke
         run: dd if=dist/aweos-uefi.img of=dist/esp.fat bs=512 skip=2048 count=63455 status=none
 
-      - name: Prepare QEMU UEFI FAT media from ESP readback
-        run: |
-          set -euo pipefail
-          mkdir -p dist/uefi-media/EFI/BOOT
-          cp dist/verified-BOOTX64.EFI dist/uefi-media/EFI/BOOT/BOOTX64.EFI
-          cmp dist/verified-BOOTX64.EFI dist/uefi-media/EFI/BOOT/BOOTX64.EFI
-
       - name: Smoke Test UEFI entry with OVMF
         shell: bash
         run: |
