@@ -14,9 +14,10 @@ use core::panic::PanicInfo;
 use core::sync::atomic::{AtomicUsize, Ordering};
 
 use aweloader::handoff::TrustConfig;
-
-const EFI_SYSTEM_TABLE_SIGNATURE: u64 = 0x5453_5953_2049_4249;
-const EFI_BOOT_SERVICES_SIGNATURE: u64 = 0x5652_4553_544F_4F42;
+use aweloader::uefi::{
+    validate_efi_table_header, EFI_BOOT_SERVICES_SIGNATURE, EFI_MAX_TABLE_SIZE,
+    EFI_SYSTEM_TABLE_SIGNATURE,
+};
 const EFI_ERROR_BIT: usize = 1usize << (usize::BITS - 1);
 const EFI_INVALID_PARAMETER: usize = EFI_ERROR_BIT | 2;
 const EFI_UNSUPPORTED: usize = EFI_ERROR_BIT | 3;
@@ -165,10 +166,32 @@ unsafe impl GlobalAlloc for UefiAllocator {
     }
 }
 
+unsafe fn table_header_is_valid(
+    header: &EfiTableHeader,
+    expected_signature: u64,
+    minimum_size: usize,
+) -> bool {
+    let header_size = header.header_size as usize;
+    if header_size < minimum_size || header_size > EFI_MAX_TABLE_SIZE {
+        return false;
+    }
+    let bytes = unsafe {
+        core::slice::from_raw_parts(
+            (header as *const EfiTableHeader).cast::<u8>(),
+            header_size,
+        )
+    };
+    validate_efi_table_header(bytes, expected_signature, minimum_size)
+}
+
 fn install_uefi_allocator(services: &EfiBootServices) -> bool {
-    if services.header.signature != EFI_BOOT_SERVICES_SIGNATURE
-        || services.header.header_size < core::mem::size_of::<EfiBootServices>() as u32
-    {
+    if !unsafe {
+        table_header_is_valid(
+            &services.header,
+            EFI_BOOT_SERVICES_SIGNATURE,
+            core::mem::size_of::<EfiBootServices>(),
+        )
+    } {
         return false;
     }
     let Some(allocate_pool) = services.allocate_pool else {
@@ -242,9 +265,13 @@ pub unsafe extern "efiapi" fn efi_main(
     }
 
     let table = unsafe { &mut *system_table };
-    if table.header.signature != EFI_SYSTEM_TABLE_SIGNATURE
-        || table.header.header_size < core::mem::size_of::<EfiSystemTable>() as u32
-        || table.boot_services.is_null()
+    if !unsafe {
+        table_header_is_valid(
+            &table.header,
+            EFI_SYSTEM_TABLE_SIGNATURE,
+            core::mem::size_of::<EfiSystemTable>(),
+        )
+    } || table.boot_services.is_null()
     {
         debugcon_write("AWEOS:UEFI:INVALID_SYSTEM_TABLE\n");
         return EFI_INVALID_PARAMETER;
