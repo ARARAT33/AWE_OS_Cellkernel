@@ -74,8 +74,9 @@ jobs:
             -m 512M \
             -drive if=pflash,format=raw,readonly=on,file="$code" \
             -drive if=pflash,format=raw,file=dist/OVMF_VARS.fd \
-            -drive format=raw,file=dist/aweos-uefi.img \
-            -boot order=c \
+            -usb \
+            -drive if=none,id=esp,format=raw,file=dist/aweos-uefi.img \
+            -device usb-storage,drive=esp,bootindex=1 \
             -display none \
             -serial none \
             -debugcon file:dist/qemu-uefi-debug.log \
