@@ -226,8 +226,16 @@ fn debugcon_write(message: &str) {
 #[cfg(not(feature = "qemu-debugcon"))]
 fn debugcon_write(_message: &str) {}
 
+/// UEFI application entry point. The firmware owns the System Table lifetime.
+///
+/// # Safety
+/// The caller must be UEFI firmware passing a valid System Table pointer for
+/// the duration of this call and a valid image handle.
 #[unsafe(no_mangle)]
-pub extern "efiapi" fn efi_main(_image_handle: usize, system_table: *mut EfiSystemTable) -> usize {
+pub unsafe extern "efiapi" fn efi_main(
+    _image_handle: usize,
+    system_table: *mut EfiSystemTable,
+) -> usize {
     if system_table.is_null() {
         debugcon_write("AWEOS:UEFI:INVALID_SYSTEM_TABLE\n");
         return EFI_INVALID_PARAMETER;
