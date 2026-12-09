@@ -1,6 +1,6 @@
 #![no_std]
 
-use awe_boot_protocol::{Architecture, BootInfo, MemoryRegion, AWE_BOOT_MAGIC, AWE_BOOT_VERSION};
+use awe_boot_protocol::{AWE_BOOT_MAGIC, AWE_BOOT_VERSION, Architecture, BootInfo, MemoryRegion};
 
 #[repr(C)]
 pub struct EfiTableHeader {
@@ -104,7 +104,11 @@ pub fn efi_table_header_crc32(bytes: &[u8]) -> Option<u32> {
 
     let mut crc = !0u32;
     for (index, &raw_byte) in bytes[..header_size].iter().enumerate() {
-        let byte = if (16..20).contains(&index) { 0 } else { raw_byte };
+        let byte = if (16..20).contains(&index) {
+            0
+        } else {
+            raw_byte
+        };
         crc ^= u32::from(byte);
         for _ in 0..8 {
             crc = (crc >> 1) ^ (0xEDB8_8320 & 0u32.wrapping_sub(crc & 1));
@@ -186,7 +190,6 @@ pub const fn initial_boot_info() -> BootInfo {
         kernel_size: 0,
     }
 }
-
 
 #[cfg(test)]
 mod tests {
