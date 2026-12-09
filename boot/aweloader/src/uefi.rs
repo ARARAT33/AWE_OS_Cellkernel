@@ -233,7 +233,7 @@ mod tests {
 
     #[test]
     fn efi_table_header_rejects_wrong_signature_and_corrupted_contents() {
-        let bytes = valid_table_header(EFI_SYSTEM_TABLE_SIGNATURE, 120);
+        let bytes = valid_table_header(EFI_SYSTEM_TABLE_SIGNATURE);
         assert!(!validate_efi_table_header(
             &bytes,
             EFI_BOOT_SERVICES_SIGNATURE,
@@ -251,7 +251,7 @@ mod tests {
 
     #[test]
     fn efi_table_header_rejects_truncated_undersized_and_oversized_lengths() {
-        let valid = valid_table_header(EFI_SYSTEM_TABLE_SIGNATURE, 120);
+        let valid = valid_table_header(EFI_SYSTEM_TABLE_SIGNATURE);
         assert!(!validate_efi_table_header(
             &valid[..EFI_TABLE_HEADER_SIZE - 1],
             EFI_SYSTEM_TABLE_SIGNATURE,
