@@ -74,7 +74,7 @@ jobs:
             -m 512M \
             -drive if=pflash,format=raw,readonly=on,file="$code" \
             -drive if=pflash,format=raw,file=dist/OVMF_VARS.fd \
-            -drive format=raw,file=dist/aweos-uefi.img
+            -drive format=raw,file=dist/aweos-uefi.img \
             -boot order=c \
             -display none \
             -serial none \
