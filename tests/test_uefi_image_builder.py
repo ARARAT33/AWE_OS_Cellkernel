@@ -1,0 +1,99 @@
+import importlib.util
+import struct
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+SPEC = importlib.util.spec_from_file_location("aweos_image_builder", ROOT / "scripts" / "make_images.py")
+BUILDER = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(BUILDER)
+
+
+def valid_efi_application():
+    data = bytearray(0x180)
+    data[0:2] = b"MZ"
+    struct.pack_into("<I", data, 0x3C, 0x40)
+    data[0x40:0x44] = b"PE\0\0"
+    struct.pack_into("<H", data, 0x44, 0x8664)
+    struct.pack_into("<H", data, 0x54, 0xF0)
+    optional_header = 0x58
+    struct.pack_into("<H", data, optional_header, 0x20B)
+    struct.pack_into("<H", data, optional_header + 68, 10)
+    return bytes(data)
+
+
+def directory_entries(data):
+    for offset in range(0, len(data), 32):
+        entry = data[offset:offset + 32]
+        if len(entry) < 32 or entry[0] == 0:
+            break
+        if entry[0] != 0xE5:
+            yield entry
+
+
+def first_cluster(entry):
+    return struct.unpack_from("<H", entry, 26)[0]
+
+
+class UefiImageBuilderTests(unittest.TestCase):
+    def test_accepts_x86_64_pe32_plus_efi_application(self):
+        BUILDER.validate_efi_application(valid_efi_application())
+
+    def test_rejects_placeholder_or_non_pe_bytes(self):
+        with self.assertRaises(ValueError):
+            BUILDER.validate_efi_application(b"AWEOS_EFI_LOADER_STUB")
+
+    def test_rejects_non_efi_pe_subsystem(self):
+        image = bytearray(valid_efi_application())
+        struct.pack_into("<H", image, 0x58 + 68, 3)
+        with self.assertRaises(ValueError):
+            BUILDER.validate_efi_application(bytes(image))
+
+    def test_disk_contains_fat16_efi_boot_fallback_path_and_backup_gpt(self):
+        efi = valid_efi_application()
+        with tempfile.TemporaryDirectory() as directory:
+            image_path = Path(directory) / "aweos-uefi.img"
+            BUILDER.build_gpt_fat_img(b"\x7fELF" + bytes(128), efi, b"set timeout=0\n", str(image_path))
+            image = image_path.read_bytes()
+
+        self.assertEqual(image[512:520], b"EFI PART")
+        self.assertEqual(image[-512:-504], b"EFI PART")
+        partition_start = 2048 * 512
+        partition = image[partition_start:partition_start + 63455 * 512]
+        self.assertEqual(partition[54:62], b"FAT16   ")
+
+        fat = partition[512:512 + 64 * 512]
+        root_offset = (1 + 2 * 64) * 512
+        root = partition[root_offset:root_offset + 32 * 512]
+        efi_entry = next(entry for entry in directory_entries(root) if entry[:11] == b"EFI        ")
+        efi_cluster = first_cluster(efi_entry)
+
+        cluster_size = 4 * 512
+        data_area = (1 + 2 * 64 + 32) * 512
+
+        def cluster_data(cluster):
+            offset = data_area + (cluster - 2) * cluster_size
+            return partition[offset:offset + cluster_size]
+
+        efi_dir = cluster_data(efi_cluster)
+        boot_entry = next(entry for entry in directory_entries(efi_dir) if entry[:11] == b"BOOT       ")
+        boot_cluster = first_cluster(boot_entry)
+        boot_dir = cluster_data(boot_cluster)
+        loader_entry = next(
+            entry for entry in directory_entries(boot_dir) if entry[:11] == b"BOOTX64 EFI"
+        )
+        loader_cluster = first_cluster(loader_entry)
+        loader_size = struct.unpack_from("<I", loader_entry, 28)[0]
+
+        recovered = bytearray()
+        current = loader_cluster
+        while current < 0xFFF8:
+            recovered.extend(cluster_data(current))
+            current = struct.unpack_from("<H", fat, current * 2)[0]
+        self.assertEqual(loader_size, len(efi))
+        self.assertEqual(bytes(recovered[:loader_size]), efi)
+
+
+if __name__ == "__main__":
+    unittest.main()
