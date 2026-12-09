@@ -34,3 +34,10 @@ Inspect the new exact-head OVMF diagnostics. Count a pass only if entry, allocat
 - The first USB-removable-media attempt at `bd9ce97c296a9b1dee52f632348a83f8b978f0f7` failed before QEMU started. The shell trace showed that comment lines were inserted inside a backslash-continued QEMU command; the command ended at the comment and the next `-drive` line became a separate command. The uploaded artifact contained only the GPT image and extracted ESP, with no QEMU logs. This was a workflow-script defect, not an OVMF firmware/device result.
 - Fixed by moving the comments before the QEMU command. The corrected workflow keeps the complete GPT USB disk, xHCI controller, and `bootindex=1` arguments in one continued command.
 - Fix commit: `e19e31b0c1587f18157d555e60b6161308db617a`. Exact-head CI and the actual OVMF execution are pending; no UEFI runtime pass is claimed.
+
+
+### Run 43 OVMF firmware-path follow-up — 2026-12-09
+
+- After the shell-command correction, the exact-head boot-image job still failed before any QEMU diagnostic files were created. The Actions trace shows that the smoke step stopped in its initial firmware-file checks/copy, before the `Starting QEMU` marker and before the QEMU process. The artifact again contained only the GPT image and extracted ESP. Therefore this attempt provides no evidence about USB enumeration or UEFI fallback behavior.
+- The workflow had hard-coded `/usr/share/OVMF/OVMF_CODE.fd` and `OVMF_VARS.fd`. The runner's installed OVMF package may expose size-suffixed firmware filenames (for example, `OVMF_CODE_4M.fd` / `OVMF_VARS_4M.fd`) or a different supported directory. Replaced the hard-coded assumption with bounded discovery of matching CODE/VARS pairs under `/usr/share/OVMF`, `/usr/share/edk2/ovmf`, and `/usr/share/qemu`; if none is found, the workflow prints available OVMF firmware files before failing.
+- Fix commit: `a24f590cd8fc7687dff3575ed137ea1e67c14bb8`. Exact-head CI is pending. The UEFI smoke will only be evaluated after the firmware pair is found and QEMU actually starts.
