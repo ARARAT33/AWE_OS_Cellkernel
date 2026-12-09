@@ -83,7 +83,6 @@ pub struct EfiSystemTable {
     pub configuration_table: usize,
 }
 
-
 // UEFI pool allocation is valid only while Boot Services remain active.
 // The allocator must be replaced or disabled before ExitBootServices.
 static ALLOCATE_POOL: AtomicUsize = AtomicUsize::new(0);
@@ -248,7 +247,10 @@ pub extern "efiapi" fn efi_main(_image_handle: usize, system_table: *mut EfiSyst
     let boot_services = unsafe { &*table.boot_services };
     if !install_uefi_allocator(boot_services) {
         debugcon_write("AWEOS:UEFI:BOOT_BLOCKED:UEFI_ALLOCATOR_UNAVAILABLE\n");
-        let _ = output_ascii(table, "AWEOS: UEFI memory services unavailable; boot stopped.\r\n");
+        let _ = output_ascii(
+            table,
+            "AWEOS: UEFI memory services unavailable; boot stopped.\r\n",
+        );
         return EFI_OUT_OF_RESOURCES;
     }
 
