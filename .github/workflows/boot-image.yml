@@ -66,7 +66,10 @@ jobs:
           mcopy -i dist/aweos-uefi.img@@1048576 ::/EFI/BOOT/BOOTX64.EFI dist/verified-BOOTX64.EFI
           cmp target/x86_64-unknown-uefi/release/aweloader.efi dist/verified-BOOTX64.EFI
 
-      - name: Smoke Test UEFI entry with OVMF
+      - name: Extract ESP for removable-media firmware smoke
+        run: dd if=dist/aweos-uefi.img of=dist/esp.fat bs=512 skip=2048 count=63455 status=none
+
+      - name: Smoke Test UEFI entry with OVMF from ESP image
         shell: bash
         run: |
           set -euo pipefail
@@ -82,7 +85,7 @@ jobs:
             -drive if=pflash,format=raw,readonly=on,file="$code" \
             -drive if=pflash,format=raw,file=dist/OVMF_VARS.fd \
             -usb \
-            -drive if=none,id=esp,format=raw,file=dist/aweos-uefi.img \
+            -drive if=none,id=esp,format=raw,file=dist/esp.fat \
             -device usb-storage,drive=esp,bootindex=1 \
             -display none \
             -serial file:dist/qemu-uefi-serial.log \
@@ -123,6 +126,7 @@ jobs:
             dist/qemu-uefi-serial.log
             dist/qemu-uefi-host.log
             dist/aweos-uefi.img
+            dist/esp.fat
           if-no-files-found: warn
 
       - name: Smoke Test Bootable ISO in QEMU
