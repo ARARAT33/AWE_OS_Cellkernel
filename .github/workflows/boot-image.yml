@@ -79,8 +79,7 @@ jobs:
           test -s "$vars"
           cp "$vars" dist/OVMF_VARS.fd
           rm -f dist/qemu-uefi-debug.log dist/qemu-uefi-serial.log dist/qemu-uefi-host.log
-          set +e
-          timeout --signal=TERM --kill-after=2s 20s qemu-system-x86_64 \
+          if timeout --signal=TERM --kill-after=2s 20s qemu-system-x86_64 \
             -machine pc,accel=tcg \
             -cpu qemu64 \
             -m 512M \
@@ -98,9 +97,11 @@ jobs:
             -D dist/qemu-guest-errors.log \
             -no-reboot \
             -no-shutdown \
-            > dist/qemu-uefi-host.log 2>&1
-          qemu_status=$?
-          set -e
+            > dist/qemu-uefi-host.log 2>&1; then
+            qemu_status=0
+          else
+            qemu_status=$?
+          fi
           echo "QEMU exit status: $qemu_status (124 means the 20-second diagnostic timeout expired)"
           cat dist/qemu-uefi-debug.log || true
           cat dist/qemu-uefi-serial.log || true
