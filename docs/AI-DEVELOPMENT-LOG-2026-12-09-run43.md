@@ -27,3 +27,10 @@
 
 ### Next
 Inspect the new exact-head OVMF diagnostics. Count a pass only if entry, allocator, and fail-closed trust-root markers are observed.
+
+
+### Validation follow-up — QEMU command was not launched
+
+- The first USB-removable-media attempt at `bd9ce97c296a9b1dee52f632348a83f8b978f0f7` failed before QEMU started. The shell trace showed that comment lines were inserted inside a backslash-continued QEMU command; the command ended at the comment and the next `-drive` line became a separate command. The uploaded artifact contained only the GPT image and extracted ESP, with no QEMU logs. This was a workflow-script defect, not an OVMF firmware/device result.
+- Fixed by moving the comments before the QEMU command. The corrected workflow keeps the complete GPT USB disk, xHCI controller, and `bootindex=1` arguments in one continued command.
+- Fix commit: `e19e31b0c1587f18157d555e60b6161308db617a`. Exact-head CI and the actual OVMF execution are pending; no UEFI runtime pass is claimed.
