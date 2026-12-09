@@ -108,10 +108,7 @@ fn debugcon_write(message: &str) {
 fn debugcon_write(_message: &str) {}
 
 #[unsafe(no_mangle)]
-pub extern "efiapi" fn efi_main(
-    _image_handle: usize,
-    system_table: *mut EfiSystemTable,
-) -> usize {
+pub extern "efiapi" fn efi_main(_image_handle: usize, system_table: *mut EfiSystemTable) -> usize {
     if system_table.is_null() {
         debugcon_write("AWEOS:UEFI:INVALID_SYSTEM_TABLE\n");
         return EFI_INVALID_PARAMETER;
@@ -139,7 +136,10 @@ pub extern "efiapi" fn efi_main(
         Ok(store) => store,
         Err(_) => {
             debugcon_write("AWEOS:UEFI:BOOT_BLOCKED:INVALID_TRUST_CONFIG\n");
-            let _ = output_ascii(table, "AWEOS: invalid trust configuration; boot stopped.\r\n");
+            let _ = output_ascii(
+                table,
+                "AWEOS: invalid trust configuration; boot stopped.\r\n",
+            );
             return EFI_SECURITY_VIOLATION;
         }
     };
