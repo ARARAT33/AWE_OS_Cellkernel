@@ -258,7 +258,7 @@ mod tests {
             EFI_TABLE_HEADER_SIZE
         ));
 
-        let mut undersized = valid.clone();
+        let mut undersized = valid;
         undersized[12..16].copy_from_slice(&23u32.to_le_bytes());
         assert!(!validate_efi_table_header(
             &undersized,
@@ -266,7 +266,7 @@ mod tests {
             EFI_TABLE_HEADER_SIZE
         ));
 
-        let mut beyond_buffer = valid.clone();
+        let mut beyond_buffer = valid;
         beyond_buffer[12..16].copy_from_slice(&121u32.to_le_bytes());
         assert!(!validate_efi_table_header(
             &beyond_buffer,
