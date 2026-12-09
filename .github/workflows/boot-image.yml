@@ -88,7 +88,7 @@ jobs:
           done
           if [[ -z "$code" || -z "$vars" ]]; then
             echo "Unable to locate a matching OVMF CODE/VARS firmware pair."
-            find /usr/share -maxdepth 4 -type f \\( -name 'OVMF_CODE*.fd' -o -name 'OVMF_VARS*.fd' \\) -print || true
+            find /usr/share -maxdepth 4 -type f -name 'OVMF_*.fd' -print || true
             exit 1
           fi
           echo "Using OVMF firmware pair: $code / $vars"
