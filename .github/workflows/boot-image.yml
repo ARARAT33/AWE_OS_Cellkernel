@@ -69,7 +69,12 @@ jobs:
       - name: Extract ESP for removable-media firmware smoke
         run: dd if=dist/aweos-uefi.img of=dist/esp.fat bs=512 skip=2048 count=63455 status=none
 
-      - name: Smoke Test UEFI entry with OVMF from ESP image
+      - name: Prepare QEMU UEFI FAT media
+        run: |
+          mkdir -p dist/uefi-media/EFI/BOOT
+          cp target/x86_64-unknown-uefi/release/aweloader.efi dist/uefi-media/EFI/BOOT/BOOTX64.EFI
+
+      - name: Smoke Test UEFI entry with OVMF
         shell: bash
         run: |
           set -euo pipefail
@@ -84,9 +89,8 @@ jobs:
             -m 512M \
             -drive if=pflash,format=raw,readonly=on,file="$code" \
             -drive if=pflash,format=raw,file=dist/OVMF_VARS.fd \
-            -usb \
-            -drive if=none,id=esp,format=raw,file=dist/esp.fat \
-            -device usb-storage,drive=esp,bootindex=1 \
+            -drive file=fat:rw:dist/uefi-media,format=raw,if=ide,bootindex=1 \
+            -boot order=c \
             -display none \
             -serial file:dist/qemu-uefi-serial.log \
             -monitor none \
