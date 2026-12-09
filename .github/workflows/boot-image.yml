@@ -59,6 +59,13 @@ jobs:
           cp kernel-bin/grub.cfg dist/iso/boot/grub/grub.cfg
           grub-mkrescue -o dist/aweos-x86_64.iso dist/iso
 
+      - name: Validate generated ESP with mtools
+        run: |
+          set -euo pipefail
+          mdir -i dist/aweos-uefi.img@@1048576 ::/EFI/BOOT
+          mcopy -i dist/aweos-uefi.img@@1048576 ::/EFI/BOOT/BOOTX64.EFI dist/verified-BOOTX64.EFI
+          cmp target/x86_64-unknown-uefi/release/aweloader.efi dist/verified-BOOTX64.EFI
+
       - name: Smoke Test UEFI entry with OVMF
         shell: bash
         run: |
@@ -68,7 +75,7 @@ jobs:
           test -s "$code"
           test -s "$vars"
           cp "$vars" dist/OVMF_VARS.fd
-          rm -f dist/qemu-uefi-debug.log
+          rm -f dist/qemu-uefi-debug.log dist/qemu-uefi-serial.log dist/qemu-uefi-host.log
           qemu-system-x86_64 \
             -machine pc,accel=tcg \
             -m 512M \
@@ -78,7 +85,8 @@ jobs:
             -drive if=none,id=esp,format=raw,file=dist/aweos-uefi.img \
             -device usb-storage,drive=esp,bootindex=1 \
             -display none \
-            -serial none \
+            -serial file:dist/qemu-uefi-serial.log \
+            -monitor none \
             -debugcon file:dist/qemu-uefi-debug.log \
             -global isa-debugcon.iobase=0x402 \
             -no-reboot \
@@ -96,6 +104,7 @@ jobs:
             sleep 0.5
           done
           cat dist/qemu-uefi-debug.log || true
+          cat dist/qemu-uefi-serial.log || true
           cat dist/qemu-uefi-host.log || true
           grep -q 'AWEOS:UEFI:ENTRY:PASS' dist/qemu-uefi-debug.log
           grep -q 'AWEOS:UEFI:ALLOCATOR:PASS' dist/qemu-uefi-debug.log
@@ -103,6 +112,18 @@ jobs:
           kill "$qemu_pid" 2>/dev/null || true
           wait "$qemu_pid" 2>/dev/null || true
           trap - EXIT
+
+      - name: Upload UEFI OVMF diagnostics
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: uefi-ovmf-diagnostics-\${{ github.run_id }}
+          path: |
+            dist/qemu-uefi-debug.log
+            dist/qemu-uefi-serial.log
+            dist/qemu-uefi-host.log
+            dist/aweos-uefi.img
+          if-no-files-found: warn
 
       - name: Smoke Test Bootable ISO in QEMU
         run: |
