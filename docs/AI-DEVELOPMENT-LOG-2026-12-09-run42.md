@@ -43,3 +43,17 @@
 3. Use a CI-only ephemeral signing key for positive signed-image verification and negative unsigned/tampered-image rejection; never commit private key material.
 4. After verified image loading is proven, implement memory-map capture/normalization, loader-owned range reservations, and a retry-safe `ExitBootServices` contract before any kernel transfer.
 5. Keep durable VirtIO block I/O and NIC-backed multi-node CellNet as separately tested runtime milestones.
+
+
+### Run 42 validation follow-up — 2026-12-09
+
+- Corrected the first compile failure by exporting the existing `uefi` module from `boot/aweloader/src/lib.rs`. Corrected two stale fixed-size test-helper calls and removed two unnecessary clones on `Copy` arrays after Clippy diagnostics. These were found by exact-head CI, not assumed away.
+- Exact source/workflow head for the current validation round: `41be73b7a0b7ec6d5beb38b02ed8a694b1b71ffc`.
+- Passing on that head: `AWEOS CI Pipeline`, `AWEOS Quality Gate` (including UEFI loader target check), `clippy-report`, `AWEOS Cloud Security Gate`, `AWEOS VirtIO Runtime`, `AWEOS Multi-Architecture Images`, `AOSIN Cross-Platform Installers`, `CI Diagnostics`, `Safe branch integration audit`, and the exception-injection QEMU self-test.
+- The CI workspace run reported **721 passed, 0 failed across 57 test targets**. The UEFI loader target check passed, and Clippy passed after the compile/test fixes.
+- An independent local inspection of the generated image artifact from the preceding boot-image run verified the primary GPT header CRC, backup GPT header CRC, partition-entry-array CRC and equality, reciprocal GPT LBAs, FAT16 ESP boot sector, and an 8,192-byte x86_64 PE32+ EFI application with subsystem 10. The image was 32 MiB with the ESP at LBAs 2048–65502. The boot-image workflow's Python image-builder tests also passed on the preceding source-equivalent head.
+- The preceding OVMF attempt did **not** execute the application: the debug, serial, and host logs were empty, and the smoke assertion failed. The earlier synthetic FAT media/floppy configuration was therefore not accepted as evidence of UEFI execution.
+- To remove that ambiguity, the current workflow now attaches the generated `dist/aweos-uefi.img` GPT disk directly as an IDE device with QEMU `bootindex=1`; the redundant directory-backed FAT boot media step was removed. The exact-head `AWEOS Bootable Image Pipeline` run `48342545184` was still in progress at the QEMU/ISO tool installation step when this follow-up was recorded. **No OVMF pass is claimed yet.**
+- PR #104 remains draft and unmerged. No default-branch changes, force pushes, or destructive branch operations were performed.
+
+Next: inspect the current direct-GPT OVMF run and its uploaded debug/serial/host logs. If it enters the EFI application, retain the expected fail-closed result and update the PR description; if it does not, diagnose firmware device discovery/boot order before touching the kernel handoff. Do not begin signed kernel loading, `ExitBootServices`, or a handoff claim until the UEFI application execution and trust checks are demonstrated.
