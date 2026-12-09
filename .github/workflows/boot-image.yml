@@ -79,7 +79,7 @@ jobs:
           test -s "$vars"
           cp "$vars" dist/OVMF_VARS.fd
           rm -f dist/qemu-uefi-debug.log dist/qemu-uefi-serial.log dist/qemu-uefi-host.log
-          qemu-system-x86_64 \
+          timeout --signal=TERM --kill-after=2s 20s qemu-system-x86_64 \
             -machine pc,accel=tcg \
             -cpu qemu64 \
             -m 512M \
@@ -95,37 +95,18 @@ jobs:
             -global isa-debugcon.iobase=0x402 \
             -d guest_errors,unimp \
             -D dist/qemu-guest-errors.log \
+            -no-reboot \
             -no-shutdown \
-            > dist/qemu-uefi-host.log 2>&1 &
-          qemu_pid=$!
-          trap 'kill "$qemu_pid" 2>/dev/null || true; wait "$qemu_pid" 2>/dev/null || true' EXIT
-          for _ in $(seq 1 60); do
-            if grep -q 'AWEOS:UEFI:BOOT_BLOCKED:TRUST_ROOT_NOT_CONFIGURED' dist/qemu-uefi-debug.log 2>/dev/null; then
-              break
-            fi
-            if ! kill -0 "$qemu_pid" 2>/dev/null; then
-              break
-            fi
-            sleep 0.5
-          done
-          if ! kill -0 "$qemu_pid" 2>/dev/null; then
-            set +e
-            wait "$qemu_pid"
-            qemu_status=$?
-            set -e
-            echo "QEMU exited before the expected UEFI marker (status=$qemu_status)"
-          else
-            echo "QEMU remained running after the UEFI marker wait window"
-          fi
+            > dist/qemu-uefi-host.log 2>&1
+          qemu_status=$?
+          echo "QEMU exit status: $qemu_status (124 means the 20-second diagnostic timeout expired)"
           cat dist/qemu-uefi-debug.log || true
           cat dist/qemu-uefi-serial.log || true
           cat dist/qemu-uefi-host.log || true
+          cat dist/qemu-guest-errors.log || true
           grep -q 'AWEOS:UEFI:ENTRY:PASS' dist/qemu-uefi-debug.log
           grep -q 'AWEOS:UEFI:ALLOCATOR:PASS' dist/qemu-uefi-debug.log
           grep -q 'AWEOS:UEFI:BOOT_BLOCKED:TRUST_ROOT_NOT_CONFIGURED' dist/qemu-uefi-debug.log
-          kill "$qemu_pid" 2>/dev/null || true
-          wait "$qemu_pid" 2>/dev/null || true
-          trap - EXIT
 
       - name: Upload UEFI OVMF diagnostics
         if: always()
