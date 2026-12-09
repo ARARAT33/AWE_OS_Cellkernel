@@ -73,10 +73,25 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          code=/usr/share/OVMF/OVMF_CODE.fd
-          vars=/usr/share/OVMF/OVMF_VARS.fd
-          test -s "$code"
-          test -s "$vars"
+          code=""
+          vars=""
+          for firmware_dir in /usr/share/OVMF /usr/share/edk2/ovmf /usr/share/qemu; do
+            for suffix in "" "_4M"; do
+              candidate="$firmware_dir/OVMF_CODE${suffix}.fd"
+              candidate_vars="$firmware_dir/OVMF_VARS${suffix}.fd"
+              if [[ -s "$candidate" && -s "$candidate_vars" ]]; then
+                code="$candidate"
+                vars="$candidate_vars"
+                break 2
+              fi
+            done
+          done
+          if [[ -z "$code" || -z "$vars" ]]; then
+            echo "Unable to locate a matching OVMF CODE/VARS firmware pair."
+            find /usr/share -maxdepth 4 -type f \\( -name 'OVMF_CODE*.fd' -o -name 'OVMF_VARS*.fd' \\) -print || true
+            exit 1
+          fi
+          echo "Using OVMF firmware pair: $code / $vars"
           cp "$vars" dist/OVMF_VARS.fd
           rm -f dist/qemu-uefi-debug.log dist/qemu-uefi-serial.log dist/qemu-uefi-host.log dist/qemu-guest-errors.log
           echo "Starting QEMU UEFI smoke against the generated GPT disk" | tee dist/qemu-uefi-host.log
