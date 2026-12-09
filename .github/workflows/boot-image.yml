@@ -94,8 +94,8 @@ jobs:
             -display none \
             -serial file:dist/qemu-uefi-serial.log \
             -monitor none \
-            -debugcon file:dist/qemu-uefi-debug.log \
-            -global isa-debugcon.iobase=0x402 \
+            -chardev file,id=debugcon,path=dist/qemu-uefi-debug.log \
+            -device isa-debugcon,iobase=0x402,chardev=debugcon \
             -no-reboot \
             -no-shutdown \
             > dist/qemu-uefi-host.log 2>&1 &
