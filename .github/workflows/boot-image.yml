@@ -89,8 +89,8 @@ jobs:
             -m 512M \
             -drive if=pflash,format=raw,readonly=on,file="$code" \
             -drive if=pflash,format=raw,file=dist/OVMF_VARS.fd \
-            -drive file=fat:rw:dist/uefi-media,format=raw,if=ide,bootindex=1 \
-            -boot order=c \
+            -drive file=fat:rw:dist/uefi-media,format=raw,if=floppy,bootindex=1 \
+            -boot order=a \
             -display none \
             -serial file:dist/qemu-uefi-serial.log \
             -monitor none \
