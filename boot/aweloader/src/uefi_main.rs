@@ -9,19 +9,26 @@
 //! The signed-image loader and secure_handoff integration remain a separate
 //! milestone; this binary must never boot an unsigned kernel.
 
+use core::alloc::{GlobalAlloc, Layout};
 use core::panic::PanicInfo;
+use core::sync::atomic::{AtomicUsize, Ordering};
 
 use aweloader::handoff::TrustConfig;
 
 const EFI_SYSTEM_TABLE_SIGNATURE: u64 = 0x5453_5953_2049_4249;
+const EFI_BOOT_SERVICES_SIGNATURE: u64 = 0x5652_4553_544F_4F42;
 const EFI_ERROR_BIT: usize = 1usize << (usize::BITS - 1);
 const EFI_INVALID_PARAMETER: usize = EFI_ERROR_BIT | 2;
 const EFI_UNSUPPORTED: usize = EFI_ERROR_BIT | 3;
+const EFI_OUT_OF_RESOURCES: usize = EFI_ERROR_BIT | 9;
 const EFI_SECURITY_VIOLATION: usize = EFI_ERROR_BIT | 26;
 const EFI_SUCCESS: usize = 0;
+const EFI_LOADER_DATA: u32 = 2;
 
 pub type OutputStringFn =
     unsafe extern "efiapi" fn(*mut EfiSimpleTextOutputProtocol, *const u16) -> usize;
+pub type AllocatePoolFn = unsafe extern "efiapi" fn(u32, usize, *mut *mut u8) -> usize;
+pub type FreePoolFn = unsafe extern "efiapi" fn(*mut u8) -> usize;
 
 #[repr(C)]
 pub struct EfiTableHeader {
@@ -47,6 +54,18 @@ pub struct EfiSimpleTextOutputProtocol {
 }
 
 #[repr(C)]
+pub struct EfiBootServices {
+    pub header: EfiTableHeader,
+    pub raise_tpl: usize,
+    pub restore_tpl: usize,
+    pub allocate_pages: usize,
+    pub free_pages: usize,
+    pub get_memory_map: usize,
+    pub allocate_pool: Option<AllocatePoolFn>,
+    pub free_pool: Option<FreePoolFn>,
+}
+
+#[repr(C)]
 pub struct EfiSystemTable {
     pub header: EfiTableHeader,
     pub firmware_vendor: *const u16,
@@ -59,9 +78,109 @@ pub struct EfiSystemTable {
     pub standard_error_handle: usize,
     pub std_err: usize,
     pub runtime_services: usize,
-    pub boot_services: usize,
+    pub boot_services: *mut EfiBootServices,
     pub number_of_table_entries: usize,
     pub configuration_table: usize,
+}
+
+
+// UEFI pool allocation is valid only while Boot Services remain active.
+// The allocator must be replaced or disabled before ExitBootServices.
+static ALLOCATE_POOL: AtomicUsize = AtomicUsize::new(0);
+static FREE_POOL: AtomicUsize = AtomicUsize::new(0);
+
+struct UefiAllocator;
+
+#[global_allocator]
+static UEFI_ALLOCATOR: UefiAllocator = UefiAllocator;
+
+unsafe impl GlobalAlloc for UefiAllocator {
+    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+        let allocate_address = ALLOCATE_POOL.load(Ordering::Acquire);
+        let free_address = FREE_POOL.load(Ordering::Acquire);
+        if allocate_address == 0 || free_address == 0 {
+            return core::ptr::null_mut();
+        }
+
+        let allocate: AllocatePoolFn = unsafe { core::mem::transmute(allocate_address) };
+        let free: FreePoolFn = unsafe { core::mem::transmute(free_address) };
+        let alignment = layout.align().max(core::mem::align_of::<usize>());
+        let payload_size = layout.size().max(1);
+        let Some(total_size) = payload_size
+            .checked_add(alignment - 1)
+            .and_then(|size| size.checked_add(core::mem::size_of::<usize>()))
+        else {
+            return core::ptr::null_mut();
+        };
+
+        let mut base = core::ptr::null_mut();
+        let status = unsafe { allocate(EFI_LOADER_DATA, total_size, &mut base) };
+        if status != EFI_SUCCESS || base.is_null() {
+            return core::ptr::null_mut();
+        }
+
+        let base_address = base as usize;
+        let Some(start) = base_address.checked_add(core::mem::size_of::<usize>()) else {
+            let _ = unsafe { free(base) };
+            return core::ptr::null_mut();
+        };
+        let Some(aligned_start) = start.checked_add(alignment - 1) else {
+            let _ = unsafe { free(base) };
+            return core::ptr::null_mut();
+        };
+        let aligned = aligned_start & !(alignment - 1);
+        let Some(allocation_end) = aligned.checked_add(payload_size) else {
+            let _ = unsafe { free(base) };
+            return core::ptr::null_mut();
+        };
+        let Some(base_end) = base_address.checked_add(total_size) else {
+            let _ = unsafe { free(base) };
+            return core::ptr::null_mut();
+        };
+        if allocation_end > base_end {
+            let _ = unsafe { free(base) };
+            return core::ptr::null_mut();
+        }
+
+        let header = (aligned - core::mem::size_of::<usize>()) as *mut usize;
+        unsafe { header.write(base_address) };
+        aligned as *mut u8
+    }
+
+    unsafe fn dealloc(&self, pointer: *mut u8, _layout: Layout) {
+        if pointer.is_null() {
+            return;
+        }
+        let free_address = FREE_POOL.load(Ordering::Acquire);
+        if free_address == 0 {
+            return;
+        }
+        let free: FreePoolFn = unsafe { core::mem::transmute(free_address) };
+        let header = unsafe {
+            pointer
+                .sub(core::mem::size_of::<usize>())
+                .cast::<usize>()
+                .read()
+        };
+        let _ = unsafe { free(header as *mut u8) };
+    }
+}
+
+fn install_uefi_allocator(services: &EfiBootServices) -> bool {
+    if services.header.signature != EFI_BOOT_SERVICES_SIGNATURE
+        || services.header.header_size < core::mem::size_of::<EfiBootServices>() as u32
+    {
+        return false;
+    }
+    let Some(allocate_pool) = services.allocate_pool else {
+        return false;
+    };
+    let Some(free_pool) = services.free_pool else {
+        return false;
+    };
+    ALLOCATE_POOL.store(allocate_pool as usize, Ordering::Release);
+    FREE_POOL.store(free_pool as usize, Ordering::Release);
+    true
 }
 
 // The production trust root is intentionally empty until a public key is
@@ -118,7 +237,7 @@ pub extern "efiapi" fn efi_main(_image_handle: usize, system_table: *mut EfiSyst
     let table = unsafe { &mut *system_table };
     if table.header.signature != EFI_SYSTEM_TABLE_SIGNATURE
         || table.header.header_size < core::mem::size_of::<EfiSystemTable>() as u32
-        || table.boot_services == 0
+        || table.boot_services.is_null()
     {
         debugcon_write("AWEOS:UEFI:INVALID_SYSTEM_TABLE\n");
         return EFI_INVALID_PARAMETER;
@@ -126,6 +245,24 @@ pub extern "efiapi" fn efi_main(_image_handle: usize, system_table: *mut EfiSyst
 
     debugcon_write("AWEOS:UEFI:ENTRY:PASS\n");
     let _ = output_ascii(table, "AWEOS CellKernel: UEFI entry reached.\r\n");
+    let boot_services = unsafe { &*table.boot_services };
+    if !install_uefi_allocator(boot_services) {
+        debugcon_write("AWEOS:UEFI:BOOT_BLOCKED:UEFI_ALLOCATOR_UNAVAILABLE\n");
+        let _ = output_ascii(table, "AWEOS: UEFI memory services unavailable; boot stopped.\r\n");
+        return EFI_OUT_OF_RESOURCES;
+    }
+
+    let probe_layout = Layout::new::<u128>();
+    let probe = unsafe { UEFI_ALLOCATOR.alloc(probe_layout) };
+    if probe.is_null() {
+        debugcon_write("AWEOS:UEFI:BOOT_BLOCKED:UEFI_ALLOCATOR_FAILED\n");
+        return EFI_OUT_OF_RESOURCES;
+    }
+    unsafe {
+        probe.cast::<u128>().write(0xA11C_0CA7_0A11_0CA7);
+        UEFI_ALLOCATOR.dealloc(probe, probe_layout);
+    }
+    debugcon_write("AWEOS:UEFI:ALLOCATOR:PASS\n");
 
     let trust_config = TrustConfig {
         key_ids: &TRUSTED_KEY_IDS,

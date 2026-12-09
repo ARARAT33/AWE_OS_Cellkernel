@@ -97,6 +97,7 @@ jobs:
           cat dist/qemu-uefi-debug.log || true
           cat dist/qemu-uefi-host.log || true
           grep -q 'AWEOS:UEFI:ENTRY:PASS' dist/qemu-uefi-debug.log
+          grep -q 'AWEOS:UEFI:ALLOCATOR:PASS' dist/qemu-uefi-debug.log
           grep -q 'AWEOS:UEFI:BOOT_BLOCKED:TRUST_ROOT_NOT_CONFIGURED' dist/qemu-uefi-debug.log
           kill "$qemu_pid" 2>/dev/null || true
           wait "$qemu_pid" 2>/dev/null || true
