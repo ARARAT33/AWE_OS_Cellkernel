@@ -20,48 +20,48 @@ const EFI_UNSUPPORTED: usize = EFI_ERROR_BIT | 3;
 const EFI_SECURITY_VIOLATION: usize = EFI_ERROR_BIT | 26;
 const EFI_SUCCESS: usize = 0;
 
-type OutputStringFn =
+pub type OutputStringFn =
     unsafe extern "efiapi" fn(*mut EfiSimpleTextOutputProtocol, *const u16) -> usize;
 
 #[repr(C)]
-struct EfiTableHeader {
-    signature: u64,
-    revision: u32,
-    header_size: u32,
-    crc32: u32,
-    reserved: u32,
+pub struct EfiTableHeader {
+    pub signature: u64,
+    pub revision: u32,
+    pub header_size: u32,
+    pub crc32: u32,
+    pub reserved: u32,
 }
 
 #[repr(C)]
-struct EfiSimpleTextOutputProtocol {
-    reset: usize,
-    output_string: Option<OutputStringFn>,
-    test_string: usize,
-    query_mode: usize,
-    set_mode: usize,
-    set_attribute: usize,
-    clear_screen: usize,
-    set_cursor_position: usize,
-    enable_cursor: usize,
-    mode: usize,
+pub struct EfiSimpleTextOutputProtocol {
+    pub reset: usize,
+    pub output_string: Option<OutputStringFn>,
+    pub test_string: usize,
+    pub query_mode: usize,
+    pub set_mode: usize,
+    pub set_attribute: usize,
+    pub clear_screen: usize,
+    pub set_cursor_position: usize,
+    pub enable_cursor: usize,
+    pub mode: usize,
 }
 
 #[repr(C)]
-struct EfiSystemTable {
-    header: EfiTableHeader,
-    firmware_vendor: *const u16,
-    firmware_revision: u32,
-    _alignment_pad: u32,
-    console_in_handle: usize,
-    con_in: usize,
-    console_out_handle: usize,
-    con_out: *mut EfiSimpleTextOutputProtocol,
-    standard_error_handle: usize,
-    std_err: usize,
-    runtime_services: usize,
-    boot_services: usize,
-    number_of_table_entries: usize,
-    configuration_table: usize,
+pub struct EfiSystemTable {
+    pub header: EfiTableHeader,
+    pub firmware_vendor: *const u16,
+    pub firmware_revision: u32,
+    pub _alignment_pad: u32,
+    pub console_in_handle: usize,
+    pub con_in: usize,
+    pub console_out_handle: usize,
+    pub con_out: *mut EfiSimpleTextOutputProtocol,
+    pub standard_error_handle: usize,
+    pub std_err: usize,
+    pub runtime_services: usize,
+    pub boot_services: usize,
+    pub number_of_table_entries: usize,
+    pub configuration_table: usize,
 }
 
 // The production trust root is intentionally empty until a public key is
