@@ -88,16 +88,18 @@ jobs:
           rm -f dist/qemu-uefi-debug.log dist/qemu-uefi-serial.log dist/qemu-uefi-host.log
           qemu-system-x86_64 \
             -machine pc,accel=tcg \
+            -cpu qemu64 \
             -m 512M \
-            -drive if=pflash,format=raw,readonly=on,file="$code" \
-            -drive if=pflash,format=raw,file=dist/OVMF_VARS.fd \
-            -drive file=fat:rw:dist/uefi-media,format=raw,if=floppy \
-            -boot order=a \
+            -drive if=pflash,format=raw,unit=0,readonly=on,file="$code" \
+            -drive if=pflash,format=raw,unit=1,file=dist/OVMF_VARS.fd \
+            -drive format=raw,file=fat:rw:dist/uefi-media \
+            -boot order=c \
+            -net none \
             -display none \
             -serial file:dist/qemu-uefi-serial.log \
             -monitor none \
-            -chardev file,id=debugcon,path=dist/qemu-uefi-debug.log \
-            -device isa-debugcon,iobase=0x402,chardev=debugcon \
+            -debugcon file:dist/qemu-uefi-debug.log \
+            -global isa-debugcon.iobase=0x402 \
             -no-reboot \
             -no-shutdown \
             > dist/qemu-uefi-host.log 2>&1 &
