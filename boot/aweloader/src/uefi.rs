@@ -203,11 +203,11 @@ mod tests {
         }
     }
 
-    fn valid_table_header(signature: u64, size: usize) -> Vec<u8> {
-        let mut bytes = vec![0u8; size];
+    fn valid_table_header(signature: u64) -> [u8; 120] {
+        let mut bytes = [0u8; 120];
         bytes[0..8].copy_from_slice(&signature.to_le_bytes());
         bytes[8..12].copy_from_slice(&0x0002_001Fu32.to_le_bytes());
-        bytes[12..16].copy_from_slice(&(size as u32).to_le_bytes());
+        bytes[12..16].copy_from_slice(&120u32.to_le_bytes());
         let crc = efi_table_header_crc32(&bytes).unwrap();
         bytes[16..20].copy_from_slice(&crc.to_le_bytes());
         bytes
@@ -220,7 +220,7 @@ mod tests {
 
     #[test]
     fn valid_efi_table_header_signature_size_and_crc_are_accepted() {
-        let bytes = valid_table_header(EFI_SYSTEM_TABLE_SIGNATURE, 120);
+        let bytes = valid_table_header(EFI_SYSTEM_TABLE_SIGNATURE);
         assert!(validate_efi_table_header(
             &bytes,
             EFI_SYSTEM_TABLE_SIGNATURE,
@@ -271,7 +271,7 @@ mod tests {
             EFI_TABLE_HEADER_SIZE
         ));
 
-        let mut oversized = vec![0u8; EFI_MAX_TABLE_SIZE + 1];
+        let mut oversized = [0u8; EFI_MAX_TABLE_SIZE + 1];
         oversized[0..8].copy_from_slice(&EFI_SYSTEM_TABLE_SIGNATURE.to_le_bytes());
         oversized[12..16].copy_from_slice(&((EFI_MAX_TABLE_SIZE + 1) as u32).to_le_bytes());
         assert!(!validate_efi_table_header(
