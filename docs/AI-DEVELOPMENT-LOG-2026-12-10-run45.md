@@ -45,3 +45,12 @@
 3. Reserve the loader image, BootInfo, normalized descriptor array, and loaded kernel image before any kernel allocator can reclaim memory.
 4. Implement bounded Simple File System image loading and call the existing `secure_handoff()` contract only on the exact bytes read from firmware storage. Keep boot blocked until a production trust root is deliberately provisioned.
 5. Design `ExitBootServices` as a retry-safe final transaction: finish all allocations first, obtain a fresh map key, make no intervening allocation or firmware calls that mutate the map, and transfer only after the firmware accepts the key.
+
+
+## CI findings and corrective work
+
+- On the first test attempt, workspace compilation failed because three pre-existing parser tests called `unwrap_err()` on `Result<impl Iterator<...>, _>`; the opaque iterator is not guaranteed to implement `Debug`. Replaced the assertions with `matches!`.
+- Clippy also rejected manual `% descriptor_size` divisibility checking. Replaced it with `!buffer.len().is_multiple_of(descriptor_size)`.
+- The next run passed UEFI application compilation and UEFI Clippy, but the aweloader suite reported 43 passed / 1 failed. The capacity test had modified the descriptor's type byte rather than its physical-start field, so only one entry remained conventional. Fixed the fixture to vary physical addresses.
+- The cloud-security formatting gate found one rustfmt-only difference. The repository rustfmt workflow committed the formatting change as `b6b5a27df15d00fe42bee3d6cfc4380deddf2e60`; its diff changes only line wrapping in the capacity test.
+- That bot-authored head's PR runs were marked `action_required`. A new user-authored documentation commit will trigger a fresh validation cycle. The corrected capacity test has not yet been observed passing; the run remains open until exact-head CI confirms it.
