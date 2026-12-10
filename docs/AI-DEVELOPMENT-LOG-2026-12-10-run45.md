@@ -54,3 +54,25 @@
 - The next run passed UEFI application compilation and UEFI Clippy, but the aweloader suite reported 43 passed / 1 failed. The capacity test had modified the descriptor's type byte rather than its physical-start field, so only one entry remained conventional. Fixed the fixture to vary physical addresses.
 - The cloud-security formatting gate found one rustfmt-only difference. The repository rustfmt workflow committed the formatting change as `b6b5a27df15d00fe42bee3d6cfc4380deddf2e60`; its diff changes only line wrapping in the capacity test.
 - That bot-authored head's PR runs were marked `action_required`. A new user-authored documentation commit will trigger a fresh validation cycle. The corrected capacity test has not yet been observed passing; the run remains open until exact-head CI confirms it.
+
+
+## Final exact-head validation — 2026-12-10
+
+Validated code/workflow head: `221cb4938c97b5ecce793688df1d0fc4c691fa51`.
+
+All 10 PR workflows completed successfully: AWEOS CI Pipeline, AWEOS Quality Gate, AWEOS Cloud Security Gate, AWEOS Bootable Image Pipeline, AWEOS VirtIO Runtime, AWEOS Multi-Architecture Images, Safe branch integration audit, AOSIN Cross-Platform Installers, CI Diagnostics, and clippy-report.
+
+- **Workspace tests:** Quality Gate reported 740 passed / 0 failed across 59 suites; aweloader 44/44, kernel 503/503, kernel-bin 4/4. CI Pipeline reported 729 passed / 0 failed across 57 suites. Formatting, workspace compile, and Clippy passed.
+- **UEFI application:** x86_64 UEFI check and Clippy passed. OVMF reached `efi_main` and reported `AWEOS:UEFI:MEMMAP:PASS descriptors=113 conventional=11`. It then reported `AWEOS:UEFI:BOOT_BLOCKED:TRUST_ROOT_NOT_CONFIGURED` and refused to execute a kernel, as intended while the trust store is empty.
+- **Boot images:** Multiboot2 header, UEFI PE/FAT16, GPT, ESP/mtools, OVMF entry smoke, and QEMU ISO smoke all passed. The ISO smoke emitted `AWEOS: kernel is alive`. The QEMU exception-injection self-test passed.
+- **VirtIO:** storage/driver contracts, kernel ELF validation, QEMU image creation, VirtIO block transport discovery, and QEMU boot with a VirtIO block device passed.
+- **Multi-image workflow:** runner installation, image build, and artifact verification passed after pinning to `ubuntu-24.04`. The prior `ubuntu-latest` attempt failed before build because its apt sources did not provide required packages.
+
+The PR remains draft and unmerged. These results prove x86_64 build, Multiboot/QEMU kernel-alive smoke, UEFI application entry and fail-closed behavior, and a QEMU VirtIO block boot path. They do **not** prove that the UEFI loader transfers control to the CellKernel kernel.
+
+## Remaining blockers and next run
+
+- The UEFI memory map is still summarized, not retained as a normalized array in `BootInfo`.
+- Loader image, BootInfo, normalized memory-map storage, and loaded kernel ranges are not yet reserved for the kernel allocator.
+- No UEFI Simple File System kernel-image loader, provisioned production trust root, verified signed kernel load, `ExitBootServices` transaction, or UEFI-to-kernel transfer exists.
+- Next priority: normalize the complete UEFI map (usable/reserved/reclaimable/MMIO), validate sort order and overlap, retain it in loader-owned storage, populate `BootInfo.memory_regions`, and reserve every loader-owned range before adding signed kernel loading.
