@@ -226,7 +226,7 @@ pub fn parse_memory_map<'a>(
     if buffer.len() < descriptor_size {
         return Err(MemoryMapParseError::BufferTooShort);
     }
-    if buffer.len() % descriptor_size != 0 {
+    if !buffer.len().is_multiple_of(descriptor_size) {
         return Err(MemoryMapParseError::BufferLengthNotMultipleOfDescriptorSize);
     }
     Ok(buffer
@@ -426,23 +426,23 @@ mod tests {
     #[test]
     fn memory_map_parsing_rejects_out_of_bounds_descriptor_sizes() {
         let buffer = [0u8; 128];
-        assert_eq!(
-            parse_memory_map(&buffer, EFI_DESCRIPTOR_MIN_SIZE - 1).unwrap_err(),
-            MemoryMapParseError::DescriptorSizeInvalid
-        );
-        assert_eq!(
-            parse_memory_map(&buffer, EFI_DESCRIPTOR_MAX_SIZE + 1).unwrap_err(),
-            MemoryMapParseError::DescriptorSizeInvalid
-        );
+        assert!(matches!(
+            parse_memory_map(&buffer, EFI_DESCRIPTOR_MIN_SIZE - 1),
+            Err(MemoryMapParseError::DescriptorSizeInvalid)
+        ));
+        assert!(matches!(
+            parse_memory_map(&buffer, EFI_DESCRIPTOR_MAX_SIZE + 1),
+            Err(MemoryMapParseError::DescriptorSizeInvalid)
+        ));
     }
 
     #[test]
     fn memory_map_parsing_rejects_buffers_shorter_than_one_descriptor() {
         let buffer = [0u8; EFI_DESCRIPTOR_MIN_SIZE - 1];
-        assert_eq!(
-            parse_memory_map(&buffer, EFI_DESCRIPTOR_MIN_SIZE).unwrap_err(),
-            MemoryMapParseError::BufferTooShort
-        );
+        assert!(matches!(
+            parse_memory_map(&buffer, EFI_DESCRIPTOR_MIN_SIZE),
+            Err(MemoryMapParseError::BufferTooShort)
+        ));
     }
 
     #[test]
