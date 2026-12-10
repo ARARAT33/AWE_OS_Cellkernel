@@ -486,9 +486,13 @@ mod tests {
 
     #[test]
     fn descriptor_version_validation_accepts_only_the_supported_uefi_abi() {
-        assert!(memory_descriptor_version_supported(EFI_MEMORY_DESCRIPTOR_VERSION));
+        assert!(memory_descriptor_version_supported(
+            EFI_MEMORY_DESCRIPTOR_VERSION
+        ));
         assert!(!memory_descriptor_version_supported(0));
-        assert!(!memory_descriptor_version_supported(EFI_MEMORY_DESCRIPTOR_VERSION + 1));
+        assert!(!memory_descriptor_version_supported(
+            EFI_MEMORY_DESCRIPTOR_VERSION + 1
+        ));
     }
 
     #[test]
@@ -496,8 +500,11 @@ mod tests {
         let descriptor_size = EFI_DESCRIPTOR_MIN_SIZE + 8;
         let mut buffer = [0u8; (EFI_DESCRIPTOR_MIN_SIZE + 8) * 2];
         buffer[..40].copy_from_slice(&raw_descriptor_bytes(EFI_CONVENTIONAL_MEMORY, 0x1000, 4));
-        buffer[descriptor_size..descriptor_size + 40]
-            .copy_from_slice(&raw_descriptor_bytes(EFI_CONVENTIONAL_MEMORY, 0x9000, 2));
+        buffer[descriptor_size..descriptor_size + 40].copy_from_slice(&raw_descriptor_bytes(
+            EFI_CONVENTIONAL_MEMORY,
+            0x9000,
+            2,
+        ));
         let mut parsed = parse_memory_map(&buffer, descriptor_size).unwrap();
         let first = parsed.next().unwrap();
         let second = parsed.next().unwrap();
