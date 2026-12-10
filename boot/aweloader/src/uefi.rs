@@ -498,11 +498,11 @@ mod tests {
         buffer[..40].copy_from_slice(&raw_descriptor_bytes(EFI_CONVENTIONAL_MEMORY, 0x1000, 4));
         buffer[descriptor_size..descriptor_size + 40]
             .copy_from_slice(&raw_descriptor_bytes(EFI_CONVENTIONAL_MEMORY, 0x9000, 2));
-        let parsed: std::vec::Vec<_> = parse_memory_map(&buffer, descriptor_size)
-            .unwrap()
-            .collect();
-        assert_eq!(parsed.len(), 2);
-        assert_eq!(parsed[0].physical_start, 0x1000);
-        assert_eq!(parsed[1].physical_start, 0x9000);
+        let mut parsed = parse_memory_map(&buffer, descriptor_size).unwrap();
+        let first = parsed.next().unwrap();
+        let second = parsed.next().unwrap();
+        assert!(parsed.next().is_none());
+        assert_eq!(first.physical_start, 0x1000);
+        assert_eq!(second.physical_start, 0x9000);
     }
 }
