@@ -1,0 +1,47 @@
+# AWEOS CellKernel autonomous development — Run 45 (2026-12-10)
+
+## Baseline and continuation
+
+- Continued the existing draft PR #104 on `feat/uefi-entry-esp-ovmf-2026-12-09`; base `main` remains `d857878e8895387c32eefe035e7eef0ada8047ec` (Run 40 / merge of PR #103).
+- Current work resumed from PR head `b752878cc03ab93eb8cd706f6915a2893a1fc814`. Run 44 added bounded UEFI `GetMemoryMap` capture, but its map buffer was still temporary and the code did not validate the returned descriptor ABI version or reject a partial trailing descriptor.
+- The earlier 18/18 successful checks on `da2939c588ff4622ee240a4fd9163199504c37c1` predate the Run 44 source commit `f08d8bf4d2a5a63edfad9a9e2e986dc7e94194f8`; they are not evidence for the newer memory-map code.
+- The main-branch scheduled safe-integration audit run `48481931987` completed successfully on `d857878`. PR #104 remained draft and unmerged; unrelated open PRs #55 and #64 were left untouched.
+
+## Engineering changes
+
+- `boot/aweloader/src/uefi.rs`:
+  - Added the explicit UEFI memory descriptor ABI version constant (version 1) and a small fail-closed version predicate.
+  - Changed `parse_memory_map` to reject a byte count that is not an exact multiple of the firmware-reported descriptor stride. A trailing partial descriptor is no longer silently ignored.
+  - Added regression coverage for partial-descriptor rejection, unsupported descriptor versions, and a larger descriptor stride that contains extension bytes.
+- `boot/aweloader/src/uefi_main.rs`:
+  - The successful `GetMemoryMap` path now rejects an unknown descriptor version before parsing the returned buffer and releases the temporary pool allocation on that failure path.
+- The existing retry and 1 MiB capture bounds remain unchanged. No image loading, handoff, or firmware-service shutdown was introduced.
+
+## Changed files
+
+- `boot/aweloader/src/uefi.rs`
+- `boot/aweloader/src/uefi_main.rs`
+- `docs/AI-DEVELOPMENT-LOG.md`
+- `docs/AI-DEVELOPMENT-LOG-2026-12-10-run45.md`
+
+## Validation
+
+- No local Rust/QEMU/OVMF toolchain is available in this execution environment; no local test or firmware pass is claimed.
+- After the source commits, GitHub Actions created runs for the exact source head `e097d88ba9c466621848785c9e68f25961c66283`: Multi-Architecture Images, Safe branch integration audit, Quality Gate, and CI Diagnostics were queued; the rustfmt-fix push run was pending at the time of inspection. These are pending states, not passing results.
+- The PR's earlier CI result is not carried forward to this head. The final documentation commit will create a newer PR head, so exact-head checks must be inspected again before treating the change as validated.
+- No tests are reported as passed by this run.
+
+## Unresolved limits
+
+- `capture_memory_map` still returns only counts and frees the temporary map buffer. It does not retain normalized descriptors in loader-owned storage or populate `BootInfo.memory_regions`.
+- The memory map is not yet used to reserve loader-owned ranges for the kernel.
+- There is no UEFI Simple File System kernel-image load, no production immutable trust root, no call to `secure_handoff()` from the firmware entry, no `ExitBootServices` sequence, and no transfer to CellKernel.
+- The UEFI application deliberately fails closed when no trust root is configured. This is not an end-to-end Secure Boot implementation and does not prove that the UEFI image boots the kernel.
+
+## Next priorities
+
+1. Inspect all exact-head Actions results after the final PR head; fix any rustfmt, compilation, test, or OVMF regressions before further changes.
+2. Implement a bounded, sorted, non-overlapping UEFI memory-map normalizer that preserves usable, reserved, reclaimable, and MMIO distinctions; retain its output in loader-owned memory and populate `BootInfo.memory_regions`.
+3. Reserve the loader image, BootInfo, normalized descriptor array, and loaded kernel image before any kernel allocator can reclaim memory.
+4. Implement bounded Simple File System image loading and call the existing `secure_handoff()` contract only on the exact bytes read from firmware storage. Keep boot blocked until a production trust root is deliberately provisioned.
+5. Design `ExitBootServices` as a retry-safe final transaction: finish all allocations first, obtain a fresh map key, make no intervening allocation or firmware calls that mutate the map, and transfer only after the firmware accepts the key.
