@@ -89,6 +89,127 @@ def pad_to_sector(data: bytearray, sector_size: int) -> bytearray:
         data.extend(b'\x00' * (sector_size - rem))
     return data
 
+
+def validate_kernel_elf(data: bytes):
+    """Reject empty, non-ELF and non-x86_64 kernel artifacts."""
+    if len(data) < 64 or data[:4] != b'\x7fELF':
+        raise ValueError('kernel artifact is missing a valid ELF header')
+    if data[4] != 2 or data[5] != 1:
+        raise ValueError('kernel artifact must be little-endian ELF64')
+    machine = struct.unpack_from('<H', data, 18)[0]
+    if machine != 0x3E:
+        raise ValueError(f'kernel ELF machine must be x86_64 (0x3e), got 0x{machine:04x}')
+
+
+def validate_efi_application(data: bytes):
+    """Require an x86_64 PE32+ EFI application, never a placeholder stub."""
+    if len(data) < 0xA0 or data[:2] != b'MZ':
+        raise ValueError('UEFI loader is missing a valid DOS/PE header')
+    pe_offset = struct.unpack_from('<I', data, 0x3C)[0]
+    optional_offset = pe_offset + 24
+    if pe_offset + 4 + 20 > len(data) or data[pe_offset:pe_offset + 4] != b'PE\x00\x00':
+        raise ValueError('UEFI loader is missing a valid PE signature')
+    machine = struct.unpack_from('<H', data, pe_offset + 4)[0]
+    optional_size = struct.unpack_from('<H', data, pe_offset + 20)[0]
+    if optional_size < 70 or optional_offset + optional_size > len(data):
+        raise ValueError('UEFI loader PE optional header is truncated')
+    magic = struct.unpack_from('<H', data, optional_offset)[0]
+    subsystem = struct.unpack_from('<H', data, optional_offset + 68)[0]
+    if machine != 0x8664 or magic != 0x20B or subsystem != 10:
+        raise ValueError(
+            'UEFI loader must be x86_64 PE32+ EFI application '
+            f'(machine=0x{machine:04x}, magic=0x{magic:04x}, subsystem={subsystem})'
+        )
+
+
+def _fat16_dir_entry(short_name: bytes, attributes: int, cluster: int, size: int = 0) -> bytes:
+    if len(short_name) != 11:
+        raise ValueError('FAT16 short names must contain exactly 11 bytes')
+    entry = bytearray(32)
+    entry[:11] = short_name
+    entry[11] = attributes
+    struct.pack_into('<H', entry, 26, cluster)
+    struct.pack_into('<I', entry, 28, size)
+    return bytes(entry)
+
+
+def populate_fat16_esp(fat_bytes: bytearray, efi_loader_bytes: bytes):
+    """Populate a FAT16 ESP with EFI/BOOT/BOOTX64.EFI and a root README."""
+    validate_efi_application(efi_loader_bytes)
+
+    bytes_per_sector = 512
+    sectors_per_cluster = 4
+    cluster_size = bytes_per_sector * sectors_per_cluster
+    fat_sectors = 64
+    root_dir_sectors = 32
+    data_area_sector = 1 + 2 * fat_sectors + root_dir_sectors
+    data_area_offset = data_area_sector * bytes_per_sector
+    if len(fat_bytes) < data_area_offset + 8 * cluster_size:
+        raise ValueError('FAT16 ESP is too small for the boot directory and EFI loader')
+
+    efi_cluster_count = (len(efi_loader_bytes) + cluster_size - 1) // cluster_size
+    first_efi_cluster = 5
+    last_efi_cluster = first_efi_cluster + efi_cluster_count - 1
+    fat_capacity = (fat_sectors * bytes_per_sector) // 2
+    if last_efi_cluster >= min(fat_capacity, 0xFFF0):
+        raise ValueError('UEFI loader is too large for the configured FAT16 volume')
+    if data_area_offset + (last_efi_cluster - 1) * cluster_size > len(fat_bytes):
+        raise ValueError('UEFI loader does not fit in the FAT16 ESP data area')
+
+    fat = bytearray(fat_sectors * bytes_per_sector)
+
+    def set_fat_entry(cluster: int, value: int):
+        struct.pack_into('<H', fat, cluster * 2, value)
+
+    set_fat_entry(0, 0xFFF8)
+    set_fat_entry(1, 0xFFFF)
+    set_fat_entry(2, 0xFFFF)  # EFI directory
+    set_fat_entry(3, 0xFFFF)  # BOOT directory
+    set_fat_entry(4, 0xFFFF)  # README.TXT
+    for index in range(efi_cluster_count):
+        cluster = first_efi_cluster + index
+        next_cluster = cluster + 1 if index + 1 < efi_cluster_count else 0xFFFF
+        set_fat_entry(cluster, next_cluster)
+
+    fat_bytes[bytes_per_sector:bytes_per_sector + len(fat)] = fat
+    second_fat = bytes_per_sector + len(fat)
+    fat_bytes[second_fat:second_fat + len(fat)] = fat
+
+    root_dir = bytearray(root_dir_sectors * bytes_per_sector)
+    root_dir[0:32] = _fat16_dir_entry(b'AWEOS_BOOT ', 0x08, 0)
+    readme = b'AWEOS CellKernel UEFI system partition.\n'
+    root_dir[32:64] = _fat16_dir_entry(b'README  TXT', 0x20, 4, len(readme))
+    root_dir[64:96] = _fat16_dir_entry(b'EFI        ', 0x10, 2)
+    root_dir_offset = (1 + 2 * fat_sectors) * bytes_per_sector
+    fat_bytes[root_dir_offset:root_dir_offset + len(root_dir)] = root_dir
+
+    efi_dir = bytearray(cluster_size)
+    efi_dir[0:32] = _fat16_dir_entry(b'.          ', 0x10, 2)
+    efi_dir[32:64] = _fat16_dir_entry(b'..         ', 0x10, 0)
+    efi_dir[64:96] = _fat16_dir_entry(b'BOOT       ', 0x10, 3)
+    fat_bytes[data_area_offset:data_area_offset + cluster_size] = efi_dir
+
+    boot_dir = bytearray(cluster_size)
+    boot_dir[0:32] = _fat16_dir_entry(b'.          ', 0x10, 3)
+    boot_dir[32:64] = _fat16_dir_entry(b'..         ', 0x10, 2)
+    boot_dir[64:96] = _fat16_dir_entry(
+        b'BOOTX64 EFI', 0x20, first_efi_cluster, len(efi_loader_bytes)
+    )
+    boot_dir_offset = data_area_offset + cluster_size
+    fat_bytes[boot_dir_offset:boot_dir_offset + cluster_size] = boot_dir
+
+    readme_offset = data_area_offset + 2 * cluster_size
+    fat_bytes[readme_offset:readme_offset + len(readme)] = readme
+
+    for index in range(efi_cluster_count):
+        cluster = first_efi_cluster + index
+        source_start = index * cluster_size
+        source_end = min(source_start + cluster_size, len(efi_loader_bytes))
+        target_offset = data_area_offset + (cluster - 2) * cluster_size
+        fat_bytes[target_offset:target_offset + source_end - source_start] = (
+            efi_loader_bytes[source_start:source_end]
+        )
+
 def u32_both(val: int) -> bytes:
     return struct.pack('<I', val) + struct.pack('>I', val)
 
@@ -256,6 +377,8 @@ def build_iso(kernel_bytes: bytes, efi_loader_bytes: bytes, grub_cfg_bytes: byte
     print(f"Created ISO image: {out_path} ({len(iso)} bytes)")
 
 def build_gpt_fat_img(kernel_bytes: bytes, efi_loader_bytes: bytes, grub_cfg_bytes: bytes, out_path: str):
+    validate_kernel_elf(kernel_bytes)
+    validate_efi_application(efi_loader_bytes)
     total_sectors = 65536
     image = bytearray(total_sectors * SECTOR_SIZE_DISK)
 
@@ -320,6 +443,20 @@ def build_gpt_fat_img(kernel_bytes: bytes, efi_loader_bytes: bytes, grub_cfg_byt
     image[512:604] = gpt_header
     image[1024:1024 + len(gpt_entries)] = gpt_entries
 
+    # GPT requires a backup partition-entry array and header at the end of disk.
+    backup_entries_lba = total_sectors - 33
+    backup_entries_offset = backup_entries_lba * SECTOR_SIZE_DISK
+    image[backup_entries_offset:backup_entries_offset + len(gpt_entries)] = gpt_entries
+    backup_header = bytearray(gpt_header)
+    backup_header[24:32] = struct.pack('<Q', total_sectors - 1)
+    backup_header[32:40] = struct.pack('<Q', 1)
+    backup_header[72:80] = struct.pack('<Q', backup_entries_lba)
+    backup_header[16:20] = b'\x00' * 4
+    backup_header_crc = zlib.crc32(backup_header) & 0xFFFFFFFF
+    backup_header[16:20] = struct.pack('<I', backup_header_crc)
+    backup_header_offset = (total_sectors - 1) * SECTOR_SIZE_DISK
+    image[backup_header_offset:backup_header_offset + len(backup_header)] = backup_header
+
     fat_offset = part_start_lba * SECTOR_SIZE_DISK
     fat_bytes = bytearray(part_sectors * SECTOR_SIZE_DISK)
 
@@ -346,31 +483,7 @@ def build_gpt_fat_img(kernel_bytes: bytes, efi_loader_bytes: bytes, grub_cfg_byt
     bpb[510:512] = b'\x55\xAA'
     fat_bytes[0:512] = bpb
 
-    fat_table = bytearray(64 * 512)
-    fat_table[0:4] = b'\xF8\xFF\xFF\xFF'
-    fat_bytes[512:512 + 64 * 512] = fat_table
-    fat_bytes[512 + 64 * 512:512 + 128 * 512] = fat_table
-
-    root_dir_offset = (1 + 2 * 64) * 512
-    root_dir = bytearray(512 * 32)
-
-    vol_entry = bytearray(32)
-    vol_entry[0:11] = b'AWEOS_BOOT '
-    vol_entry[11] = 0x08
-    root_dir[0:32] = vol_entry
-
-    readme_data = b'AWEOS Operating System - Universal Singularity\nBootable GPT/FAT Partition\n'
-    readme_entry = bytearray(32)
-    readme_entry[0:11] = b'AWEOS   TXT'
-    readme_entry[11] = 0x20
-    readme_entry[26:28] = struct.pack('<H', 2)
-    readme_entry[28:32] = struct.pack('<I', len(readme_data))
-    root_dir[32:64] = readme_entry
-
-    fat_bytes[root_dir_offset:root_dir_offset + len(root_dir)] = root_dir
-
-    data_area_offset = root_dir_offset + 512 * 32
-    fat_bytes[data_area_offset:data_area_offset + len(readme_data)] = readme_data
+    populate_fat16_esp(fat_bytes, efi_loader_bytes)
 
     image[fat_offset:fat_offset + len(fat_bytes)] = fat_bytes
 
@@ -388,19 +501,26 @@ def main():
     kernel_path = root / 'target' / 'x86_64-unknown-none' / 'release' / 'aweos'
     efi_loader_path = root / 'target' / 'x86_64-unknown-uefi' / 'release' / 'aweloader.efi'
 
-    if kernel_path.exists():
-        kernel_bytes = kernel_path.read_bytes()
-    else:
-        debug_k = root / 'target' / 'debug' / 'aweos'
-        kernel_bytes = debug_k.read_bytes() if debug_k.exists() else b'AWEOS_KERNEL_STUB'
+    if not kernel_path.is_file():
+        raise SystemExit(f"Missing x86_64 kernel artifact: {kernel_path}")
+    kernel_bytes = kernel_path.read_bytes()
+    try:
+        validate_kernel_elf(kernel_bytes)
+    except ValueError as error:
+        raise SystemExit(f"Invalid kernel artifact: {error}") from error
 
-    if efi_loader_path.exists():
-        efi_loader_bytes = efi_loader_path.read_bytes()
-    else:
-        debug_e = root / 'target' / 'x86_64-unknown-uefi' / 'debug' / 'aweloader.efi'
-        efi_loader_bytes = debug_e.read_bytes() if debug_e.exists() else b'AWEOS_EFI_LOADER_STUB'
+    if not efi_loader_path.is_file():
+        raise SystemExit(f"Missing x86_64 UEFI application: {efi_loader_path}")
+    efi_loader_bytes = efi_loader_path.read_bytes()
+    try:
+        validate_efi_application(efi_loader_bytes)
+    except ValueError as error:
+        raise SystemExit(f"Invalid UEFI application: {error}") from error
 
-    grub_cfg = (root / 'kernel-bin' / 'grub.cfg').read_bytes() if (root / 'kernel-bin' / 'grub.cfg').exists() else b'set timeout=5\n'
+    grub_cfg_path = root / 'kernel-bin' / 'grub.cfg'
+    if not grub_cfg_path.is_file():
+        raise SystemExit(f"Missing GRUB configuration: {grub_cfg_path}")
+    grub_cfg = grub_cfg_path.read_bytes()
 
     iso_path = out_dir / 'aweos-x86_64.iso'
     img_path = out_dir / 'aweos-x86_64.img'
@@ -410,18 +530,32 @@ def main():
 
     efi_path.write_bytes(efi_loader_bytes)
 
-    if shutil.which('grub-mkrescue') and kernel_path.exists():
+    if shutil.which('grub-mkrescue') and shutil.which('xorriso') and kernel_path.exists():
         iso_root = out_dir / 'iso'
         grub_dir = iso_root / 'boot' / 'grub'
         grub_dir.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(kernel_path, iso_root / 'boot' / 'aweos')
         shutil.copyfile(root / 'kernel-bin' / 'grub.cfg', grub_dir / 'grub.cfg')
         try:
-            subprocess.run(['grub-mkrescue', '-o', str(iso_path), str(iso_root)], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            subprocess.run(
+                ['grub-mkrescue', '-o', str(iso_path), str(iso_root)],
+                check=True,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
             print(f"Created GRUB ISO image: {iso_path} ({iso_path.stat().st_size} bytes)")
-        except Exception:
+        except (OSError, subprocess.CalledProcessError) as error:
+            print(
+                f"WARNING: grub-mkrescue failed ({error}); using the Python ISO builder.",
+                file=sys.stderr,
+            )
             build_iso(kernel_bytes, efi_loader_bytes, grub_cfg, str(iso_path))
     else:
+        if shutil.which('grub-mkrescue') and not shutil.which('xorriso'):
+            print(
+                "WARNING: xorriso is missing; using the Python ISO builder.",
+                file=sys.stderr,
+            )
         build_iso(kernel_bytes, efi_loader_bytes, grub_cfg, str(iso_path))
 
     build_gpt_fat_img(kernel_bytes, efi_loader_bytes, grub_cfg, str(img_path))

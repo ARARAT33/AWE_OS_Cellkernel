@@ -22,7 +22,7 @@ jobs:
 
       - uses: dtolnay/rust-toolchain@stable
         with:
-          targets: x86_64-unknown-none
+          targets: x86_64-unknown-none, x86_64-unknown-uefi
 
       - uses: actions/cache@v5
         with:
@@ -35,7 +35,7 @@ jobs:
             ${{ runner.os }}-boot-image-
 
       - name: Install QEMU and ISO Tools
-        run: sudo apt-get update && sudo apt-get install -y grub-pc-bin grub-common xorriso mtools qemu-system-x86
+        run: sudo apt-get update && sudo apt-get install -y grub-pc-bin grub-common xorriso mtools qemu-system-x86 ovmf
 
       - name: Build kernel binary
         env:
@@ -45,6 +45,12 @@ jobs:
       - name: Validate Multiboot2 Header
         run: grub-file --is-x86-multiboot2 target/x86_64-unknown-none/release/aweos
 
+      - name: Build UEFI application
+        run: cargo build --release -p aweloader --bin aweloader --features qemu-debugcon --target x86_64-unknown-uefi
+
+      - name: Test UEFI PE and FAT16 image builder
+        run: python3 -m unittest discover -s tests -p 'test_uefi_image_builder.py' -v
+
       - name: Generate Bootable ISO & GPT Disk Image
         run: |
           python3 scripts/make_images.py
@@ -52,6 +58,92 @@ jobs:
           cp target/x86_64-unknown-none/release/aweos dist/iso/boot/aweos
           cp kernel-bin/grub.cfg dist/iso/boot/grub/grub.cfg
           grub-mkrescue -o dist/aweos-x86_64.iso dist/iso
+
+      - name: Validate generated ESP with mtools
+        run: |
+          set -euo pipefail
+          mdir -i dist/aweos-uefi.img@@1048576 ::/EFI/BOOT
+          mcopy -i dist/aweos-uefi.img@@1048576 ::/EFI/BOOT/BOOTX64.EFI dist/verified-BOOTX64.EFI
+          cmp target/x86_64-unknown-uefi/release/aweloader.efi dist/verified-BOOTX64.EFI
+
+      - name: Extract ESP for removable-media firmware smoke
+        run: dd if=dist/aweos-uefi.img of=dist/esp.fat bs=512 skip=2048 count=63455 status=none
+
+      - name: Smoke Test UEFI entry with OVMF
+        shell: bash
+        run: |
+          set -euo pipefail
+          code=""
+          vars=""
+          for firmware_dir in /usr/share/OVMF /usr/share/edk2/ovmf /usr/share/qemu; do
+            for suffix in "" "_4M"; do
+              candidate="$firmware_dir/OVMF_CODE${suffix}.fd"
+              candidate_vars="$firmware_dir/OVMF_VARS${suffix}.fd"
+              if [[ -s "$candidate" && -s "$candidate_vars" ]]; then
+                code="$candidate"
+                vars="$candidate_vars"
+                break 2
+              fi
+            done
+          done
+          if [[ -z "$code" || -z "$vars" ]]; then
+            echo "Unable to locate a matching OVMF CODE/VARS firmware pair."
+            find /usr/share -maxdepth 4 -type f -name 'OVMF_*.fd' -print || true
+            exit 1
+          fi
+          echo "Using OVMF firmware pair: $code / $vars"
+          cp "$vars" dist/OVMF_VARS.fd
+          rm -f dist/qemu-uefi-debug.log dist/qemu-uefi-serial.log dist/qemu-uefi-host.log dist/qemu-guest-errors.log
+          echo "Starting QEMU UEFI smoke against the generated GPT disk" | tee dist/qemu-uefi-host.log
+          # Present the complete GPT image as removable USB media so OVMF
+          # can use the EFI/BOOT/BOOTX64.EFI removable-media fallback path.
+          if timeout --signal=TERM --kill-after=2s 20s qemu-system-x86_64 \
+            -machine pc,accel=tcg \
+            -cpu qemu64 \
+            -m 512M \
+            -drive if=pflash,format=raw,unit=0,readonly=on,file="$code" \
+            -drive if=pflash,format=raw,unit=1,file=dist/OVMF_VARS.fd \
+            -drive if=none,id=uefi_disk,format=raw,file=dist/aweos-uefi.img \
+            -device qemu-xhci,id=xhci \
+            -device usb-storage,drive=uefi_disk,bus=xhci.0,bootindex=1 \
+            -net none \
+            -display none \
+            -serial file:dist/qemu-uefi-serial.log \
+            -monitor none \
+            -debugcon file:dist/qemu-uefi-debug.log \
+            -global isa-debugcon.iobase=0x402 \
+            -d guest_errors,unimp \
+            -D dist/qemu-guest-errors.log \
+            -no-reboot \
+            -no-shutdown \
+            >> dist/qemu-uefi-host.log 2>&1; then
+            qemu_status=0
+          else
+            qemu_status=$?
+          fi
+          echo "QEMU exit status: $qemu_status (124 means the 20-second diagnostic timeout expired)" | tee -a dist/qemu-uefi-host.log
+          cat dist/qemu-uefi-debug.log || true
+          cat dist/qemu-uefi-serial.log || true
+          cat dist/qemu-uefi-host.log || true
+          cat dist/qemu-guest-errors.log || true
+          grep -q 'AWEOS:UEFI:ENTRY:PASS' dist/qemu-uefi-debug.log
+          grep -q 'AWEOS:UEFI:ALLOCATOR:PASS' dist/qemu-uefi-debug.log
+          grep -Eq 'AWEOS:UEFI:MEMMAP:PASS descriptors=[0-9]+ conventional=[1-9]' dist/qemu-uefi-debug.log
+          grep -q 'AWEOS:UEFI:BOOT_BLOCKED:TRUST_ROOT_NOT_CONFIGURED' dist/qemu-uefi-debug.log
+
+      - name: Upload UEFI OVMF diagnostics
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: uefi-ovmf-diagnostics-${{ github.run_id }}
+          path: |
+            dist/qemu-uefi-debug.log
+            dist/qemu-uefi-serial.log
+            dist/qemu-uefi-host.log
+            dist/qemu-guest-errors.log
+            dist/aweos-uefi.img
+            dist/esp.fat
+          if-no-files-found: warn
 
       - name: Smoke Test Bootable ISO in QEMU
         run: |

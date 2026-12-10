@@ -4,6 +4,17 @@ version = "0.1.0"
 edition = "2024"
 publish = false
 
+[features]
+uefi-app = []
+qemu-debugcon = ["uefi-app"]
+
+[[bin]]
+name = "aweloader"
+path = "src/uefi_main.rs"
+required-features = ["uefi-app"]
+test = false
+bench = false
+
 [dependencies]
 awe-boot-protocol = { path = "../protocol" }
 ed25519-dalek = { version = "3.0.0", default-features = false, features = ["alloc"] }

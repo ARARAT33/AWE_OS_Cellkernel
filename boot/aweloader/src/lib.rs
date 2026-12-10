@@ -3,6 +3,7 @@
 pub mod handoff;
 pub mod security;
 pub mod trust;
+pub mod uefi;
 pub mod validate;
 
 use awe_boot_protocol::{Architecture, BootInfo, validate as validate_boot_info};
