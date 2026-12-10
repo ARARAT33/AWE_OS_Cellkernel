@@ -462,10 +462,11 @@ mod tests {
         use std::vec::Vec;
         let mut buffer = Vec::new();
         for index in 0..=MAX_MEMORY_REGIONS {
-            let mut entry =
-                raw_descriptor_bytes(EFI_CONVENTIONAL_MEMORY, (index as u64) * 0x10_0000, 16);
-            // Vary the first byte so each conventional region is distinct.
-            entry[0] = (index % 256) as u8;
+            let entry = raw_descriptor_bytes(
+                EFI_CONVENTIONAL_MEMORY,
+                (index as u64) * 0x10_0000,
+                16,
+            );
             buffer.extend_from_slice(&entry);
         }
         assert_eq!(
