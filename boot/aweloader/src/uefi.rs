@@ -1,8 +1,8 @@
 #![no_std]
 
 use awe_boot_protocol::{
-    AWE_BOOT_MAGIC, AWE_BOOT_VERSION, Architecture, BootInfo, MemoryRegion,
-    MEMORY_REGION_MMIO, MEMORY_REGION_RECLAIMABLE, MEMORY_REGION_RESERVED, MEMORY_REGION_USABLE,
+    AWE_BOOT_MAGIC, AWE_BOOT_VERSION, Architecture, BootInfo, MEMORY_REGION_MMIO,
+    MEMORY_REGION_RECLAIMABLE, MEMORY_REGION_RESERVED, MEMORY_REGION_USABLE, MemoryRegion,
 };
 
 #[repr(C)]
@@ -386,9 +386,7 @@ impl NormalizedMemoryMap {
         self.regions()
             .iter()
             .filter(|region| region.kind == MEMORY_REGION_USABLE)
-            .fold(0u64, |total, region| {
-                total.saturating_add(region.length)
-            })
+            .fold(0u64, |total, region| total.saturating_add(region.length))
     }
 }
 
@@ -697,7 +695,19 @@ mod tests {
             MMIO
         );
         // Everything else is reserved, including unknown/OEM types.
-        for typ in [EFI_RESERVED_MEMORY_TYPE, EFI_LOADER_CODE, EFI_LOADER_DATA, EFI_BOOT_SERVICES_CODE, EFI_BOOT_SERVICES_DATA, EFI_RUNTIME_SERVICES_CODE, EFI_RUNTIME_SERVICES_DATA, EFI_UNUSABLE_MEMORY, EFI_ACPI_MEMORY_NVS, 13, 255] {
+        for typ in [
+            EFI_RESERVED_MEMORY_TYPE,
+            EFI_LOADER_CODE,
+            EFI_LOADER_DATA,
+            EFI_BOOT_SERVICES_CODE,
+            EFI_BOOT_SERVICES_DATA,
+            EFI_RUNTIME_SERVICES_CODE,
+            EFI_RUNTIME_SERVICES_DATA,
+            EFI_UNUSABLE_MEMORY,
+            EFI_ACPI_MEMORY_NVS,
+            13,
+            255,
+        ] {
             assert_eq!(uefi_type_to_region_kind(typ), RESERVED);
         }
     }
@@ -720,7 +730,11 @@ mod tests {
         buffer[0..40].copy_from_slice(&raw_descriptor_bytes(EFI_RESERVED_MEMORY_TYPE, 0, 1));
         buffer[40..80].copy_from_slice(&raw_descriptor_bytes(EFI_CONVENTIONAL_MEMORY, 0x1000, 4));
         buffer[80..120].copy_from_slice(&raw_descriptor_bytes(EFI_ACPI_RECLAIM_MEMORY, 0x5000, 1));
-        buffer[120..160].copy_from_slice(&raw_descriptor_bytes(EFI_MEMORY_MAPPED_IO, 0xF000_0000, 16));
+        buffer[120..160].copy_from_slice(&raw_descriptor_bytes(
+            EFI_MEMORY_MAPPED_IO,
+            0xF000_0000,
+            16,
+        ));
         let map = normalize_memory_map(&buffer, EFI_DESCRIPTOR_MIN_SIZE).unwrap();
         assert_eq!(map.descriptor_count(), 4);
         assert_eq!(map.regions().len(), 4);
