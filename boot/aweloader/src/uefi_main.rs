@@ -16,8 +16,8 @@ use core::sync::atomic::{AtomicUsize, Ordering};
 use aweloader::handoff::TrustConfig;
 use aweloader::uefi::{
     EFI_BOOT_SERVICES_SIGNATURE, EFI_DESCRIPTOR_MAX_SIZE, EFI_DESCRIPTOR_MIN_SIZE,
-    EFI_MAX_TABLE_SIZE, EFI_SYSTEM_TABLE_SIGNATURE, summarize_memory_map,
-    validate_efi_table_header,
+    EFI_MAX_TABLE_SIZE, EFI_MEMORY_DESCRIPTOR_VERSION, EFI_SYSTEM_TABLE_SIGNATURE,
+    memory_descriptor_version_supported, summarize_memory_map, validate_efi_table_header,
 };
 const EFI_ERROR_BIT: usize = 1usize << (usize::BITS - 1);
 const EFI_INVALID_PARAMETER: usize = EFI_ERROR_BIT | 2;
@@ -280,6 +280,10 @@ fn capture_memory_map(services: &EfiBootServices) -> Result<MemoryMapCapture, ()
             continue;
         }
         if status != EFI_SUCCESS {
+            unsafe { UEFI_ALLOCATOR.dealloc(buffer, layout) };
+            return Err(());
+        }
+        if !memory_descriptor_version_supported(descriptor_version) {
             unsafe { UEFI_ALLOCATOR.dealloc(buffer, layout) };
             return Err(());
         }
