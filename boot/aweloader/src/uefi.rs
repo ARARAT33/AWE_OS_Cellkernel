@@ -154,6 +154,13 @@ pub fn validate_efi_table_header(
 }
 
 pub const EFI_CONVENTIONAL_MEMORY: u32 = 7;
+/// UEFI memory-map descriptor ABI version currently defined by the specification.
+pub const EFI_MEMORY_DESCRIPTOR_VERSION: u32 = 1;
+
+/// Reject unknown descriptor ABI versions instead of parsing them as version 1.
+pub const fn memory_descriptor_version_supported(version: u32) -> bool {
+    version == EFI_MEMORY_DESCRIPTOR_VERSION
+}
 
 /// Converts a UEFI memory descriptor into the AWEOS normalized memory-region form.
 pub fn descriptor_to_region(d: &UefiMemoryDescriptor) -> Option<MemoryRegion> {
@@ -184,6 +191,8 @@ pub enum MemoryMapParseError {
     DescriptorSizeInvalid,
     /// The buffer is too short to contain even one descriptor.
     BufferTooShort,
+    /// The byte count ends in the middle of a firmware descriptor.
+    BufferLengthNotMultipleOfDescriptorSize,
     /// Conventional-memory regions exceeded the boot-time capacity bound.
     RegionCapacityExceeded,
 }
@@ -205,9 +214,8 @@ pub fn parse_descriptor(bytes: &[u8]) -> Option<UefiMemoryDescriptor> {
 }
 
 /// Bounded parse of a firmware memory-map buffer into validated
-/// descriptors. Any trailing partial descriptor shorter than
-/// `descriptor_size` is ignored, matching the firmware contract that the
-/// reported map size is a whole number of descriptors plus allowed slack.
+/// descriptors. UEFI reports the exact byte length of the map; a partial
+/// trailing descriptor is malformed and is rejected rather than discarded.
 pub fn parse_memory_map<'a>(
     buffer: &'a [u8],
     descriptor_size: usize,
@@ -217,6 +225,9 @@ pub fn parse_memory_map<'a>(
     }
     if buffer.len() < descriptor_size {
         return Err(MemoryMapParseError::BufferTooShort);
+    }
+    if buffer.len() % descriptor_size != 0 {
+        return Err(MemoryMapParseError::BufferLengthNotMultipleOfDescriptorSize);
     }
     Ok(buffer
         .chunks_exact(descriptor_size)
@@ -464,11 +475,34 @@ mod tests {
     }
 
     #[test]
-    fn trailing_partial_descriptors_do_not_break_summarization() {
+    fn trailing_partial_descriptor_is_rejected_instead_of_silently_ignored() {
         let mut buffer = [0u8; EFI_DESCRIPTOR_MIN_SIZE + 7];
         buffer[0..40].copy_from_slice(&raw_descriptor_bytes(EFI_CONVENTIONAL_MEMORY, 0x1000, 4));
-        let summary = summarize_memory_map(&buffer, EFI_DESCRIPTOR_MIN_SIZE).unwrap();
-        assert_eq!(summary.descriptor_count, 1);
-        assert_eq!(summary.conventional_region_count, 1);
+        assert_eq!(
+            summarize_memory_map(&buffer, EFI_DESCRIPTOR_MIN_SIZE).unwrap_err(),
+            MemoryMapParseError::BufferLengthNotMultipleOfDescriptorSize
+        );
+    }
+
+    #[test]
+    fn descriptor_version_validation_accepts_only_the_supported_uefi_abi() {
+        assert!(memory_descriptor_version_supported(EFI_MEMORY_DESCRIPTOR_VERSION));
+        assert!(!memory_descriptor_version_supported(0));
+        assert!(!memory_descriptor_version_supported(EFI_MEMORY_DESCRIPTOR_VERSION + 1));
+    }
+
+    #[test]
+    fn parser_accepts_extended_descriptor_stride_without_reinterpreting_padding() {
+        let descriptor_size = EFI_DESCRIPTOR_MIN_SIZE + 8;
+        let mut buffer = [0u8; (EFI_DESCRIPTOR_MIN_SIZE + 8) * 2];
+        buffer[..40].copy_from_slice(&raw_descriptor_bytes(EFI_CONVENTIONAL_MEMORY, 0x1000, 4));
+        buffer[descriptor_size..descriptor_size + 40]
+            .copy_from_slice(&raw_descriptor_bytes(EFI_CONVENTIONAL_MEMORY, 0x9000, 2));
+        let parsed: std::vec::Vec<_> = parse_memory_map(&buffer, descriptor_size)
+            .unwrap()
+            .collect();
+        assert_eq!(parsed.len(), 2);
+        assert_eq!(parsed[0].physical_start, 0x1000);
+        assert_eq!(parsed[1].physical_start, 0x9000);
     }
 }
