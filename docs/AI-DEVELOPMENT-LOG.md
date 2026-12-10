@@ -2155,3 +2155,14 @@ Next: inspect the current direct-GPT OVMF run and its uploaded debug/serial/host
 - Extended `.github/workflows/boot-image.yml` so the OVMF smoke now also requires a `MEMMAP:PASS` marker with a nonzero conventional-region count.
 - Honest scope: the memory map is captured and validated but not yet retained in loader-owned memory, normalized into the handed-off `BootInfo`, or reserved against kernel use; `ExitBootServices` and verified handoff remain unimplemented. No signed kernel loading or trust-root provisioning was added in this run.
 - Validation status: exact-head GitHub Actions are pending at commit creation; no local Rust/QEMU toolchain is available, so no local build or firmware result is claimed. The next run must inspect the OVMF diagnostics before counting the MEMMAP path as proven.
+
+
+## 2026-12-10 — Run 45: harden UEFI memory-map descriptor parsing
+
+- Continued draft PR #104 from source head `b752878cc03ab93eb8cd706f6915a2893a1fc814`; `main` remained at `d857878e8895387c32eefe035e7eef0ada8047ec`. The earlier 18/18 checks on `da2939c` predate Run 44's memory-map source changes and were not treated as validation for the current branch.
+- Added UEFI memory descriptor ABI version 1 validation and fail-closed rejection of unknown versions in `boot/aweloader/src/uefi_main.rs`.
+- Changed `parse_memory_map` in `boot/aweloader/src/uefi.rs` to reject a buffer whose length is not an exact multiple of the descriptor stride. Added tests for a partial trailing descriptor, unknown descriptor versions, and extended descriptor strides.
+- Source commits: `bea7b2e74a2fdc0e4c13fa71184ec2d3af048230`, `0e721d1e43af1eceeb67aa4f4105f93cdc8d3671`, and `e097d88ba9c466621848785c9e68f25961c66283`.
+- No local Rust/QEMU/OVMF toolchain was available. Exact-head Actions were queued/pending when inspected; no passing test result is claimed. The subsequent documentation commit will change the PR head and must be revalidated.
+- The current UEFI memory-map buffer is still temporary and freed after summary; normalized descriptors are not retained in `BootInfo`, loader-owned ranges are not reserved, and `ExitBootServices`/kernel handoff remain unimplemented. The trust root remains empty and boot remains fail-closed.
+- Next: verify final-head CI, then retain and normalize the complete UEFI map into `BootInfo`, reserve loader-owned ranges, and only later implement signed image loading and retry-safe `ExitBootServices`.
