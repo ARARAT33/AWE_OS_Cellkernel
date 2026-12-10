@@ -21,7 +21,9 @@ concurrency:
 jobs:
   build-multi-arch-images:
     name: Build Multi-Arch Boot Images
-    runs-on: ubuntu-latest
+    # Pin the image-toolchain runner; ubuntu-latest moved to an image whose
+    # configured apt sources did not expose xorriso, mtools, or qemu-system-x86.
+    runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v7
