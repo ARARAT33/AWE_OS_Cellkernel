@@ -733,10 +733,7 @@ mod tests {
             13,
             255,
         ] {
-            assert_eq!(
-                uefi_type_to_region_kind(typ),
-                MEMORY_REGION_RESERVED
-            );
+            assert_eq!(uefi_type_to_region_kind(typ), MEMORY_REGION_RESERVED);
         }
     }
 
