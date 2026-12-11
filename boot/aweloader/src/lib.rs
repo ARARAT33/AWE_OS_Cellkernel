@@ -1,5 +1,6 @@
 #![no_std]
 
+pub mod boot_info;
 pub mod handoff;
 pub mod security;
 pub mod trust;
