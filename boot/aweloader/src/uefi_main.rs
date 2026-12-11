@@ -13,6 +13,8 @@ use core::alloc::{GlobalAlloc, Layout};
 use core::panic::PanicInfo;
 use core::sync::atomic::{AtomicUsize, Ordering};
 
+use awe_boot_protocol::{Architecture, BootInfo};
+use aweloader::boot_info::{BootInfoBuildError, BootRegions, build_boot_info};
 use aweloader::handoff::TrustConfig;
 use aweloader::uefi::{
     EFI_BOOT_SERVICES_SIGNATURE, EFI_DESCRIPTOR_MAX_SIZE, EFI_DESCRIPTOR_MIN_SIZE,
@@ -206,6 +208,28 @@ fn install_uefi_allocator(services: &EfiBootServices) -> bool {
     FREE_POOL.store(free_pool as usize, Ordering::Release);
     true
 }
+
+/// Loader-owned boot state handed to the kernel at a later handoff
+/// milestone: the normalized region array plus the assembled BootInfo
+/// pointing into it. The whole state is reserved from the kernel
+/// allocator by build_boot_info before the kernel ever sees the map.
+#[repr(C, align(16))]
+struct LoaderBootState {
+    regions: BootRegions,
+    info: BootInfo,
+}
+
+struct LoaderBootStateCell(core::cell::UnsafeCell<LoaderBootState>);
+
+// SAFETY: the boot state is written once on the single-threaded UEFI
+// boot path and is never accessed concurrently.
+unsafe impl Sync for LoaderBootStateCell {}
+
+static BOOT_STATE: LoaderBootStateCell =
+    LoaderBootStateCell(core::cell::UnsafeCell::new(LoaderBootState {
+        regions: BootRegions::new(),
+        info: BootInfo::empty(Architecture::X86_64),
+    }));
 
 /// Loader-owned capture of the validated firmware memory map.
 struct MemoryMapCapture {
@@ -499,6 +523,50 @@ pub unsafe extern "efiapi" fn efi_main(
         "\n",
     );
 
+    // Assemble the BootInfo the kernel will later consume. The
+    // loader-owned boot-state bytes are reserved so the kernel
+    // allocator can never hand them out. Assembly failures fail closed.
+    let boot_state =
+        unsafe { &mut *core::ptr::addr_of_mut!(BOOT_STATE.0).cast::<LoaderBootState>() };
+    let state_base = (boot_state as *const LoaderBootState as usize) as u64;
+    let state_len = core::mem::size_of::<LoaderBootState>() as u64;
+    match build_boot_info(
+        &memory_map.map,
+        Some((state_base, state_len)),
+        &mut boot_state.regions,
+    ) {
+        Ok(info) => {
+            boot_state.info = info;
+            debugcon_write_numbered3(
+                "AWEOS:UEFI:BOOTINFO:PASS regions=",
+                boot_state.info.memory_region_count as usize,
+                " reserved_bytes=",
+                state_len as usize,
+                " descriptors=",
+                memory_map.map.descriptor_count(),
+                "\n",
+            );
+        }
+        Err(error) => {
+            debugcon_write("AWEOS:UEFI:BOOTINFO:FAIL\n");
+            match error {
+                BootInfoBuildError::RegionCapacityExceeded => {
+                    debugcon_write("AWEOS:UEFI:BOOTINFO:FAIL_REASON:REGION_CAPACITY\n");
+                }
+                BootInfoBuildError::LoaderRangeInvalid | BootInfoBuildError::LoaderRangeOverlap => {
+                    debugcon_write("AWEOS:UEFI:BOOTINFO:FAIL_REASON:LOADER_RANGE\n");
+                }
+                BootInfoBuildError::InvariantViolation | BootInfoBuildError::ValidationFailed => {
+                    debugcon_write("AWEOS:UEFI:BOOTINFO:FAIL_REASON:VALIDATION\n");
+                }
+            }
+            let _ = output_ascii(
+                table,
+                "AWEOS: boot information assembly failed; boot stopped.\r\n",
+            );
+            return EFI_SECURITY_VIOLATION;
+        }
+    }
     let trust_config = TrustConfig {
         key_ids: &TRUSTED_KEY_IDS,
         public_keys: &TRUSTED_PUBLIC_KEYS,
