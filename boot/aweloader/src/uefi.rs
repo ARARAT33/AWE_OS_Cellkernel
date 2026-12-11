@@ -22,6 +22,8 @@ pub struct EfiSystemTable {
     pub console_in_handle: usize,
     pub con_in: usize,
     pub console_out_handle: usize,
+    /// EFI_SIMPLE_TEXT_OUTPUT_PROTOCOL pointer from the firmware System Table.
+    pub con_out: usize,
     pub standard_error_handle: usize,
     pub std_err: usize,
     pub runtime_services: usize,
@@ -469,6 +471,24 @@ pub const fn initial_boot_info() -> BootInfo {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(target_pointer_width = "64")]
+    #[test]
+    fn uefi_system_table_matches_the_x86_64_firmware_abi() {
+        use core::mem::{offset_of, size_of};
+
+        assert_eq!(size_of::<EfiSystemTable>(), 120);
+        assert_eq!(offset_of!(EfiSystemTable, console_in_handle), 40);
+        assert_eq!(offset_of!(EfiSystemTable, con_in), 48);
+        assert_eq!(offset_of!(EfiSystemTable, console_out_handle), 56);
+        assert_eq!(offset_of!(EfiSystemTable, con_out), 64);
+        assert_eq!(offset_of!(EfiSystemTable, standard_error_handle), 72);
+        assert_eq!(offset_of!(EfiSystemTable, std_err), 80);
+        assert_eq!(offset_of!(EfiSystemTable, runtime_services), 88);
+        assert_eq!(offset_of!(EfiSystemTable, boot_services), 96);
+        assert_eq!(offset_of!(EfiSystemTable, number_of_table_entries), 104);
+        assert_eq!(offset_of!(EfiSystemTable, configuration_table), 112);
+    }
 
     fn descriptor(physical_start: u64, number_of_pages: u64) -> UefiMemoryDescriptor {
         UefiMemoryDescriptor {
