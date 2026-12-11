@@ -225,12 +225,11 @@ struct LoaderBootStateCell(core::cell::UnsafeCell<LoaderBootState>);
 // boot path and is never accessed concurrently.
 unsafe impl Sync for LoaderBootStateCell {}
 
-static BOOT_STATE: LoaderBootStateCell = LoaderBootStateCell(
-    core::cell::UnsafeCell::new(LoaderBootState {
+static BOOT_STATE: LoaderBootStateCell =
+    LoaderBootStateCell(core::cell::UnsafeCell::new(LoaderBootState {
         regions: BootRegions::new(),
         info: BootInfo::empty(Architecture::X86_64),
-    }),
-);
+    }));
 
 /// Loader-owned capture of the validated firmware memory map.
 struct MemoryMapCapture {
@@ -527,12 +526,15 @@ pub unsafe extern "efiapi" fn efi_main(
     // Assemble the BootInfo the kernel will later consume. The
     // loader-owned boot-state bytes are reserved so the kernel
     // allocator can never hand them out. Assembly failures fail closed.
-    let boot_state = unsafe {
-        &mut *core::ptr::addr_of_mut!(BOOT_STATE.0).cast::<LoaderBootState>()
-    };
+    let boot_state =
+        unsafe { &mut *core::ptr::addr_of_mut!(BOOT_STATE.0).cast::<LoaderBootState>() };
     let state_base = (boot_state as *const LoaderBootState as usize) as u64;
     let state_len = core::mem::size_of::<LoaderBootState>() as u64;
-    match build_boot_info(&memory_map.map, Some((state_base, state_len)), &mut boot_state.regions) {
+    match build_boot_info(
+        &memory_map.map,
+        Some((state_base, state_len)),
+        &mut boot_state.regions,
+    ) {
         Ok(info) => {
             boot_state.info = info;
             debugcon_write_numbered3(
@@ -551,12 +553,10 @@ pub unsafe extern "efiapi" fn efi_main(
                 BootInfoBuildError::RegionCapacityExceeded => {
                     debugcon_write("AWEOS:UEFI:BOOTINFO:FAIL_REASON:REGION_CAPACITY\n");
                 }
-                BootInfoBuildError::LoaderRangeInvalid
-                | BootInfoBuildError::LoaderRangeOverlap => {
+                BootInfoBuildError::LoaderRangeInvalid | BootInfoBuildError::LoaderRangeOverlap => {
                     debugcon_write("AWEOS:UEFI:BOOTINFO:FAIL_REASON:LOADER_RANGE\n");
                 }
-                BootInfoBuildError::InvariantViolation
-                | BootInfoBuildError::ValidationFailed => {
+                BootInfoBuildError::InvariantViolation | BootInfoBuildError::ValidationFailed => {
                     debugcon_write("AWEOS:UEFI:BOOTINFO:FAIL_REASON:VALIDATION\n");
                 }
             }

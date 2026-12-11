@@ -12,8 +12,8 @@
 //! Every failure mode fails closed.
 
 use awe_boot_protocol::{
-    Architecture, BootInfo, MEMORY_REGION_RESERVED, MEMORY_REGION_USABLE, MemoryRegion,
-    MAX_MEMORY_REGIONS, validate as validate_boot_info,
+    Architecture, BootInfo, MAX_MEMORY_REGIONS, MEMORY_REGION_RESERVED, MEMORY_REGION_USABLE,
+    MemoryRegion, validate as validate_boot_info,
 };
 
 use crate::uefi::NormalizedMemoryMap;
