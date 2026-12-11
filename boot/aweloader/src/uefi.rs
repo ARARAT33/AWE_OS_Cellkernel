@@ -222,9 +222,7 @@ pub fn descriptor_to_typed_region(d: &UefiMemoryDescriptor) -> Option<MemoryRegi
         return None;
     }
     let length = d.number_of_pages.checked_mul(4096)?;
-    if d.physical_start.checked_add(length).is_none() {
-        return None;
-    }
+    d.physical_start.checked_add(length)?;
     Some(MemoryRegion {
         base: d.physical_start,
         length,
@@ -422,10 +420,10 @@ pub fn normalize_memory_map(
 
         // The firmware map must be sorted by physical address; a map that
         // goes backwards cannot be trusted for allocator handoff.
-        if let Some(prev_base) = previous_base {
-            if region.base < prev_base {
-                return Err(MemoryMapParseError::MapUnsorted);
-            }
+        if let Some(prev_base) = previous_base
+            && region.base < prev_base
+        {
+            return Err(MemoryMapParseError::MapUnsorted);
         }
         if let Some(prev_end) = previous_end {
             // Sorted order means the new region starts at or after the
