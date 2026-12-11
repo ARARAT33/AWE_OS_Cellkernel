@@ -19,7 +19,7 @@
 ## Validation state (interim, exact-head CI in progress)
 
 - PR #106 opened for this branch. A rustfmt-only bot commit was applied by the repository formatting workflow after the source commit; the branch head is a formatting-only follow-up of the source commit 1c3cf106c647d2e21da7f7e9070da496499f05b7.
-- CI Diagnostics on an interim branch head reported CLIPPY_SELFTEST_EXIT=0 (kernel clippy with the selftest feature passed) and kernel-bin selftest check completed. A "virtio test step failure" diagnostics comment reported an unavailable test log on that interim head; this must be rechecked on the final head.
+- CI Diagnostics on an interim branch head reported CLIPPY_SELFTEST_EXIT=0 (kernel clippy with the selftest feature passed) and the kernel-bin selftest check completed. An earlier "virtio test step failure" diagnostics comment reported an unavailable test log on that interim head and must be rechecked on this final validation head. The mergeable state returned to clean after the diagnostics-only findings, which is treated as provisional until this final head finishes all workflows.
 - No local Rust/QEMU toolchain exists in the automation environment; no local result is claimed. Exact-head Actions runs are still in progress; the OVMF job must show BOOTINFO:PASS in the debug log, and all workflow families must finish success, before the change is considered validated. Do not merge until then.
 
 ## Remaining blockers
