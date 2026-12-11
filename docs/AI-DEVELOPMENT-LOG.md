@@ -2188,3 +2188,13 @@ Next: inspect the current direct-GPT OVMF run and its uploaded debug/serial/host
 - PR #104 remains draft and open. `main` remains unchanged at `d857878e8895387c32eefe035e7eef0ada8047ec`.
 - Remaining boot blockers: the UEFI path still does not retain a normalized map in `BootInfo`, reserve loader-owned ranges, load and verify a signed kernel image from firmware storage, or perform `ExitBootServices`. No production trust root exists, so the UEFI path correctly refuses to execute a kernel.
 - Next: implement bounded UEFI memory-map normalization and retention into `BootInfo`; reserve loader image, BootInfo, descriptor array, and kernel ranges; then design signed image loading and a retry-safe `ExitBootServices` transaction. Keep the UEFI path blocked until the trust root is intentionally provisioned.
+
+## 2026-12-11 — Run 47: fix UEFI compile blocker and lock System Table ABI
+
+- Continued draft PR #105 from Run 46; `main` remains based at `91936741cb20538b7c101d3261d1f2685a7f3837`.
+- Inspected the actual Run 46 GitHub Actions logs. The first PR attempt failed workspace formatting and UEFI loader compilation: `NormalizedMemoryMap` derived `Debug`, but `MemoryRegion` did not implement it. Added `Debug` to `MemoryRegion` without changing its `repr(C)` fields or layout.
+- Static ABI audit found that the public `EfiSystemTable` representation in `boot/aweloader/src/uefi.rs` omitted the `ConOut` pointer slot. Restored it and added an x86_64 regression test for the 120-byte size and all subsequent field offsets.
+- Changed source files: `boot/protocol/src/lib.rs`, `boot/aweloader/src/uefi.rs`. Added the dated Run 47 report.
+- The later Run 46 PR workflow records were `action_required` with no jobs, so they were not treated as validation. This execution environment has no Cargo/Rust/QEMU toolchain; no local test or firmware pass is claimed. Exact-head Actions must validate the new commits.
+- The UEFI loader remains fail-closed. `BootInfo.memory_regions` population, loader-owned range reservations, signed kernel image loading, trust-root provisioning, `ExitBootServices`, and UEFI-to-kernel transfer remain unimplemented.
+- Next: verify exact-head CI, then design a bounded versioned boot handoff that carries the normalized map and reserved loader ranges with proven lifetime, capacity, ordering, and non-overlap guarantees.
