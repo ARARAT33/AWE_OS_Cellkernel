@@ -16,9 +16,11 @@
 
 - Nine host tests in boot_info.rs: valid assembly and pointer/count agreement, mid-region split with exact before/reserved/after bounds, full containment, non-usable memory untouched, empty/overflowing loader ranges, snapshot capacity, split-capacity exhaustion, idempotent re-assembly, and an empty snapshot with only the loader range.
 
-## Validation state
+## Validation state (interim, exact-head CI in progress)
 
-- No local Rust/QEMU toolchain exists in the automation environment; no local result is claimed. Exact-head Actions runs are pending on the PR; the OVMF job must show BOOTINFO:PASS in the debug log before the change is considered runtime-validated.
+- PR #106 opened for this branch. A rustfmt-only bot commit was applied by the repository formatting workflow after the source commit; the branch head is a formatting-only follow-up of the source commit 1c3cf106c647d2e21da7f7e9070da496499f05b7.
+- CI Diagnostics on an interim branch head reported CLIPPY_SELFTEST_EXIT=0 (kernel clippy with the selftest feature passed) and kernel-bin selftest check completed. A "virtio test step failure" diagnostics comment reported an unavailable test log on that interim head; this must be rechecked on the final head.
+- No local Rust/QEMU toolchain exists in the automation environment; no local result is claimed. Exact-head Actions runs are still in progress; the OVMF job must show BOOTINFO:PASS in the debug log, and all workflow families must finish success, before the change is considered validated. Do not merge until then.
 
 ## Remaining blockers
 
