@@ -34,7 +34,7 @@ impl Architecture {
 /// ascending base address, and not overlap. The kernel validates the array
 /// before using it for physical frame allocation.
 #[repr(C)]
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 pub struct MemoryRegion {
     pub base: u64,
     pub length: u64,
