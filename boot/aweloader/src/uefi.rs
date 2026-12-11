@@ -703,16 +703,21 @@ mod tests {
 
     #[test]
     fn uefi_type_mapping_is_conservative_and_total() {
-        use crate::memory_map::*;
-        assert_eq!(uefi_type_to_region_kind(EFI_CONVENTIONAL_MEMORY), USABLE);
+        assert_eq!(
+            uefi_type_to_region_kind(EFI_CONVENTIONAL_MEMORY),
+            MEMORY_REGION_USABLE
+        );
         assert_eq!(
             uefi_type_to_region_kind(EFI_ACPI_RECLAIM_MEMORY),
-            RECLAIMABLE
+            MEMORY_REGION_RECLAIMABLE
         );
-        assert_eq!(uefi_type_to_region_kind(EFI_MEMORY_MAPPED_IO), MMIO);
+        assert_eq!(
+            uefi_type_to_region_kind(EFI_MEMORY_MAPPED_IO),
+            MEMORY_REGION_MMIO
+        );
         assert_eq!(
             uefi_type_to_region_kind(EFI_MEMORY_MAPPED_IO_PORT_SPACE),
-            MMIO
+            MEMORY_REGION_MMIO
         );
         // Everything else is reserved, including unknown/OEM types.
         for typ in [
@@ -728,7 +733,10 @@ mod tests {
             13,
             255,
         ] {
-            assert_eq!(uefi_type_to_region_kind(typ), RESERVED);
+            assert_eq!(
+                uefi_type_to_region_kind(typ),
+                MEMORY_REGION_RESERVED
+            );
         }
     }
 
