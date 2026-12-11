@@ -83,3 +83,32 @@
 3. Design the UEFI-to-`BootInfo` handoff and explicit reservations for the loader image, map storage, BootInfo, kernel image, framebuffer, and ACPI RSDP.
 4. Keep trust-root provisioning, signed image loading, `ExitBootServices`, and kernel transfer as separate tested milestones.
 5. Keep the Ring 3/address-space work separate from the current kernel-thread scheduler; do not label current process/cell contracts as process isolation.
+
+## Final CI closeout — 2026-12-11
+
+Validated code/CI commit: `62bdbd8ad1b1089180058c217ee10f872305c1d0`. All workflows for that commit completed successfully:
+
+- AWEOS Quality Gate — success.
+- AWEOS CI Pipeline — success.
+- AWEOS Cloud Security Gate — success.
+- Clippy report — success.
+- CI Diagnostics — success.
+- AOSIN Cross-Platform Installers — success.
+- AWEOS VirtIO Runtime — success.
+- AWEOS Bootable Image Pipeline — success.
+- AWEOS Multi-Architecture Images — success.
+- Safe branch integration audit — success.
+- rustfmt-fix — success.
+
+The exact-head workspace test log contains 59 test-result binaries: **750 passed, 0 failed, 0 ignored**. The UEFI System Table ABI regression test passed.
+
+Runtime evidence:
+- OVMF: firmware entry reached; UEFI allocator probe passed; memory map capture/normalization passed (`descriptors=115 usable=12 regions=115`); loader refused to continue because no trusted key is provisioned. The 20-second QEMU timeout is intentional for this fail-closed probe; the required markers were present.
+- BIOS/Multiboot2 ISO: QEMU printed `ISO Boot Successful!` after observing `AWEOS: kernel is alive`.
+- VirtIO QEMU: `virtio-blk-pci` was present and the kernel reached `RUNNING`/alive markers. This is device-presence and boot evidence only; no block read/write/flush/persistence was tested.
+- Exception-injection QEMU self-test passed.
+- The “Multi-Architecture Images” workflow passed but its actual Rust target list was only `x86_64-unknown-none,x86_64-unknown-uefi`; ARM64 and RISC-V remain unvalidated.
+
+The branch's later commits `fdcd93c...` and `7c3b4a8...` only update this report and the cumulative log (commit messages include `[skip ci]`); no source or workflow code changed after the validated `62bdbd8...` commit.
+
+PR #105 remains open and draft. No unvalidated changes were merged into `main`.
