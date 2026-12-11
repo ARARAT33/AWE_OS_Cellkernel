@@ -52,3 +52,34 @@
 - The failure was in test targets: the diagnostic run reported `clippy=0`, `check=0`, `tests=101`; workspace test compilation failed with E0432. The same missing import caused the all-targets Clippy and cloud-security test jobs to fail.
 - `rustfmt-fix` and the safe-branch integration audit completed successfully on the preceding head. Those successes do not validate the failing test target.
 - Correction commit: `a75a8c08a36c3960603485d3e3c8a4a546306f90`. Its exact-head workflows must be inspected; no pass is claimed yet.
+
+## Final audit snapshot and OVMF assertion correction
+
+### Architecture map (verified against source)
+
+- **Boot:** x86_64 Multiboot2/BIOS path builds and boots under QEMU. The UEFI loader now reaches firmware entry, tests its UEFI pool allocator, calls `GetMemoryMap`, normalizes the descriptors, and deliberately stops because no trusted signing key is provisioned. It does not load the kernel or call `ExitBootServices`.
+- **Kernel/cells:** `kernel/src/cell.rs` is a bounded local cell lifecycle/IPC manager with identity, dependencies, health/restart/quota/channel rules. Its own module comment explicitly says it binds to existing processes and does not create address spaces or prove memory isolation.
+- **Scheduling/processes:** the PIT preemptive scheduler is a single-CPU ring-0 kernel-thread scheduler. It does not yet schedule isolated Ring 3 processes; FPU/TLS save/restore and blocking sleep are not implemented. The syscall dispatcher deliberately rejects all known calls until an authoritative task token and validated user address space exist.
+- **Memory:** early x86_64 paging and boot-reservation contracts are tested; the global heap is still a monotonic bump allocator. The UEFI normalized map is not yet passed through `BootInfo.memory_regions`.
+- **Drivers:** driverd has ACPI/APIC/PCI/VirtIO contracts and bounded supervision. QEMU proved a VirtIO PCI block device is exposed and that the kernel boots with it attached; no actual block read/write/flush/persistence was demonstrated.
+- **Networking:** kernel and netd contain bounded Ethernet/ARP/IPv4/UDP/TCP/socket/firewall foundations. cellnetd has authenticated/encrypted peer-session logic and loopback integration tests, but no production NIC-backed transport integration was verified.
+- **Storage:** GPT/VFS/AWEFS/journal/RAM-disk contracts and tests exist. `services/storaged` explicitly states it does not yet perform device I/O, durable filesystem writes, or copy-on-write snapshots.
+- **Security/packages/runtime:** capability and signature-verification primitives plus bounded ASD/AWOS parsers/admission state exist. Production trust-root provisioning and actual native package loading remain absent.
+- **AYUI:** a software compositor/widget/desktop model exists with tests; native GPU/display-driver integration and a bootable desktop are not demonstrated.
+- **ARM64/RISC-V:** current boot crates use fixed platform handoff assumptions; they are not runtime-validated ports. The workflow called “Multi-Architecture Images” built only `x86_64-unknown-none` and `x86_64-unknown-uefi` artifacts in the inspected run.
+
+### OVMF runtime result and CI mismatch
+
+- On source head `972f05011923c3f0f900be10e5e0ffe00c52be3f`, OVMF emitted `AWEOS:UEFI:ENTRY:PASS`, `AWEOS:UEFI:ALLOCATOR:PASS`, `AWEOS:UEFI:MEMMAP:PASS descriptors=115 usable=12 regions=115`, and `AWEOS:UEFI:BOOT_BLOCKED:TRUST_ROOT_NOT_CONFIGURED`.
+- The Bootable Image Pipeline failed only because its grep expected the obsolete field label `conventional=`; the loader correctly emits `usable=`. Updated `.github/workflows/boot-image.yml` to assert the actual normalized-map field.
+- Workflow correction commit: `62bdbd8ad1b1089180058c217ee10f872305c1d0`.
+- On the preceding code head `972f050...`, Quality Gate, CI Pipeline, Cloud Security, Clippy, CI Diagnostics, installers, VirtIO Runtime, Multi-Architecture Images, and safe-branch audit passed. Workspace logs recorded 750 passed / 0 failed across 59 test-result binaries, including the new UEFI System Table ABI test. The boot-image run's exception-injection test also passed.
+- Exact-head workflows for `62bdbd8...` were still running when this report was finalized: Bootable Image Pipeline, VirtIO Runtime, Multi-Architecture Images, and associated gates. No result is inferred from an in-progress workflow.
+
+### Next-run priorities
+
+1. Finish and inspect the exact-head OVMF and QEMU boot pipeline after the `usable=` assertion fix.
+2. Do not merge until the exact-head required workflows pass.
+3. Design the UEFI-to-`BootInfo` handoff and explicit reservations for the loader image, map storage, BootInfo, kernel image, framebuffer, and ACPI RSDP.
+4. Keep trust-root provisioning, signed image loading, `ExitBootServices`, and kernel transfer as separate tested milestones.
+5. Keep the Ring 3/address-space work separate from the current kernel-thread scheduler; do not label current process/cell contracts as process isolation.
