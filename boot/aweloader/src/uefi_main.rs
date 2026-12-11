@@ -16,8 +16,8 @@ use core::sync::atomic::{AtomicUsize, Ordering};
 use aweloader::handoff::TrustConfig;
 use aweloader::uefi::{
     EFI_BOOT_SERVICES_SIGNATURE, EFI_DESCRIPTOR_MAX_SIZE, EFI_DESCRIPTOR_MIN_SIZE,
-    EFI_MAX_TABLE_SIZE, EFI_SYSTEM_TABLE_SIGNATURE, memory_descriptor_version_supported,
-    summarize_memory_map, validate_efi_table_header,
+    EFI_MAX_TABLE_SIZE, EFI_SYSTEM_TABLE_SIGNATURE, NormalizedMemoryMap,
+    memory_descriptor_version_supported, normalize_memory_map, validate_efi_table_header,
 };
 const EFI_ERROR_BIT: usize = 1usize << (usize::BITS - 1);
 const EFI_INVALID_PARAMETER: usize = EFI_ERROR_BIT | 2;
@@ -207,10 +207,9 @@ fn install_uefi_allocator(services: &EfiBootServices) -> bool {
     true
 }
 
-/// Captured UEFI memory-map evidence for the boot path.
+/// Loader-owned capture of the validated firmware memory map.
 struct MemoryMapCapture {
-    descriptor_count: usize,
-    conventional_region_count: usize,
+    map: NormalizedMemoryMap,
 }
 
 /// Upper bound on the memory-map buffer the loader is willing to allocate.
@@ -222,6 +221,12 @@ const MEMORY_MAP_RETRY_LIMIT: usize = 8;
 /// GetMemoryMap contract: a size query, one allocation, and retries while
 /// loader allocations invalidate the map. Every unexpected answer fails
 /// closed; nothing is silently truncated or assumed.
+///
+/// The captured map is normalized once, in place: every descriptor is
+/// mapped onto an AWEOS region kind, and sort order, overlap, capacity, and
+/// overflow are validated fail-closed. The validated snapshot is retained
+/// in loader-owned storage on the boot path so a later kernel-allocator
+/// handoff consumes exactly these bytes.
 fn capture_memory_map(services: &EfiBootServices) -> Result<MemoryMapCapture, ()> {
     if services.get_memory_map == 0 {
         return Err(());
@@ -295,11 +300,8 @@ fn capture_memory_map(services: &EfiBootServices) -> Result<MemoryMapCapture, ()
             return Err(());
         }
         let bytes = unsafe { core::slice::from_raw_parts(buffer, actual_size) };
-        let capture = summarize_memory_map(bytes, descriptor_size)
-            .map(|summary| MemoryMapCapture {
-                descriptor_count: summary.descriptor_count,
-                conventional_region_count: summary.conventional_region_count,
-            })
+        let capture = normalize_memory_map(bytes, descriptor_size)
+            .map(|map| MemoryMapCapture { map })
             .map_err(|_| ());
         unsafe { UEFI_ALLOCATOR.dealloc(buffer, layout) };
         return capture;
@@ -344,6 +346,29 @@ fn debugcon_write_numbered(prefix: &str, first: usize, middle: &str, second: usi
     push_decimal(first, &mut line, &mut length);
     push_str(middle, &mut line, &mut length);
     push_decimal(second, &mut line, &mut length);
+    push_str(suffix, &mut line, &mut length);
+    if let Ok(text) = core::str::from_utf8(&line[..length]) {
+        debugcon_write(text);
+    }
+}
+
+fn debugcon_write_numbered3(
+    prefix: &str,
+    first: usize,
+    middle: &str,
+    second: usize,
+    middle2: &str,
+    third: usize,
+    suffix: &str,
+) {
+    let mut line = [0u8; 192];
+    let mut length = 0usize;
+    push_str(prefix, &mut line, &mut length);
+    push_decimal(first, &mut line, &mut length);
+    push_str(middle, &mut line, &mut length);
+    push_decimal(second, &mut line, &mut length);
+    push_str(middle2, &mut line, &mut length);
+    push_decimal(third, &mut line, &mut length);
     push_str(suffix, &mut line, &mut length);
     if let Ok(text) = core::str::from_utf8(&line[..length]) {
         debugcon_write(text);
@@ -457,11 +482,20 @@ pub unsafe extern "efiapi" fn efi_main(
             return EFI_OUT_OF_RESOURCES;
         }
     };
-    debugcon_write_numbered(
+    debugcon_write_numbered3(
         "AWEOS:UEFI:MEMMAP:PASS descriptors=",
-        memory_map.descriptor_count,
-        " conventional=",
-        memory_map.conventional_region_count,
+        memory_map.map.descriptor_count(),
+        " usable=",
+        memory_map.map.usable_region_count(),
+        " regions=",
+        memory_map.map.regions().len(),
+        "\n",
+    );
+    debugcon_write_numbered(
+        "AWEOS:UEFI:MEMMAP:NORMALIZED usable_bytes=",
+        memory_map.map.usable_bytes() as usize,
+        " loader_owned=1 regions=",
+        memory_map.map.regions().len(),
         "\n",
     );
 

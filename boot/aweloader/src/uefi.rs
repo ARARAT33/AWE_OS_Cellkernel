@@ -1,6 +1,9 @@
 #![no_std]
 
-use awe_boot_protocol::{AWE_BOOT_MAGIC, AWE_BOOT_VERSION, Architecture, BootInfo, MemoryRegion};
+use awe_boot_protocol::{
+    AWE_BOOT_MAGIC, AWE_BOOT_VERSION, Architecture, BootInfo, MEMORY_REGION_MMIO,
+    MEMORY_REGION_RECLAIMABLE, MEMORY_REGION_RESERVED, MEMORY_REGION_USABLE, MemoryRegion,
+};
 
 #[repr(C)]
 pub struct EfiTableHeader {
@@ -19,6 +22,7 @@ pub struct EfiSystemTable {
     pub console_in_handle: usize,
     pub con_in: usize,
     pub console_out_handle: usize,
+    /// EFI_SIMPLE_TEXT_OUTPUT_PROTOCOL pointer from the firmware System Table.
     pub con_out: usize,
     pub standard_error_handle: usize,
     pub std_err: usize,
@@ -162,6 +166,39 @@ pub const fn memory_descriptor_version_supported(version: u32) -> bool {
     version == EFI_MEMORY_DESCRIPTOR_VERSION
 }
 
+/// UEFI memory-map type constants (UEFI 2.x, EFI_MEMORY_TYPE).
+pub const EFI_RESERVED_MEMORY_TYPE: u32 = 0;
+pub const EFI_LOADER_CODE: u32 = 1;
+pub const EFI_LOADER_DATA: u32 = 2;
+pub const EFI_BOOT_SERVICES_CODE: u32 = 3;
+pub const EFI_BOOT_SERVICES_DATA: u32 = 4;
+pub const EFI_RUNTIME_SERVICES_CODE: u32 = 5;
+pub const EFI_RUNTIME_SERVICES_DATA: u32 = 6;
+pub const EFI_UNUSABLE_MEMORY: u32 = 8;
+pub const EFI_ACPI_RECLAIM_MEMORY: u32 = 9;
+pub const EFI_ACPI_MEMORY_NVS: u32 = 10;
+pub const EFI_MEMORY_MAPPED_IO: u32 = 11;
+pub const EFI_MEMORY_MAPPED_IO_PORT_SPACE: u32 = 12;
+
+/// Map a firmware descriptor type onto the AWEOS normalized region kinds.
+///
+/// Conservative fail-closed policy: only conventional memory is ever usable.
+/// ACPI reclaimable memory is reclaimed later only after an explicit
+/// reclaim step; loader/boot-services and unknown firmware types (including
+/// OEM and future specification additions) are treated as reserved so no
+/// unknown region can ever back kernel allocations. Runtime-services memory
+/// must remain resident while firmware runtime services exist, so it stays
+/// reserved as well.
+pub const fn uefi_type_to_region_kind(typ: u32) -> u32 {
+    match typ {
+        EFI_CONVENTIONAL_MEMORY => MEMORY_REGION_USABLE,
+        EFI_ACPI_RECLAIM_MEMORY => MEMORY_REGION_RECLAIMABLE,
+        EFI_MEMORY_MAPPED_IO | EFI_MEMORY_MAPPED_IO_PORT_SPACE => MEMORY_REGION_MMIO,
+        // 0..=6, 8, 10, and every unknown/OEM/reserved firmware type.
+        _ => MEMORY_REGION_RESERVED,
+    }
+}
+
 /// Converts a UEFI memory descriptor into the AWEOS normalized memory-region form.
 pub fn descriptor_to_region(d: &UefiMemoryDescriptor) -> Option<MemoryRegion> {
     if d.typ != EFI_CONVENTIONAL_MEMORY || d.number_of_pages == 0 {
@@ -177,11 +214,28 @@ pub fn descriptor_to_region(d: &UefiMemoryDescriptor) -> Option<MemoryRegion> {
     })
 }
 
+/// Normalize any non-empty firmware descriptor into a typed region.
+/// Zero-length descriptors describe nothing and are skipped by the caller.
+/// Returns None only for a physical range that overflows 64 bits.
+pub fn descriptor_to_typed_region(d: &UefiMemoryDescriptor) -> Option<MemoryRegion> {
+    if d.number_of_pages == 0 {
+        return None;
+    }
+    let length = d.number_of_pages.checked_mul(4096)?;
+    d.physical_start.checked_add(length)?;
+    Some(MemoryRegion {
+        base: d.physical_start,
+        length,
+        kind: uefi_type_to_region_kind(d.typ),
+        reserved: 0,
+    })
+}
+
 /// Smallest UEFI memory descriptor (the x86_64 `EFI_MEMORY_DESCRIPTOR`).
 pub const EFI_DESCRIPTOR_MIN_SIZE: usize = core::mem::size_of::<UefiMemoryDescriptor>();
 /// Upper bound accepted for firmware-reported descriptor sizes.
 pub const EFI_DESCRIPTOR_MAX_SIZE: usize = 512;
-/// Hard cap on normalized conventional-memory regions accepted at boot.
+/// Hard cap on normalized memory regions accepted at boot.
 pub const MAX_MEMORY_REGIONS: usize = 256;
 
 /// Bounded memory-map parsing failures. Every variant is fail-closed.
@@ -193,8 +247,14 @@ pub enum MemoryMapParseError {
     BufferTooShort,
     /// The byte count ends in the middle of a firmware descriptor.
     BufferLengthNotMultipleOfDescriptorSize,
-    /// Conventional-memory regions exceeded the boot-time capacity bound.
+    /// Memory regions exceeded the boot-time capacity bound.
     RegionCapacityExceeded,
+    /// A descriptor's physical range overflows the 64-bit address space.
+    DescriptorOverflow,
+    /// Descriptors are not in non-decreasing physical-start order.
+    MapUnsorted,
+    /// Two normalized regions overlap.
+    OverlappingRegions,
 }
 
 /// Parse one memory descriptor from raw firmware bytes at fixed field
@@ -275,6 +335,116 @@ pub fn summarize_memory_map(
     })
 }
 
+/// Loader-owned normalized memory map retained on the boot path.
+///
+/// The complete firmware map (every region kind, not just conventional
+/// memory) is validated once and retained in loader-owned storage so the
+/// kernel allocator handoff can later consume the exact same validated
+/// snapshot. The bounded array keeps the structure `Copy` and allocation
+/// free.
+#[derive(Clone, Copy, Debug)]
+pub struct NormalizedMemoryMap {
+    regions: [MemoryRegion; MAX_MEMORY_REGIONS],
+    region_count: usize,
+    descriptor_count: usize,
+}
+
+impl NormalizedMemoryMap {
+    pub const fn empty() -> Self {
+        Self {
+            regions: [MemoryRegion {
+                base: 0,
+                length: 0,
+                kind: 0,
+                reserved: 0,
+            }; MAX_MEMORY_REGIONS],
+            region_count: 0,
+            descriptor_count: 0,
+        }
+    }
+
+    /// All validated regions in firmware order.
+    pub fn regions(&self) -> &[MemoryRegion] {
+        &self.regions[..self.region_count]
+    }
+
+    /// Total descriptors parsed, including zero-length and skipped ones.
+    pub const fn descriptor_count(&self) -> usize {
+        self.descriptor_count
+    }
+
+    /// Usable (conventional) region count.
+    pub fn usable_region_count(&self) -> usize {
+        self.regions()
+            .iter()
+            .filter(|region| region.kind == MEMORY_REGION_USABLE)
+            .count()
+    }
+
+    /// Total usable bytes, saturating at u64::MAX.
+    pub fn usable_bytes(&self) -> u64 {
+        self.regions()
+            .iter()
+            .filter(|region| region.kind == MEMORY_REGION_USABLE)
+            .fold(0u64, |total, region| total.saturating_add(region.length))
+    }
+}
+
+/// Validate the full firmware map and normalize every descriptor into a
+/// typed region retained in loader-owned storage.
+///
+/// Fails closed on: a descriptor whose physical range overflows the 64-bit
+/// address space, more than `MAX_MEMORY_REGIONS` regions, descriptors that
+/// are not in non-decreasing physical-start order, and any two overlapping
+/// normalized regions. Zero-length descriptors are skipped.
+pub fn normalize_memory_map(
+    buffer: &[u8],
+    descriptor_size: usize,
+) -> Result<NormalizedMemoryMap, MemoryMapParseError> {
+    let mut map = NormalizedMemoryMap::empty();
+    let mut previous_base: Option<u64> = None;
+    let mut previous_end: Option<u64> = None;
+    for descriptor in parse_memory_map(buffer, descriptor_size)? {
+        map.descriptor_count += 1;
+        let Some(region) = descriptor_to_typed_region(&descriptor) else {
+            // Zero-length descriptors describe nothing and are skipped.
+            if descriptor.number_of_pages == 0 {
+                continue;
+            }
+            return Err(MemoryMapParseError::DescriptorOverflow);
+        };
+        let region_end = region
+            .base
+            .checked_add(region.length)
+            .ok_or(MemoryMapParseError::DescriptorOverflow)?;
+
+        // The firmware map must be sorted by physical address; a map that
+        // goes backwards cannot be trusted for allocator handoff.
+        if let Some(prev_base) = previous_base
+            && region.base < prev_base
+        {
+            return Err(MemoryMapParseError::MapUnsorted);
+        }
+        if let Some(prev_end) = previous_end {
+            // Sorted order means the new region starts at or after the
+            // previous base; only overlap with the previous end remains.
+            if region.base < prev_end {
+                return Err(MemoryMapParseError::OverlappingRegions);
+            }
+        }
+        previous_base = Some(region.base);
+        previous_end = Some(region_end);
+
+        let slot = map
+            .regions
+            .get_mut(map.region_count)
+            .ok_or(MemoryMapParseError::RegionCapacityExceeded)?;
+        *slot = region;
+        map.region_count += 1;
+    }
+    Ok(map)
+}
+
 pub const fn initial_boot_info() -> BootInfo {
     BootInfo {
         magic: AWE_BOOT_MAGIC,
@@ -299,6 +469,24 @@ pub const fn initial_boot_info() -> BootInfo {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(target_pointer_width = "64")]
+    #[test]
+    fn uefi_system_table_matches_the_x86_64_firmware_abi() {
+        use core::mem::{offset_of, size_of};
+
+        assert_eq!(size_of::<EfiSystemTable>(), 120);
+        assert_eq!(offset_of!(EfiSystemTable, console_in_handle), 40);
+        assert_eq!(offset_of!(EfiSystemTable, con_in), 48);
+        assert_eq!(offset_of!(EfiSystemTable, console_out_handle), 56);
+        assert_eq!(offset_of!(EfiSystemTable, con_out), 64);
+        assert_eq!(offset_of!(EfiSystemTable, standard_error_handle), 72);
+        assert_eq!(offset_of!(EfiSystemTable, std_err), 80);
+        assert_eq!(offset_of!(EfiSystemTable, runtime_services), 88);
+        assert_eq!(offset_of!(EfiSystemTable, boot_services), 96);
+        assert_eq!(offset_of!(EfiSystemTable, number_of_table_entries), 104);
+        assert_eq!(offset_of!(EfiSystemTable, configuration_table), 112);
+    }
 
     fn descriptor(physical_start: u64, number_of_pages: u64) -> UefiMemoryDescriptor {
         UefiMemoryDescriptor {
@@ -509,5 +697,146 @@ mod tests {
         assert!(parsed.next().is_none());
         assert_eq!(first.physical_start, 0x1000);
         assert_eq!(second.physical_start, 0x9000);
+    }
+
+    #[test]
+    fn uefi_type_mapping_is_conservative_and_total() {
+        assert_eq!(
+            uefi_type_to_region_kind(EFI_CONVENTIONAL_MEMORY),
+            MEMORY_REGION_USABLE
+        );
+        assert_eq!(
+            uefi_type_to_region_kind(EFI_ACPI_RECLAIM_MEMORY),
+            MEMORY_REGION_RECLAIMABLE
+        );
+        assert_eq!(
+            uefi_type_to_region_kind(EFI_MEMORY_MAPPED_IO),
+            MEMORY_REGION_MMIO
+        );
+        assert_eq!(
+            uefi_type_to_region_kind(EFI_MEMORY_MAPPED_IO_PORT_SPACE),
+            MEMORY_REGION_MMIO
+        );
+        // Everything else is reserved, including unknown/OEM types.
+        for typ in [
+            EFI_RESERVED_MEMORY_TYPE,
+            EFI_LOADER_CODE,
+            EFI_LOADER_DATA,
+            EFI_BOOT_SERVICES_CODE,
+            EFI_BOOT_SERVICES_DATA,
+            EFI_RUNTIME_SERVICES_CODE,
+            EFI_RUNTIME_SERVICES_DATA,
+            EFI_UNUSABLE_MEMORY,
+            EFI_ACPI_MEMORY_NVS,
+            13,
+            255,
+        ] {
+            assert_eq!(uefi_type_to_region_kind(typ), MEMORY_REGION_RESERVED);
+        }
+    }
+
+    #[test]
+    fn typed_normalization_maps_kind_length_and_base() {
+        let mut d = descriptor(0x20_0000, 16);
+        d.typ = EFI_ACPI_RECLAIM_MEMORY;
+        let region = descriptor_to_typed_region(&d).unwrap();
+        assert_eq!(region.base, 0x20_0000);
+        assert_eq!(region.length, 0x1_0000);
+        assert_eq!(region.kind, MEMORY_REGION_RECLAIMABLE);
+        assert!(descriptor_to_typed_region(&descriptor(0x1000, 0)).is_none());
+        assert!(descriptor_to_typed_region(&descriptor(u64::MAX - 0xfff, 2)).is_none());
+    }
+
+    #[test]
+    fn normalize_retains_the_complete_sorted_map() {
+        let mut buffer = [0u8; 4 * EFI_DESCRIPTOR_MIN_SIZE];
+        buffer[0..40].copy_from_slice(&raw_descriptor_bytes(EFI_RESERVED_MEMORY_TYPE, 0, 1));
+        buffer[40..80].copy_from_slice(&raw_descriptor_bytes(EFI_CONVENTIONAL_MEMORY, 0x1000, 4));
+        buffer[80..120].copy_from_slice(&raw_descriptor_bytes(EFI_ACPI_RECLAIM_MEMORY, 0x5000, 1));
+        buffer[120..160].copy_from_slice(&raw_descriptor_bytes(
+            EFI_MEMORY_MAPPED_IO,
+            0xF000_0000,
+            16,
+        ));
+        let map = normalize_memory_map(&buffer, EFI_DESCRIPTOR_MIN_SIZE).unwrap();
+        assert_eq!(map.descriptor_count(), 4);
+        assert_eq!(map.regions().len(), 4);
+        assert_eq!(map.usable_region_count(), 1);
+        assert_eq!(map.usable_bytes(), 0x4000);
+        assert_eq!(map.regions()[1].kind, MEMORY_REGION_USABLE);
+        assert_eq!(map.regions()[2].kind, MEMORY_REGION_RECLAIMABLE);
+        assert_eq!(map.regions()[3].kind, MEMORY_REGION_MMIO);
+        assert_eq!(map.regions()[0].kind, MEMORY_REGION_RESERVED);
+    }
+
+    #[test]
+    fn normalize_skips_zero_length_descriptors() {
+        let mut buffer = [0u8; 2 * EFI_DESCRIPTOR_MIN_SIZE];
+        buffer[0..40].copy_from_slice(&raw_descriptor_bytes(EFI_CONVENTIONAL_MEMORY, 0, 0));
+        buffer[40..80].copy_from_slice(&raw_descriptor_bytes(EFI_CONVENTIONAL_MEMORY, 0x1000, 1));
+        let map = normalize_memory_map(&buffer, EFI_DESCRIPTOR_MIN_SIZE).unwrap();
+        assert_eq!(map.descriptor_count(), 2);
+        assert_eq!(map.regions().len(), 1);
+    }
+
+    #[test]
+    fn normalize_rejects_unsorted_descriptors() {
+        let mut buffer = [0u8; 2 * EFI_DESCRIPTOR_MIN_SIZE];
+        buffer[0..40].copy_from_slice(&raw_descriptor_bytes(EFI_CONVENTIONAL_MEMORY, 0x5000, 1));
+        buffer[40..80].copy_from_slice(&raw_descriptor_bytes(EFI_CONVENTIONAL_MEMORY, 0x1000, 1));
+        assert!(matches!(
+            normalize_memory_map(&buffer, EFI_DESCRIPTOR_MIN_SIZE),
+            Err(MemoryMapParseError::MapUnsorted)
+        ));
+    }
+
+    #[test]
+    fn normalize_rejects_overlapping_regions() {
+        let mut buffer = [0u8; 2 * EFI_DESCRIPTOR_MIN_SIZE];
+        buffer[0..40].copy_from_slice(&raw_descriptor_bytes(EFI_CONVENTIONAL_MEMORY, 0x1000, 2));
+        buffer[40..80].copy_from_slice(&raw_descriptor_bytes(EFI_CONVENTIONAL_MEMORY, 0x2000, 2));
+        assert!(matches!(
+            normalize_memory_map(&buffer, EFI_DESCRIPTOR_MIN_SIZE),
+            Err(MemoryMapParseError::OverlappingRegions)
+        ));
+    }
+
+    #[test]
+    fn normalize_accepts_adjacent_regions() {
+        let mut buffer = [0u8; 2 * EFI_DESCRIPTOR_MIN_SIZE];
+        buffer[0..40].copy_from_slice(&raw_descriptor_bytes(EFI_CONVENTIONAL_MEMORY, 0x1000, 1));
+        buffer[40..80].copy_from_slice(&raw_descriptor_bytes(EFI_RESERVED_MEMORY_TYPE, 0x2000, 1));
+        let map = normalize_memory_map(&buffer, EFI_DESCRIPTOR_MIN_SIZE).unwrap();
+        assert_eq!(map.regions().len(), 2);
+    }
+
+    #[test]
+    fn normalize_fails_closed_when_region_capacity_is_exceeded() {
+        extern crate std;
+        use std::vec::Vec;
+        let mut buffer = Vec::new();
+        for index in 0..=MAX_MEMORY_REGIONS {
+            let entry =
+                raw_descriptor_bytes(EFI_CONVENTIONAL_MEMORY, (index as u64) * 0x10_0000, 16);
+            buffer.extend_from_slice(&entry);
+        }
+        assert_eq!(
+            normalize_memory_map(&buffer, EFI_DESCRIPTOR_MIN_SIZE).unwrap_err(),
+            MemoryMapParseError::RegionCapacityExceeded
+        );
+    }
+
+    #[test]
+    fn normalize_rejects_overflowing_descriptor_ranges() {
+        let mut buffer = [0u8; EFI_DESCRIPTOR_MIN_SIZE];
+        buffer[0..40].copy_from_slice(&raw_descriptor_bytes(
+            EFI_CONVENTIONAL_MEMORY,
+            u64::MAX - 0xfff,
+            2,
+        ));
+        assert!(matches!(
+            normalize_memory_map(&buffer, EFI_DESCRIPTOR_MIN_SIZE),
+            Err(MemoryMapParseError::DescriptorOverflow)
+        ));
     }
 }
