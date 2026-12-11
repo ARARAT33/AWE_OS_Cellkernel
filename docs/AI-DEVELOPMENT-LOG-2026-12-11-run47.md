@@ -44,3 +44,11 @@
 2. Design and test a versioned boot handoff that can safely carry the bounded normalized memory map and loader-owned reservations without exceeding the boot protocol's fixed capacity.
 3. Populate `BootInfo.memory_regions` only after proving pointer lifetime, capacity, ordering, non-overlap, and reserved-range coverage.
 4. Keep signed loading, trust-root provisioning, `ExitBootServices`, and control transfer as separate fail-closed milestones.
+
+## CI follow-up — corrected the test-target import
+
+- Exact-head Actions on `ef65784eb6eb23fe0b772736e7d8d46e21acf7f7` exposed another test-only compile error: the UEFI test imported a nonexistent `crate::memory_map` module and used unqualified region-kind aliases.
+- Replaced that import with the existing `MEMORY_REGION_USABLE`, `MEMORY_REGION_RECLAIMABLE`, `MEMORY_REGION_MMIO`, and `MEMORY_REGION_RESERVED` constants already imported from `awe_boot_protocol`.
+- The failure was in test targets: the diagnostic run reported `clippy=0`, `check=0`, `tests=101`; workspace test compilation failed with E0432. The same missing import caused the all-targets Clippy and cloud-security test jobs to fail.
+- `rustfmt-fix` and the safe-branch integration audit completed successfully on the preceding head. Those successes do not validate the failing test target.
+- Correction commit: `a75a8c08a36c3960603485d3e3c8a4a546306f90`. Its exact-head workflows must be inspected; no pass is claimed yet.
