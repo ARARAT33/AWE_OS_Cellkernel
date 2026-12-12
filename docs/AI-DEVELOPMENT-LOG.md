@@ -2260,3 +2260,15 @@ Next: inspect the current direct-GPT OVMF run and its uploaded debug/serial/host
 - The first post-fix Quality Gate, CI Pipeline, Cloud Security and VirtIO attempts were blocked by one rustfmt line-wrap mismatch before their later steps. The repository formatter applied formatting-only commit 715e592a14581148548836c144b04dc13d7df939. Fresh exact-head workflows are required after this documentation commit; no all-checks-passed claim is made yet.
 - Full audit and exact evidence: docs/AI-DEVELOPMENT-LOG-2026-12-12-run49.md.
 - Next: revalidate the exact current head, then proceed to signed UEFI kernel loading, a test trust root and retry-safe ExitBootServices; retain separate gates for process isolation, durable storage, real network transport, AWOSA execution, AYUI hardware integration and architecture ports.
+
+
+### Run 49 exact-head validation follow-up — 2026-12-12
+
+- Exact validated PR head: 156c9e4c221eab930e24007a721cd9266861f129. All 10 substantive workflow families passed: CI Pipeline, Quality Gate, Multi-Architecture Images, AOSIN installers, clippy-report, VirtIO Runtime, Cloud Security, safe-branch audit, Bootable Image Pipeline and CI Diagnostics; rustfmt-fix also passed.
+- Quality Gate: 765 passed / 0 failed across 59 test-result suites; formatting, workspace check, workspace tests, product-core evidence, workspace Clippy, UEFI cargo check and UEFI-target Clippy passed.
+- CI Pipeline: 754 passed / 0 failed across 57 test-result suites. CI Diagnostics reported kernel-selftest Clippy, kernel-bin selftest check and workspace all-target tests all exit 0.
+- OVMF emitted UEFI ENTRY, ALLOCATOR, MEMMAP and BOOTINFO pass markers. The BootInfo marker reported 115 regions and 6256 raw LoaderBootState bytes; a second firmware trace reported 114 regions and the same object size. Important precision: the algorithm reserves the page-rounded 4 KiB span, so the actual physical reservation can exceed the raw object size; the current marker does not report that rounded span.
+- GRUB ISO QEMU smoke passed; exception-injection self-test passed 1/1. VirtIO Runtime passed PCI device exposure and kernel-alive checks only, not durable block I/O. Multi-Architecture Images passed but still built only x86_64 BIOS/UEFI variants. All four Linux/Windows GUI/CLI installer jobs passed.
+- PR #106 remains open, mergeable and unmerged. The P1 empty-map review finding was fixed and its thread resolved. Main remains unchanged at b52d807076dbd034509d3167e1691045f6687326.
+- Full exact-head evidence and the broader architecture audit: docs/AI-DEVELOPMENT-LOG-2026-12-12-run49.md.
+- Next: keep the PR open for review; improve the reservation-size marker, then work on signed UEFI kernel loading and retry-safe ExitBootServices. Continue to gate process isolation, durable storage, NIC-backed CellNet, AWOSA execution, AYUI hardware integration and non-x86 ports on real runtime evidence.
