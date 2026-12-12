@@ -65,3 +65,26 @@
 3. Implement bounded UEFI Simple File System kernel-image loading, then verify the exact loaded bytes with the existing signed-image handoff contract and an intentionally provisioned test trust root.
 4. Design and test the retry-safe ExitBootServices memory-map/key transaction; only then add the architecture-specific transfer into CellKernel.
 5. Keep kernel process isolation, real VirtIO block I/O/flush, NIC-backed two-node CellNet, AWOSA runtime execution, AYUI hardware integration and architecture ports as separate evidence-gated milestones.
+
+
+## Final exact-head validation — 2026-12-12, head 156c9e4c221eab930e24007a721cd9266861f129
+
+- The documentation commit created a user-authored head after the rustfmt-only bot commit. All 10 substantive PR workflow families then completed successfully on this exact head: CI Pipeline, Quality Gate, Multi-Architecture Images, AOSIN installers, clippy-report, VirtIO Runtime, Cloud Security Gate, safe-branch audit, Bootable Image Pipeline and CI Diagnostics. The rustfmt-fix workflow also completed successfully.
+- Quality Gate: formatting, workspace check, workspace tests, product-core evidence and workspace Clippy all passed. Test output summed to 765 passed / 0 failed across 59 test-result suites. The separate UEFI loader job passed both cargo check and UEFI-target Clippy.
+- CI Pipeline: 754 passed / 0 failed across 57 test-result suites; workspace build/validation passed.
+- CI Diagnostics: kernel-selftest Clippy, kernel-bin selftest check and workspace all-target tests each returned exit 0.
+- Bootable Image Pipeline: passed. OVMF emitted ENTRY:PASS, ALLOCATOR:PASS, MEMMAP:PASS and BOOTINFO:PASS; the GRUB ISO smoke emitted ISO Boot Successful!; the exception-injection QEMU self-test passed 1/1.
+- UEFI marker detail: reserved_bytes=6256 is the raw LoaderBootState object size printed by uefi_main.rs. The reservation algorithm rounds that byte range outwards to 4 KiB pages before modifying the map, so the actual reserved physical span can be larger; the marker does not currently report the rounded span. This is a diagnostics-label limitation, not a reservation-algorithm failure. A follow-up can expose the rounded span explicitly.
+- VirtIO Runtime: passed. QEMU exposed virtio-blk-pci and the kernel reached AWEOS: kernel is alive. This remains PCI-presence/boot evidence only; the workflow did not prove durable block read/write, flush or filesystem persistence.
+- Multi-Architecture Images: passed, but the actual target/build script remains x86_64-only (BIOS/UEFI variants). ARM64/RISC-V are not validated.
+- AOSIN installers: all four Linux/Windows GUI/CLI jobs passed. Cloud Security Gate, Clippy report, safe-branch audit and CI Diagnostics passed.
+- The earlier formatting-only failures on head afd3e909 are superseded by the successful exact-head run above. No failed test is being hidden; those jobs stopped before their test stages, and the final exact head passed.
+- PR #106 remains open, mergeable and unmerged. Base main is unchanged at b52d807076dbd034509d3167e1691045f6687326. The P1 empty-map review thread was corrected and resolved. No force push, main-branch write or destructive branch operation was performed.
+
+## Next development priorities after Run 49
+
+1. Keep PR #106 open for review; do not auto-merge it.
+2. Optionally improve the UEFI BOOTINFO marker to report the page-rounded reserved span rather than only the raw LoaderBootState size.
+3. Implement bounded UEFI Simple File System kernel-image loading and verify the exact loaded bytes using the existing signed-image handoff contract.
+4. Provision an explicit test trust root, preserve unsigned/tampered-image rejection, and design retry-safe ExitBootServices before kernel transfer.
+5. Keep CR3/TLB/Ring 3 isolation, durable VirtIO storage, NIC-backed multi-node CellNet, AWOSA service execution, AYUI hardware integration and ARM64/RISC-V runtime as separate evidence-gated work.
