@@ -527,7 +527,7 @@ pub unsafe extern "efiapi" fn efi_main(
     // loader-owned boot-state bytes are reserved so the kernel
     // allocator can never hand them out. Assembly failures fail closed.
     let boot_state =
-        unsafe { &mut *core::ptr::addr_of_mut!(BOOT_STATE.0).cast::<LoaderBootState>() };
+        unsafe { &mut *BOOT_STATE.0.get() };
     let state_base = (boot_state as *const LoaderBootState as usize) as u64;
     let state_len = core::mem::size_of::<LoaderBootState>() as u64;
     match build_boot_info(
