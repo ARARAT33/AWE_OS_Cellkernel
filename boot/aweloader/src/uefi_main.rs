@@ -3,11 +3,16 @@
 
 //! Minimal x86_64 UEFI application entry point.
 //!
-//! This first executable milestone deliberately stops before loading a
-//! kernel: no production trust root is provisioned yet. It proves that the
-//! firmware can locate and execute EFI/BOOT/BOOTX64.EFI, then fails closed.
-//! The signed-image loader and secure_handoff integration remain a separate
-//! milestone; this binary must never boot an unsigned kernel.
+//! The loader proves that the firmware can locate and execute
+//! EFI/BOOT/BOOTX64.EFI, captures and validates the firmware memory map,
+//! assembles the kernel BootInfo, and loads the reserved signed kernel
+//! image from the EFI System Partition. No production trust root is
+//! provisioned yet, so the boot always fails closed before any control
+//! transfer; this binary must never boot an unsigned kernel.
+
+extern crate alloc;
+
+use alloc::vec::Vec;
 
 use core::alloc::{GlobalAlloc, Layout};
 use core::panic::PanicInfo;
@@ -15,7 +20,10 @@ use core::sync::atomic::{AtomicUsize, Ordering};
 
 use awe_boot_protocol::{Architecture, BootInfo};
 use aweloader::boot_info::{BootInfoBuildError, BootRegions, build_boot_info};
-use aweloader::handoff::TrustConfig;
+use aweloader::firmware_load::{
+    KernelLoadError, SequentialImageSource, load_kernel_image, utf16_path, KERNEL_IMAGE_PATH,
+};
+use aweloader::handoff::{TrustConfig, secure_handoff};
 use aweloader::uefi::{
     EFI_BOOT_SERVICES_SIGNATURE, EFI_DESCRIPTOR_MAX_SIZE, EFI_DESCRIPTOR_MIN_SIZE,
     EFI_MAX_TABLE_SIZE, EFI_SYSTEM_TABLE_SIGNATURE, NormalizedMemoryMap,
@@ -71,6 +79,26 @@ pub struct EfiBootServices {
     pub get_memory_map: usize,
     pub allocate_pool: Option<AllocatePoolFn>,
     pub free_pool: Option<FreePoolFn>,
+    pub create_event: usize,
+    pub set_timer: usize,
+    pub wait_for_event: usize,
+    pub signal_event: usize,
+    pub close_event: usize,
+    pub check_event: usize,
+    pub install_protocol_interface: usize,
+    pub reinstall_protocol_interface: usize,
+    pub uninstall_protocol_interface: usize,
+    pub handle_protocol: usize,
+    pub reserved: usize,
+    pub register_protocol_notify: usize,
+    pub locate_handle: usize,
+    pub locate_device_path: usize,
+    pub install_configuration_table: usize,
+    pub load_image: usize,
+    pub start_image: usize,
+    pub exit: usize,
+    pub unload_image: usize,
+    pub exit_boot_services: usize,
 }
 
 #[repr(C)]
@@ -186,6 +214,232 @@ unsafe fn table_header_is_valid(
         core::slice::from_raw_parts((header as *const EfiTableHeader).cast::<u8>(), header_size)
     };
     validate_efi_table_header(bytes, expected_signature, minimum_size)
+}
+
+
+#[repr(C)]
+pub struct EfiGuid {
+    pub data1: u32,
+    pub data2: u16,
+    pub data3: u16,
+    pub data4: [u8; 8],
+}
+
+pub const EFI_SIMPLE_FILE_SYSTEM_PROTOCOL_GUID: EfiGuid = EfiGuid {
+    data1: 0x0964_e5b2,
+    data2: 0x6459,
+    data3: 0x11d2,
+    data4: [0x8e, 0x39, 0x00, 0xa0, 0xc9, 0x69, 0x72, 0x3b],
+};
+
+const EFI_LOCATE_SEARCH_TYPE_BY_PROTOCOL: usize = 2;
+const EFI_FILE_MODE_READ: u64 = 0x0000_0000_0000_0001;
+const EFI_FILE_NOT_FOUND: usize = EFI_ERROR_BIT | 14;
+const MAX_FILE_SYSTEM_HANDLES: usize = 64;
+
+pub type LocateHandleFn = unsafe extern "efiapi" fn(
+    usize,
+    *const EfiGuid,
+    *const u8,
+    *mut usize,
+    *mut usize,
+) -> usize;
+pub type HandleProtocolFn =
+    unsafe extern "efiapi" fn(usize, *const EfiGuid, *mut *mut u8) -> usize;
+pub type OpenVolumeFn = unsafe extern "efiapi" fn(
+    *mut EfiSimpleFileSystemProtocol,
+    *mut *mut EfiFileProtocol,
+) -> usize;
+pub type FileOpenFn = unsafe extern "efiapi" fn(
+    *mut EfiFileProtocol,
+    *mut *mut EfiFileProtocol,
+    *const u16,
+    u64,
+    u64,
+) -> usize;
+pub type FileReadFn =
+    unsafe extern "efiapi" fn(*mut EfiFileProtocol, *mut usize, *mut u8) -> usize;
+pub type FileCloseFn = unsafe extern "efiapi" fn(*mut EfiFileProtocol) -> usize;
+
+#[repr(C)]
+pub struct EfiSimpleFileSystemProtocol {
+    pub revision: u64,
+    pub open_volume: Option<OpenVolumeFn>,
+}
+
+#[repr(C)]
+pub struct EfiFileProtocol {
+    pub revision: u64,
+    pub open: Option<FileOpenFn>,
+    pub close: Option<FileCloseFn>,
+    pub delete: usize,
+    pub read: Option<FileReadFn>,
+    pub write: usize,
+    pub get_position: usize,
+    pub set_position: usize,
+    pub get_info: usize,
+    pub set_info: usize,
+    pub flush: usize,
+}
+
+/// Outcome of the firmware kernel-file load attempt.
+enum KernelFileOutcome {
+    Loaded(Vec<u8>),
+    NotFound,
+    LoadFailed(&'static str),
+}
+
+/// Sequential reader over an open EFI file protocol.
+struct FirmwareFileSource {
+    file: *mut EfiFileProtocol,
+    read: FileReadFn,
+    eof: bool,
+}
+
+impl SequentialImageSource for FirmwareFileSource {
+    fn read_next(&mut self, buf: &mut [u8]) -> Result<usize, KernelLoadError> {
+        if self.eof {
+            return Ok(0);
+        }
+        let mut count = buf.len();
+        let status = unsafe { (self.read)(self.file, &mut count, buf.as_mut_ptr()) };
+        if status != EFI_SUCCESS {
+            return Err(KernelLoadError::ReadFailed);
+        }
+        if count == 0 {
+            self.eof = true;
+            return Ok(0);
+        }
+        if count > buf.len() {
+            return Err(KernelLoadError::ReadFailed);
+        }
+        Ok(count)
+    }
+}
+
+unsafe fn close_file(file: *mut EfiFileProtocol) {
+    if file.is_null() {
+        return;
+    }
+    if let Some(close) = unsafe { (*file).close } {
+        let _ = unsafe { close(file) };
+    }
+}
+
+/// Locate an EFI Simple File System volume and open the reserved kernel
+/// image path read-only. Absence of the file is a normal, non-fatal
+/// outcome; every other firmware failure fails closed with a reason.
+fn open_kernel_file(
+    services: &EfiBootServices,
+) -> Result<(*mut EfiFileProtocol, FileReadFn), &'static str> {
+    if services.locate_handle == 0 || services.handle_protocol == 0 {
+        return Err("NO_FILE_SERVICES");
+    }
+    let locate_handle: LocateHandleFn = unsafe { core::mem::transmute(services.locate_handle) };
+    let handle_protocol: HandleProtocolFn =
+        unsafe { core::mem::transmute(services.handle_protocol) };
+    let guid = &EFI_SIMPLE_FILE_SYSTEM_PROTOCOL_GUID;
+
+    // Phase one: how many protocol handles exist?
+    let mut size: usize = 0;
+    let status = unsafe {
+        locate_handle(
+            EFI_LOCATE_SEARCH_TYPE_BY_PROTOCOL,
+            guid,
+            core::ptr::null(),
+            &mut size,
+            core::ptr::null_mut(),
+        )
+    };
+    if status != EFI_BUFFER_TOO_SMALL {
+        return Err("LOCATE_QUERY_FAILED");
+    }
+    if size == 0 || size > MAX_FILE_SYSTEM_HANDLES * core::mem::size_of::<usize>() {
+        return Err("LOCATE_SIZE_INVALID");
+    }
+
+    // Phase two: collect the handles.
+    let handle_capacity = size / core::mem::size_of::<usize>();
+    let mut handles: Vec<usize> = vec![0; handle_capacity];
+    let mut actual_size: usize = size;
+    let status = unsafe {
+        locate_handle(
+            EFI_LOCATE_SEARCH_TYPE_BY_PROTOCOL,
+            guid,
+            core::ptr::null(),
+            &mut actual_size,
+            handles.as_mut_ptr(),
+        )
+    };
+    if status != EFI_SUCCESS || actual_size > size {
+        return Err("LOCATE_FAILED");
+    }
+    let found = actual_size / core::mem::size_of::<usize>();
+
+    let Ok(path) = utf16_path(KERNEL_IMAGE_PATH) else {
+        return Err("PATH_INVALID");
+    };
+
+    for &handle in handles.iter().take(found) {
+        let mut interface: *mut u8 = core::ptr::null_mut();
+        if unsafe { handle_protocol(handle, guid, &mut interface) } != EFI_SUCCESS
+            || interface.is_null()
+        {
+            continue;
+        }
+        let file_system = unsafe { &*(interface as *mut EfiSimpleFileSystemProtocol) };
+        let Some(open_volume) = file_system.open_volume else {
+            continue;
+        };
+        let mut root: *mut EfiFileProtocol = core::ptr::null_mut();
+        if unsafe { open_volume(interface.cast(), &mut root) } != EFI_SUCCESS || root.is_null() {
+            continue;
+        }
+        let root_ref = unsafe { &*root };
+        let Some(open) = root_ref.open else {
+            unsafe { close_file(root) };
+            continue;
+        };
+        let mut file: *mut EfiFileProtocol = core::ptr::null_mut();
+        let status = unsafe { open(root, &mut file, path.as_ptr(), EFI_FILE_MODE_READ, 0) };
+        if status == EFI_FILE_NOT_FOUND {
+            unsafe { close_file(root) };
+            return Err("FILE_NOT_FOUND");
+        }
+        if status != EFI_SUCCESS || file.is_null() {
+            unsafe { close_file(root) };
+            continue;
+        }
+        let file_ref = unsafe { &*file };
+        if let Some(read) = file_ref.read {
+            unsafe { close_file(root) };
+            return Ok((file, read));
+        }
+        unsafe { close_file(file) };
+        unsafe { close_file(root) };
+    }
+    Err("FILE_NOT_FOUND")
+}
+
+/// Load the reserved kernel image bytes from firmware through the shared,
+/// host-tested firmware_load module.
+fn load_kernel_from_firmware(services: &EfiBootServices) -> KernelFileOutcome {
+    let (file, read) = match open_kernel_file(services) {
+        Ok(opened) => opened,
+        Err("FILE_NOT_FOUND") => return KernelFileOutcome::NotFound,
+        Err(reason) => return KernelFileOutcome::LoadFailed(reason),
+    };
+    let mut source = FirmwareFileSource { file, read, eof: false };
+    let outcome = match load_kernel_image(&mut source) {
+        Ok(bytes) => KernelFileOutcome::Loaded(bytes),
+        Err(KernelLoadError::ReadFailed) => KernelFileOutcome::LoadFailed("FILE_READ_FAILED"),
+        Err(KernelLoadError::EmptyImage) => KernelFileOutcome::LoadFailed("FILE_EMPTY"),
+        Err(KernelLoadError::TooSmall) => KernelFileOutcome::LoadFailed("IMAGE_TOO_SMALL"),
+        Err(KernelLoadError::TooLarge) => KernelFileOutcome::LoadFailed("IMAGE_TOO_LARGE"),
+        Err(KernelLoadError::PathTooLong) => KernelFileOutcome::LoadFailed("PATH_INVALID"),
+    };
+    unsafe { close_file(file) };
+    outcome
 }
 
 fn install_uefi_allocator(services: &EfiBootServices) -> bool {
@@ -568,6 +822,34 @@ pub unsafe extern "efiapi" fn efi_main(
             return EFI_SECURITY_VIOLATION;
         }
     }
+    // Firmware file-loading path: read the signed kernel image bytes from
+    // the EFI System Partition. Loading bytes executes nothing; the
+    // fail-closed trust gate below still stops the boot before any
+    // verification or transfer, so an absent or malformed image cannot
+    // bypass trust-root provisioning.
+    let kernel_image = match load_kernel_from_firmware(boot_services) {
+        KernelFileOutcome::Loaded(bytes) => {
+            debugcon_write_numbered(
+                "AWEOS:UEFI:KERNEL:LOADED bytes=",
+                bytes.len(),
+                " cap=",
+                aweloader::firmware_load::MAX_KERNEL_IMAGE_BYTES,
+                "\n",
+            );
+            Some(bytes)
+        }
+        KernelFileOutcome::NotFound => {
+            debugcon_write("AWEOS:UEFI:KERNEL:FILE_NOT_FOUND\n");
+            None
+        }
+        KernelFileOutcome::LoadFailed(reason) => {
+            debugcon_write("AWEOS:UEFI:KERNEL:LOAD_FAILED:");
+            debugcon_write(reason);
+            debugcon_write("\n");
+            None
+        }
+    };
+
     let trust_config = TrustConfig {
         key_ids: &TRUSTED_KEY_IDS,
         public_keys: &TRUSTED_PUBLIC_KEYS,
@@ -595,13 +877,42 @@ pub unsafe extern "efiapi" fn efi_main(
         return EFI_SECURITY_VIOLATION;
     }
 
-    // Even after key provisioning, this milestone does not claim that the
-    // image has been loaded or verified. Do not transfer control until the
-    // firmware file-loading path calls secure_handoff() on those exact bytes.
-    debugcon_write("AWEOS:UEFI:BOOT_BLOCKED:IMAGE_LOADING_NOT_IMPLEMENTED\n");
+    // With a provisioned trust root, the loaded bytes must verify through
+    // the secure_handoff contract before any further milestone.
+    if let Some(image) = kernel_image.as_deref() {
+        match secure_handoff(image, Architecture::X86_64, &store) {
+            Ok(verified) => {
+                debugcon_write_numbered(
+                    "AWEOS:UEFI:KERNEL:VERIFIED payload_bytes=",
+                    verified.image_size() as usize,
+                    " image_bytes=",
+                    image.len(),
+                    "\n",
+                );
+                debugcon_write("AWEOS:UEFI:BOOT_BLOCKED:EXIT_BOOT_SERVICES_NOT_IMPLEMENTED\n");
+                let _ = output_ascii(
+                    table,
+                    "AWEOS: kernel verified; ExitBootServices not implemented yet.\r\n",
+                );
+                return EFI_UNSUPPORTED;
+            }
+            Err(_) => {
+                debugcon_write("AWEOS:UEFI:KERNEL:VERIFY:REJECTED\n");
+                let _ = output_ascii(
+                    table,
+                    "AWEOS: the kernel image failed verification; boot stopped.\r\n",
+                );
+                return EFI_SECURITY_VIOLATION;
+            }
+        }
+    }
+
+    // No verified image was presented this boot. Never fall through to a
+    // control transfer: fail closed.
+    debugcon_write("AWEOS:UEFI:BOOT_BLOCKED:NO_VERIFIED_IMAGE\n");
     let _ = output_ascii(
         table,
-        "AWEOS: signed image loading is not integrated; boot stopped.\r\n",
+        "AWEOS: no verified kernel image was presented; boot stopped.\r\n",
     );
     EFI_UNSUPPORTED
 }
