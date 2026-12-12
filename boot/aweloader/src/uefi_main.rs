@@ -553,7 +553,9 @@ pub unsafe extern "efiapi" fn efi_main(
                 BootInfoBuildError::RegionCapacityExceeded => {
                     debugcon_write("AWEOS:UEFI:BOOTINFO:FAIL_REASON:REGION_CAPACITY\n");
                 }
-                BootInfoBuildError::LoaderRangeInvalid | BootInfoBuildError::LoaderRangeOverlap => {
+                BootInfoBuildError::LoaderRangeInvalid
+                | BootInfoBuildError::LoaderRangeNotCovered
+                | BootInfoBuildError::LoaderRangeOverlapsMmio => {
                     debugcon_write("AWEOS:UEFI:BOOTINFO:FAIL_REASON:LOADER_RANGE\n");
                 }
                 BootInfoBuildError::InvariantViolation | BootInfoBuildError::ValidationFailed => {
