@@ -10,9 +10,9 @@
 //! fail closed.
 
 use awe_boot_protocol::{
-    Architecture, BootInfo, MAX_MEMORY_REGIONS as PROTOCOL_MAX_MEMORY_REGIONS,
-    MEMORY_REGION_MMIO, MEMORY_REGION_RECLAIMABLE, MEMORY_REGION_RESERVED,
-    MEMORY_REGION_USABLE, MemoryRegion, validate as validate_boot_info,
+    Architecture, BootInfo, MAX_MEMORY_REGIONS as PROTOCOL_MAX_MEMORY_REGIONS, MEMORY_REGION_MMIO,
+    MEMORY_REGION_RECLAIMABLE, MEMORY_REGION_RESERVED, MEMORY_REGION_USABLE, MemoryRegion,
+    validate as validate_boot_info,
 };
 
 use crate::uefi::NormalizedMemoryMap;
@@ -263,8 +263,7 @@ pub fn build_boot_info(
 mod tests {
     use super::*;
     use crate::uefi::{
-        EFI_ACPI_RECLAIM_MEMORY, EFI_MEMORY_MAPPED_IO, UefiMemoryDescriptor,
-        normalize_memory_map,
+        EFI_ACPI_RECLAIM_MEMORY, EFI_MEMORY_MAPPED_IO, UefiMemoryDescriptor, normalize_memory_map,
     };
 
     /// Standard UEFI type for conventional (usable) memory.
