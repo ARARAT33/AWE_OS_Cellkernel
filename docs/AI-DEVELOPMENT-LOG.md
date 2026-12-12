@@ -2209,3 +2209,66 @@ Next: inspect the current direct-GPT OVMF run and its uploaded debug/serial/host
 - OVMF runtime passed its required markers: UEFI entry and allocator passed, memory map capture/normalization reported `descriptors=115 usable=12 regions=115`, and the loader stopped safely at `TRUST_ROOT_NOT_CONFIGURED`. BIOS/Multiboot2 ISO smoke printed `ISO Boot Successful!` after `AWEOS: kernel is alive`. The exception-injection QEMU self-test passed.
 - VirtIO QEMU found `virtio-blk-pci` and booted the kernel to RUNNING/alive; this does not prove block read/write, flush, or persistence. The workflow named Multi-Architecture Images passed but its target list was only `x86_64-unknown-none,x86_64-unknown-uefi`; ARM64/RISC-V remain unvalidated.
 - PR #105 remains open/draft; no changes were merged to `main`. Subsequent commits only update Run 47 and cumulative logs.
+
+
+---
+
+# 2026-12-11 — Run 48: populate the UEFI BootInfo and reserve loader-owned ranges
+
+## Baseline audit
+
+- Resumed from main at b52d807076dbd034509d3167e1691045f6687326 (Run 47 result merged as PR #105 this run). The Run 47 head was validated by all PR workflows with 750 tests passed / 0 failed across 59 test-result binaries before the merge.
+- Confirmed the next boot milestone from the Run 46/47 logs: the normalized UEFI memory map was still dropped after serial reporting; BootInfo.memory_regions was not populated and no loader-owned range was reserved.
+
+## Changes (branch feat/uefi-bootinfo-population-2026-12-11)
+
+- Added boot/aweloader/src/boot_info.rs, a host-testable, no_std module that assembles the version-1 AWEOS BootInfo from the validated NormalizedMemoryMap. It copies the bounded snapshot into a 256-region loader-owned array, splits any usable firmware region that contains loader-owned boot-state bytes and marks the covered span RESERVED (regions the firmware already reports as non-usable are untouched), re-checks sorted/non-overlap invariants, and fails closed on capacity, overflow, invariant, or protocol-validation errors.
+- Integrated assembly into boot/aweloader/src/uefi_main.rs: the loader now builds a BootInfo over a loader-owned static (regions array + info) and emits AWEOS:UEFI:BOOTINFO:PASS regions=<N> reserved_bytes=<len> descriptors=<D> before the existing fail-closed trust-root check. Assembly failures emit AWEOS:UEFI:BOOTINFO:FAIL with a fail-reason marker and stop the boot.
+- Registered the module in boot/aweloader/src/lib.rs.
+- Strengthened the OVMF smoke gate in .github/workflows/boot-image.yml to require the new BOOTINFO:PASS marker with a nonzero reserved byte count.
+
+## Test coverage added
+
+- Nine host tests in boot_info.rs: valid assembly and pointer/count agreement, mid-region split with exact before/reserved/after bounds, full containment, non-usable memory untouched, empty/overflowing loader ranges, snapshot capacity, split-capacity exhaustion, idempotent re-assembly, and an empty snapshot with only the loader range.
+
+## Validation state
+
+- No local Rust/QEMU toolchain exists in the automation environment; no local result is claimed. Exact-head Actions runs are pending on the PR; the OVMF job must show BOOTINFO:PASS in the debug log before the change is considered runtime-validated.
+
+## Remaining blockers
+
+- The UEFI path still does not load a signed kernel image, call ExitBootServices, or transfer control to CellKernel; the trust root remains empty by design and boot stays fail-closed.
+- BootInfo.framebuffer/acpi/device_tree/kernel_base remain zero: no claim of populated platform data.
+- Durable VirtIO block I/O and NIC-backed two-node CellNet remain separate milestones.
+
+## Next priorities
+
+1. Validate exact-head CI, then keep or correct the OVMF gate.
+2. Implement the firmware file-loading path for a signed kernel image and wire secure_handoff() to the loaded bytes.
+3. Design the retry-safe ExitBootServices transaction and the UEFI-to-kernel control transfer against the assembled BootInfo.
+
+
+---
+
+## 2026-12-12 — Run 49: harden UEFI BootInfo reservations and validate the OVMF path
+
+- Continued existing PR #106 on feat/uefi-bootinfo-population-2026-12-11; main remained at b52d807076dbd034509d3167e1691045f6687326. No merge, force push, branch deletion or main-branch write was performed.
+- Hardened boot_info.rs to reserve the page-rounded 4 KiB span of loader-owned state, require complete contiguous coverage by the firmware map, convert USABLE and RECLAIMABLE overlap to RESERVED, preserve firmware-reserved regions, and reject map holes, MMIO overlap, overflow, invalid kinds, empty ranges and capacity exhaustion.
+- Corrected two invalid Run 48 test assumptions, added regression tests for page rounding, adjacent descriptors, holes/uncovered ranges, reclaimable memory, MMIO, and exact 256-region capacity. Added Default for BootRegions.
+- Fixed the UEFI static-state access to use UnsafeCell::get(), resolving the exact E0596 compile error. The UEFI loader target check then passed.
+- CI Diagnostics on the source head reported kernel-selftest Clippy exit 0, kernel-bin selftest check exit 0 and cargo test --workspace --all-targets exit 0. Bootable Image Pipeline passed: OVMF reached ENTRY, ALLOCATOR, MEMMAP and BOOTINFO markers; BootInfo assembly reported 115 regions and 6256 reserved bytes (a second firmware trace reported 114 regions with the same reservation size). The application then stopped at TRUST_ROOT_NOT_CONFIGURED as intended. GRUB ISO QEMU smoke and the exception-injection QEMU test passed. The Multi-Architecture Images workflow passed but still builds only x86_64 BIOS/UEFI variants.
+- The first post-fix Quality Gate, CI Pipeline, Cloud Security and VirtIO attempts were blocked by one rustfmt line-wrap mismatch before their later steps. The repository formatter applied formatting-only commit 715e592a14581148548836c144b04dc13d7df939. Fresh exact-head workflows are required after this documentation commit; no all-checks-passed claim is made yet.
+- Full audit and exact evidence: docs/AI-DEVELOPMENT-LOG-2026-12-12-run49.md.
+- Next: revalidate the exact current head, then proceed to signed UEFI kernel loading, a test trust root and retry-safe ExitBootServices; retain separate gates for process isolation, durable storage, real network transport, AWOSA execution, AYUI hardware integration and architecture ports.
+
+
+### Run 49 exact-head validation follow-up — 2026-12-12
+
+- Exact validated PR head: 156c9e4c221eab930e24007a721cd9266861f129. All 10 substantive workflow families passed: CI Pipeline, Quality Gate, Multi-Architecture Images, AOSIN installers, clippy-report, VirtIO Runtime, Cloud Security, safe-branch audit, Bootable Image Pipeline and CI Diagnostics; rustfmt-fix also passed.
+- Quality Gate: 765 passed / 0 failed across 59 test-result suites; formatting, workspace check, workspace tests, product-core evidence, workspace Clippy, UEFI cargo check and UEFI-target Clippy passed.
+- CI Pipeline: 754 passed / 0 failed across 57 test-result suites. CI Diagnostics reported kernel-selftest Clippy, kernel-bin selftest check and workspace all-target tests all exit 0.
+- OVMF emitted UEFI ENTRY, ALLOCATOR, MEMMAP and BOOTINFO pass markers. The BootInfo marker reported 115 regions and 6256 raw LoaderBootState bytes; a second firmware trace reported 114 regions and the same object size. Important precision: the algorithm reserves the page-rounded 4 KiB span, so the actual physical reservation can exceed the raw object size; the current marker does not report that rounded span.
+- GRUB ISO QEMU smoke passed; exception-injection self-test passed 1/1. VirtIO Runtime passed PCI device exposure and kernel-alive checks only, not durable block I/O. Multi-Architecture Images passed but still built only x86_64 BIOS/UEFI variants. All four Linux/Windows GUI/CLI installer jobs passed.
+- PR #106 remains open, mergeable and unmerged. The P1 empty-map review finding was fixed and its thread resolved. Main remains unchanged at b52d807076dbd034509d3167e1691045f6687326.
+- Full exact-head evidence and the broader architecture audit: docs/AI-DEVELOPMENT-LOG-2026-12-12-run49.md.
+- Next: keep the PR open for review; improve the reservation-size marker, then work on signed UEFI kernel loading and retry-safe ExitBootServices. Continue to gate process isolation, durable storage, NIC-backed CellNet, AWOSA execution, AYUI hardware integration and non-x86 ports on real runtime evidence.
