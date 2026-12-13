@@ -2281,7 +2281,7 @@ Next: inspect the current direct-GPT OVMF run and its uploaded debug/serial/host
 ### Baseline and repository audit
 
 - Audited the current `main` head before writing: `0b3f343b7611a8904609f53bb2be3a2d1d06342c` (Run 50, 2026-12-12). The repository tree contains 505 entries (354 source/documentation files across boot, kernel, services, apps, tools and tests); the Cargo workspace has 30 members.
-- Confirmed `main` is the default branch and writable. The repository has 82 branches, but this run used only `main`; no branch was created, checked out, deleted or pushed. Existing open PRs #55 and #64 were left untouched; no PR was created.
+- Confirmed `main` is the default branch and writable. The repository has 82 branches, but this run used only `main`; no non-main branch was created, checked out, deleted or pushed; the only ref updated was `main`. Existing open PRs #55 and #64 were left untouched; no PR was created.
 - Read the Run 50 log, project status, product-readiness gates, architecture, workspace manifests, UEFI image workflow and current boot-image pipeline.
 - Latest main-head push run set (commit `0b3f343`): AOSIN installers passed; Cloud Security, Multi-Architecture Images, Bootable Image Pipeline, CI Pipeline, VirtIO Runtime and Quality Gate failed. The scheduled safe-branch audit passed.
 
@@ -2324,3 +2324,10 @@ Next: inspect the current direct-GPT OVMF run and its uploaded debug/serial/host
 - Commit `944d7e8f210703c3fa93c67d8d3a7949bc6add05` fixed the production UEFI binary: the exact-head Quality Gate UEFI job passed both `Check UEFI application` and `Clippy UEFI application`. The exact-head workspace formatter step also passed.
 - The full CI Pipeline then exposed one additional test-only compile error: `firmware_load.rs` uses `vec!` inside its `#[cfg(test)]` module, but that module imported `std::vec::Vec` without importing the `std::vec` macro. The failure is at `firmware_load.rs:168`; this is separate from the already-fixed production UEFI binary import.
 - Follow-up source change: import `std::vec` in the host-test module. No production logic changes. Fresh workspace tests and remaining workflow conclusions are still required; no full-suite pass is claimed here.
+
+
+### Run 51 test-fixture correction — 2026-12-13
+
+- The `std::vec` import removed the test-module compile error. Exact-main CI then compiled the full workspace and ran the `aweloader` library tests: **75 passed, 1 failed**.
+- The single failure was a malformed test fixture, not a production parser failure. The supposed embedded-NUL byte string used `\\0` (a literal backslash followed by the character `0`), so `utf16_path` correctly accepted it. The fixture now contains an actual Rust NUL escape (`\0`) and exercises the intended rejection path.
+- This is a test-only correction; `utf16_path` production behavior is unchanged. Fresh exact-head CI is required to confirm the corrected test and all downstream workflows.

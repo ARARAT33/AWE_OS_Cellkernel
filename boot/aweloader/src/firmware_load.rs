@@ -239,7 +239,7 @@ mod tests {
         assert_eq!(utf16_path(&[]), Err(KernelLoadError::PathTooLong));
         let too_long = [b'a'; MAX_PATH_U16_UNITS];
         assert_eq!(utf16_path(&too_long), Err(KernelLoadError::PathTooLong));
-        let embedded_nul = b"\\EFI\\A\\0.EWI";
+        let embedded_nul = b"\\EFI\\A\0.EWI";
         assert_eq!(utf16_path(embedded_nul), Err(KernelLoadError::PathTooLong));
     }
 }
