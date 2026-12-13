@@ -2317,3 +2317,10 @@ Next: inspect the current direct-GPT OVMF run and its uploaded debug/serial/host
 2. Produce a reproducible signed `KERNEL.EWI` artifact and a test-only trust-root path without weakening production fail-closed behavior.
 3. Implement retry-safe `ExitBootServices` with immediate memory-map recapture after all firmware allocations, then validate the handoff under OVMF.
 4. Keep process isolation, durable storage, NIC transport, native userspace and installer/recovery gates separate until each has end-to-end evidence.
+
+
+### Run 51 exact-main validation follow-up — 2026-12-13
+
+- Commit `944d7e8f210703c3fa93c67d8d3a7949bc6add05` fixed the production UEFI binary: the exact-head Quality Gate UEFI job passed both `Check UEFI application` and `Clippy UEFI application`. The exact-head workspace formatter step also passed.
+- The full CI Pipeline then exposed one additional test-only compile error: `firmware_load.rs` uses `vec!` inside its `#[cfg(test)]` module, but that module imported `std::vec::Vec` without importing the `std::vec` macro. The failure is at `firmware_load.rs:168`; this is separate from the already-fixed production UEFI binary import.
+- Follow-up source change: import `std::vec` in the host-test module. No production logic changes. Fresh workspace tests and remaining workflow conclusions are still required; no full-suite pass is claimed here.

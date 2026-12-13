@@ -120,6 +120,7 @@ mod tests {
     extern crate std;
 
     use super::*;
+    use std::vec;
     use std::vec::Vec;
 
     /// In-memory sequential source with an optional failure injection.
