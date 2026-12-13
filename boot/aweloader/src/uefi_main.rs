@@ -24,6 +24,7 @@ use aweloader::boot_info::{BootInfoBuildError, BootRegions, build_boot_info};
 use aweloader::firmware_load::{
     KERNEL_IMAGE_PATH, KernelLoadError, SequentialImageSource, load_kernel_image, utf16_path,
 };
+use aweloader::exit_boot::{self, ExitBootError};
 use aweloader::handoff::{TrustConfig, secure_handoff};
 use aweloader::uefi::{
     EFI_BOOT_SERVICES_SIGNATURE, EFI_DESCRIPTOR_MAX_SIZE, EFI_DESCRIPTOR_MIN_SIZE,
@@ -46,6 +47,9 @@ pub type OutputStringFn =
     unsafe extern "efiapi" fn(*mut EfiSimpleTextOutputProtocol, *const u16) -> usize;
 pub type AllocatePoolFn = unsafe extern "efiapi" fn(u32, usize, *mut *mut u8) -> usize;
 pub type FreePoolFn = unsafe extern "efiapi" fn(*mut u8) -> usize;
+
+pub type ExitBootServicesFn =
+    unsafe extern "efiapi" fn(usize, usize, *mut u8, usize, u32) -> usize;
 
 #[repr(C)]
 pub struct EfiTableHeader {
@@ -435,6 +439,96 @@ fn load_kernel_from_firmware(services: &EfiBootServices) -> KernelFileOutcome {
     };
     unsafe { close_file(file) };
     outcome
+}
+
+/// Retry-safe ExitBootServices transaction: recapture the memory map into
+/// the loader-owned BSS buffer after loader allocations (the firmware file
+/// load allocated pool memory), validate it still covers every
+/// loader-owned range as usable memory, then call ExitBootServices. The
+/// firmware may invalidate the map under the loader; each
+/// EFI_INVALID_PARAMETER answer retries the bounded transaction.
+fn exit_boot_transaction(
+    services: &EfiBootServices,
+    required: &[(u64, u64)],
+) -> Result<(), ExitBootError> {
+    if services.get_memory_map == 0 || services.exit_boot_services == 0 {
+        return Err(ExitBootError::NoExitBootServices);
+    }
+    let get_memory_map: GetMemoryMapFn = unsafe { core::mem::transmute(services.get_memory_map) };
+    let exit_boot_services: ExitBootServicesFn =
+        unsafe { core::mem::transmute(services.exit_boot_services) };
+
+    for _ in 0..exit_boot::MAX_EXIT_BOOT_RETRIES {
+        // The transaction buffer is static loader storage, not pool
+        // memory: no allocation between capture and exit can invalidate it.
+        let buffer = unsafe { exit_boot::exit_boot_buffer_bytes() };
+        let mut map_size: usize = buffer.len();
+        let mut map_key: usize = 0;
+        let mut descriptor_size: usize = 0;
+        let mut descriptor_version: u32 = 0;
+        let status = unsafe {
+            get_memory_map(
+                &mut map_size,
+                buffer.as_mut_ptr(),
+                &mut map_key,
+                &mut descriptor_size,
+                &mut descriptor_version,
+            )
+        };
+        if status == EFI_BUFFER_TOO_SMALL {
+            // Fail closed: the fixed transaction buffer is already a
+            // generous bound, and growing at the point of no return is
+            // not possible without allocations.
+            return Err(ExitBootError::MapBufferTooSmall);
+        }
+        if status != EFI_SUCCESS {
+            return Err(ExitBootError::MapInvalid);
+        }
+        if !memory_descriptor_version_supported(descriptor_version) {
+            return Err(ExitBootError::DescriptorVersionUnsupported);
+        }
+        if map_size == 0 || map_size > buffer.len() {
+            return Err(ExitBootError::MapInvalid);
+        }
+
+        // Validate the recapture before the point of no return.
+        let captured = exit_boot::accept_recapture(
+            &buffer[..map_size],
+            descriptor_size,
+            map_key,
+            required,
+        )?;
+
+        let status = unsafe {
+            exit_boot_services(
+                captured.map_key,
+                map_size,
+                buffer.as_mut_ptr(),
+                descriptor_size,
+                descriptor_version,
+            )
+        };
+        if status == EFI_SUCCESS {
+            return Ok(());
+        }
+        if status == EFI_INVALID_PARAMETER {
+            // The map was invalidated under the loader; recapture and retry.
+            continue;
+        }
+        return Err(ExitBootError::ExitBootServicesFailed);
+    }
+    Err(ExitBootError::RetryExhausted)
+}
+
+/// Halt the CPU with interrupts disabled. Used after a successful
+/// ExitBootServices, where firmware services no longer exist and the
+/// kernel-entry transfer is the next milestone.
+fn halt_after_exit_boot_services() -> ! {
+    loop {
+        unsafe {
+            core::arch::asm!("cli; hlt", options(nomem, nostack));
+        }
+    }
 }
 
 fn install_uefi_allocator(services: &EfiBootServices) -> bool {
@@ -884,12 +978,36 @@ pub unsafe extern "efiapi" fn efi_main(
                     image.len(),
                     "\n",
                 );
-                debugcon_write("AWEOS:UEFI:BOOT_BLOCKED:EXIT_BOOT_SERVICES_NOT_IMPLEMENTED\n");
-                let _ = output_ascii(
-                    table,
-                    "AWEOS: kernel verified; ExitBootServices not implemented yet.\r\n",
-                );
-                return EFI_UNSUPPORTED;
+
+                // Loader-owned ranges that must still be usable memory in
+                // the final map: the boot state and the loaded kernel
+                // image bytes.
+                let mut required: Vec<(u64, u64)> = vec![(state_base, state_len)];
+                if !image.is_empty() {
+                    required.push((image.as_ptr() as usize as u64, image.len() as u64));
+                }
+
+                match exit_boot_transaction(boot_services, &required) {
+                    Ok(()) => {
+                        debugcon_write("AWEOS:UEFI:EBS:DONE\n");
+                        debugcon_write("AWEOS:UEFI:EBS:KERNEL_ENTRY_PENDING\n");
+                        let _ = output_ascii(
+                            table,
+                            "AWEOS: boot services exited; kernel entry pending.\r\n",
+                        );
+                        halt_after_exit_boot_services();
+                    }
+                    Err(error) => {
+                        debugcon_write("AWEOS:UEFI:EBS:FAILED:");
+                        debugcon_write(error.reason());
+                        debugcon_write("\n");
+                        let _ = output_ascii(
+                            table,
+                            "AWEOS: ExitBootServices transaction failed; boot stopped.\r\n",
+                        );
+                        return EFI_UNSUPPORTED;
+                    }
+                }
             }
             Err(_) => {
                 debugcon_write("AWEOS:UEFI:KERNEL:VERIFY:REJECTED\n");
