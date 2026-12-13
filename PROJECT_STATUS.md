@@ -88,7 +88,7 @@ That branch is the recovery point for the previous repository state and should n
 
 Prioritize the next missing end-to-end boundary and use exact-main CI evidence:
 
-1. Validate the Run 51 compiler/format fixes on the new `main` commit. Treat any still-failing Actions job as a blocker until its logs identify and verify a correction.
+1. Validate the Run 51 compiler/format/test fixes and the corrected UEFI Simple File System GUID on exact `main`; require OVMF to report `KERNEL:FILE_NOT_FOUND` or `KERNEL:LOADED`, never `KERNEL:LOAD_FAILED`.
 2. Make the image pipeline emit a reproducible, correctly signed `EFI/AWEOS/KERNEL.EWI` artifact. Use test-only signing material in CI; never silently provision a production trust root.
 3. Implement the retry-safe UEFI `ExitBootServices` transaction: finish firmware allocations first, recapture the memory map immediately before exit, retry on stale map keys, and preserve the validated BootInfo/reservation invariants.
 4. Define and test the final kernel image placement, entry ABI, stack, page-table and memory-map ownership contract before transferring control from UEFI to CellKernel.

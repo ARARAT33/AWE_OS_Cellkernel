@@ -2331,3 +2331,10 @@ Next: inspect the current direct-GPT OVMF run and its uploaded debug/serial/host
 - The `std::vec` import removed the test-module compile error. Exact-main CI then compiled the full workspace and ran the `aweloader` library tests: **75 passed, 1 failed**.
 - The single failure was a malformed test fixture, not a production parser failure. The supposed embedded-NUL byte string used `\\0` (a literal backslash followed by the character `0`), so `utf16_path` correctly accepted it. The fixture now contains an actual Rust NUL escape (`\0`) and exercises the intended rejection path.
 - This is a test-only correction; `utf16_path` production behavior is unchanged. Fresh exact-head CI is required to confirm the corrected test and all downstream workflows.
+
+
+### Run 51 OVMF protocol lookup diagnosis — 2026-12-13
+
+- The exact-head OVMF job on `ec4e900e9372e60924c0530bb040e9dd9d3a5658` passed UEFI entry, allocator, memory-map, BootInfo, trust-gate and ISO boot assertions. However, its debug log emitted `AWEOS:UEFI:KERNEL:LOAD_FAILED:LOCATE_QUERY_FAILED` twice. The existing workflow did not assert the kernel-file lookup outcome, so that smoke pass did not validate Simple File System discovery.
+- Source inspection found the `EFI_SIMPLE_FILE_SYSTEM_PROTOCOL_GUID` Data1 field was mistyped as `0x0964_e5b2`; the UEFI-defined value is `0x964e_5b22`. Corrected the GUID and strengthened the OVMF gate to require either the expected `FILE_NOT_FOUND` result (the CI ESP intentionally has no signed kernel file yet) or a nonempty `LOADED` result, while explicitly rejecting every `KERNEL:LOAD_FAILED` marker.
+- This validates only protocol discovery and file-open outcome. It does not prove a signed kernel file is present, verified, relocated or entered. Fresh OVMF execution on the exact follow-up commit is required.
