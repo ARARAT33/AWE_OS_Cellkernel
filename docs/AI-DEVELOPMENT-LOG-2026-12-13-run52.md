@@ -52,3 +52,10 @@ Run 50/51 documented next priority. Before this run, the verified-kernel path st
    verified path (and therefore the new ExitBootServices transaction) can be exercised in OVMF.
 3. Kernel-entry transfer after ExitBootServices: fixed entry contract, BootInfo pointer
    passing, and the first kernel-owned serial marker post-EBS.
+
+## Correction during this run
+
+- The initial Run 52 commit (b8d171ad) accidentally pushed a placeholder body for
+  `exit_boot.rs`; commit c581da92 replaced it with the full module in a follow-up additive
+  commit on main (no history rewrite). Verified on main: the module carries the full
+  implementation and its 14 unit tests, and `uefi_main.rs` wires the transaction.
