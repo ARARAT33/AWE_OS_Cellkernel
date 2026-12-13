@@ -2,7 +2,7 @@
 
 **Project track:** AWE development project #2  
 **Status:** Active development / preserved for continued work  
-**Date:** 2026-12-03  
+**Date:** 2026-12-13  
 **Primary branch:** `main`  
 **Preserved snapshot:** `archive/pre-restructure-2026-08-27`
 
@@ -84,19 +84,19 @@ Before the documentation/project-state restructuring on 2026-08-27, the `main` t
 
 That branch is the recovery point for the previous repository state and should not be deleted while the new development direction is being established.
 
-## Next development cycle
+## Next development cycle (updated 2026-12-13)
 
-Prioritize the next missing runtime boundary, not additional feature labels:
+Prioritize the next missing end-to-end boundary and use exact-main CI evidence:
 
-1. Run 19 (2026-11-25) added the no-allocation boot direct-map gate (`kernel/src/memory/boot_direct_map.rs`, `KernelBootStatus::DirectMapWindowExceeded`) and the `kernel-selftest` QEMU kernel-half root probe (`boot_kernel_root_probe`). Still open: pre-activation validation of the full built root, the CR3-switch/TLB-invalidation contract with isolation tests, process-root integration, and the TableArena production lifetime.
-2. Keep the current `TableArena` as a bounded self-test resource. Define a permanent, QEMU-proven direct-map window and allocator lifetime before retaining a production table-frame pool.
-3. Resolve the lower-half bootstrap identity-map conflict with user mappings by defining the kernel's permanent higher-half mapping strategy.
-4. Build each process root with supervisor-only kernel mappings preserved; define root/table ownership and teardown before activating a process address space.
-5. The fail-closed CR3/TLB precondition contract is merged on `main` through PR #92 (Run 23; 16/16 checks passed on its exact validated head). The combined CPUID candidate adds live MAXPHYADDR discovery and sample-root validation, but its exact-head CI is pending. Do not activate CR3 until a QEMU-proven higher-half image maps the instruction stream, stack, IDT/IST, data and serial path, and per-process root ownership/teardown is defined.
-6. Connect checked user-copy to a verified physical-access backend and test mapped/unmapped, read-only, cross-page and fault cases in QEMU.
-7. Implement actual VirtIO block request/completion, read-after-write, flush and power-loss recovery tests.
-8. Connect the network contracts to a real NIC/UDP transport and test two independent nodes, reconnect and partition behavior.
-9. Add real ARM64 and RISC-V builds and runtime tests before claiming those ports.
+1. Validate the Run 51 compiler/format fixes on the new `main` commit. Treat any still-failing Actions job as a blocker until its logs identify and verify a correction.
+2. Make the image pipeline emit a reproducible, correctly signed `EFI/AWEOS/KERNEL.EWI` artifact. Use test-only signing material in CI; never silently provision a production trust root.
+3. Implement the retry-safe UEFI `ExitBootServices` transaction: finish firmware allocations first, recapture the memory map immediately before exit, retry on stale map keys, and preserve the validated BootInfo/reservation invariants.
+4. Define and test the final kernel image placement, entry ABI, stack, page-table and memory-map ownership contract before transferring control from UEFI to CellKernel.
+5. Keep process isolation gated on live frame-backed page tables, CR3/TLB activation, user entry, checked user-copy and QEMU isolation tests.
+6. Turn VirtIO discovery into real block request/completion, flush, read-after-write and crash/power-loss recovery tests; do not equate PCI visibility with storage readiness.
+7. Connect networking contracts to a real NIC-backed transport and validate two-node authentication, reconnect and partition recovery.
+8. Continue AWOSA, AYUI, package, installer and recovery work as integrated vertical slices with actual kernel/service APIs; keep AWENET optional.
+9. Maintain separate evidence for implemented, compiled, unit-tested, emulator-booted, physical-hardware-tested and production-ready states.
 
 ## Long-term objective
 

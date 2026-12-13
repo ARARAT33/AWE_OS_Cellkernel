@@ -228,7 +228,11 @@ mod tests {
     #[test]
     fn utf16_path_conversion_is_bounded_and_exact() {
         let path = utf16_path(KERNEL_IMAGE_PATH).expect("reserved path must convert");
-        let expected: Vec<u16> = KERNEL_IMAGE_PATH.iter().map(|&b| u16::from(b)).chain([0]).collect();
+        let expected: Vec<u16> = KERNEL_IMAGE_PATH
+            .iter()
+            .map(|&b| u16::from(b))
+            .chain([0])
+            .collect();
         assert_eq!(path, expected);
 
         assert_eq!(utf16_path(&[]), Err(KernelLoadError::PathTooLong));

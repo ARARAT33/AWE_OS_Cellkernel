@@ -12,6 +12,7 @@
 
 extern crate alloc;
 
+use alloc::vec;
 use alloc::vec::Vec;
 
 use core::alloc::{GlobalAlloc, Layout};
@@ -21,7 +22,7 @@ use core::sync::atomic::{AtomicUsize, Ordering};
 use awe_boot_protocol::{Architecture, BootInfo};
 use aweloader::boot_info::{BootInfoBuildError, BootRegions, build_boot_info};
 use aweloader::firmware_load::{
-    KernelLoadError, SequentialImageSource, load_kernel_image, utf16_path, KERNEL_IMAGE_PATH,
+    KERNEL_IMAGE_PATH, KernelLoadError, SequentialImageSource, load_kernel_image, utf16_path,
 };
 use aweloader::handoff::{TrustConfig, secure_handoff};
 use aweloader::uefi::{
@@ -216,7 +217,6 @@ unsafe fn table_header_is_valid(
     validate_efi_table_header(bytes, expected_signature, minimum_size)
 }
 
-
 #[repr(C)]
 pub struct EfiGuid {
     pub data1: u32,
@@ -237,19 +237,11 @@ const EFI_FILE_MODE_READ: u64 = 0x0000_0000_0000_0001;
 const EFI_FILE_NOT_FOUND: usize = EFI_ERROR_BIT | 14;
 const MAX_FILE_SYSTEM_HANDLES: usize = 64;
 
-pub type LocateHandleFn = unsafe extern "efiapi" fn(
-    usize,
-    *const EfiGuid,
-    *const u8,
-    *mut usize,
-    *mut usize,
-) -> usize;
-pub type HandleProtocolFn =
-    unsafe extern "efiapi" fn(usize, *const EfiGuid, *mut *mut u8) -> usize;
-pub type OpenVolumeFn = unsafe extern "efiapi" fn(
-    *mut EfiSimpleFileSystemProtocol,
-    *mut *mut EfiFileProtocol,
-) -> usize;
+pub type LocateHandleFn =
+    unsafe extern "efiapi" fn(usize, *const EfiGuid, *const u8, *mut usize, *mut usize) -> usize;
+pub type HandleProtocolFn = unsafe extern "efiapi" fn(usize, *const EfiGuid, *mut *mut u8) -> usize;
+pub type OpenVolumeFn =
+    unsafe extern "efiapi" fn(*mut EfiSimpleFileSystemProtocol, *mut *mut EfiFileProtocol) -> usize;
 pub type FileOpenFn = unsafe extern "efiapi" fn(
     *mut EfiFileProtocol,
     *mut *mut EfiFileProtocol,
@@ -257,8 +249,7 @@ pub type FileOpenFn = unsafe extern "efiapi" fn(
     u64,
     u64,
 ) -> usize;
-pub type FileReadFn =
-    unsafe extern "efiapi" fn(*mut EfiFileProtocol, *mut usize, *mut u8) -> usize;
+pub type FileReadFn = unsafe extern "efiapi" fn(*mut EfiFileProtocol, *mut usize, *mut u8) -> usize;
 pub type FileCloseFn = unsafe extern "efiapi" fn(*mut EfiFileProtocol) -> usize;
 
 #[repr(C)]
@@ -429,7 +420,11 @@ fn load_kernel_from_firmware(services: &EfiBootServices) -> KernelFileOutcome {
         Err("FILE_NOT_FOUND") => return KernelFileOutcome::NotFound,
         Err(reason) => return KernelFileOutcome::LoadFailed(reason),
     };
-    let mut source = FirmwareFileSource { file, read, eof: false };
+    let mut source = FirmwareFileSource {
+        file,
+        read,
+        eof: false,
+    };
     let outcome = match load_kernel_image(&mut source) {
         Ok(bytes) => KernelFileOutcome::Loaded(bytes),
         Err(KernelLoadError::ReadFailed) => KernelFileOutcome::LoadFailed("FILE_READ_FAILED"),

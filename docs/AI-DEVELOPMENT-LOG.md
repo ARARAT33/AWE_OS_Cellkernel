@@ -2272,3 +2272,48 @@ Next: inspect the current direct-GPT OVMF run and its uploaded debug/serial/host
 - PR #106 remains open, mergeable and unmerged. The P1 empty-map review finding was fixed and its thread resolved. Main remains unchanged at b52d807076dbd034509d3167e1691045f6687326.
 - Full exact-head evidence and the broader architecture audit: docs/AI-DEVELOPMENT-LOG-2026-12-12-run49.md.
 - Next: keep the PR open for review; improve the reservation-size marker, then work on signed UEFI kernel loading and retry-safe ExitBootServices. Continue to gate process isolation, durable storage, NIC-backed CellNet, AWOSA execution, AYUI hardware integration and non-x86 ports on real runtime evidence.
+
+
+---
+
+## 2026-12-13 — Run 51: restore the main-head UEFI loader build and formatting gates
+
+### Baseline and repository audit
+
+- Audited the current `main` head before writing: `0b3f343b7611a8904609f53bb2be3a2d1d06342c` (Run 50, 2026-12-12). The repository tree contains 505 entries (354 source/documentation files across boot, kernel, services, apps, tools and tests); the Cargo workspace has 30 members.
+- Confirmed `main` is the default branch and writable. The repository has 82 branches, but this run used only `main`; no branch was created, checked out, deleted or pushed. Existing open PRs #55 and #64 were left untouched; no PR was created.
+- Read the Run 50 log, project status, product-readiness gates, architecture, workspace manifests, UEFI image workflow and current boot-image pipeline.
+- Latest main-head push run set (commit `0b3f343`): AOSIN installers passed; Cloud Security, Multi-Architecture Images, Bootable Image Pipeline, CI Pipeline, VirtIO Runtime and Quality Gate failed. The scheduled safe-branch audit passed.
+
+### Verified failure causes
+
+- GitHub Actions logs show a common `cargo fmt --all -- --check` failure in `boot/aweloader/src/firmware_load.rs` and `boot/aweloader/src/uefi_main.rs` (import ordering, type-alias wrapping, an extra blank line and a multiline struct literal).
+- The UEFI-target build also fails with `cannot find macro vec in this scope` at `uefi_main.rs:363`; the `no_std` binary imports `Vec` but not the `alloc::vec` macro.
+- These are the observed causes in the failed jobs; no unrelated workflow failure was inferred.
+
+### Changes committed to main
+
+- `boot/aweloader/src/firmware_load.rs`: applied the exact rustfmt line wrapping reported by Actions; no runtime logic changed.
+- `boot/aweloader/src/uefi_main.rs`: imported `alloc::vec` for the existing bounded EFI-handle vector, and applied the exact rustfmt changes reported by Actions; no boot policy or trust behavior changed.
+- `PROJECT_STATUS.md`: refreshed the date and replaced the stale next-cycle list with current UEFI and product-runtime priorities.
+- `PRODUCT_READINESS.md`: recorded the current UEFI file-load/secure-handoff stage and explicitly retained the unchecked boot gate.
+- This log records the exact baseline, failures, edits and outstanding validation.
+
+### Acceptance criteria and validation state
+
+- Acceptance: `cargo fmt --all -- --check` passes; workspace check/tests and UEFI-target check/Clippy pass; Bootable Image Pipeline reaches its OVMF assertions; Quality, Cloud Security, VirtIO and Multi-Architecture workflows complete successfully on the exact new main commit.
+- The automation container has no `cargo`, `rustfmt` or QEMU executable. No local Rust build, test or emulator result is claimed. The source edits are limited to compiler-required macro scope and formatting changes confirmed by the failing Actions logs; fresh GitHub Actions results are required before marking them validated.
+- No physical-hardware test was run.
+
+### Remaining limitations
+
+- The trust store is still intentionally empty, so UEFI refuses to boot a kernel. The image pipeline does not yet produce `EFI/AWEOS/KERNEL.EWI`; therefore the file-loading path may report FILE_NOT_FOUND in OVMF.
+- `ExitBootServices`, final memory-map recapture/retry, kernel relocation/entry transfer and a verified production trust-root provisioning process remain unimplemented.
+- This run does not establish Ring 3/process isolation, durable block I/O/filesystem recovery, NIC-backed CellNet, a complete AWOSA userspace runtime, AYUI hardware integration, or ARM64/RISC-V runtime support.
+
+### Next priorities
+
+1. Inspect every fresh workflow run on this exact main commit and fix only failures proven by logs.
+2. Produce a reproducible signed `KERNEL.EWI` artifact and a test-only trust-root path without weakening production fail-closed behavior.
+3. Implement retry-safe `ExitBootServices` with immediate memory-map recapture after all firmware allocations, then validate the handoff under OVMF.
+4. Keep process isolation, durable storage, NIC transport, native userspace and installer/recovery gates separate until each has end-to-end evidence.
