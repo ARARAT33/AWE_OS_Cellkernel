@@ -2338,3 +2338,27 @@ Next: inspect the current direct-GPT OVMF run and its uploaded debug/serial/host
 - The exact-head OVMF job on `ec4e900e9372e60924c0530bb040e9dd9d3a5658` passed UEFI entry, allocator, memory-map, BootInfo, trust-gate and ISO boot assertions. However, its debug log emitted `AWEOS:UEFI:KERNEL:LOAD_FAILED:LOCATE_QUERY_FAILED` twice. The existing workflow did not assert the kernel-file lookup outcome, so that smoke pass did not validate Simple File System discovery.
 - Source inspection found the `EFI_SIMPLE_FILE_SYSTEM_PROTOCOL_GUID` Data1 field was mistyped as `0x0964_e5b2`; the UEFI-defined value is `0x964e_5b22`. Corrected the GUID and strengthened the OVMF gate to require either the expected `FILE_NOT_FOUND` result (the CI ESP intentionally has no signed kernel file yet) or a nonempty `LOADED` result, while explicitly rejecting every `KERNEL:LOAD_FAILED` marker.
 - This validates only protocol discovery and file-open outcome. It does not prove a signed kernel file is present, verified, relocated or entered. Fresh OVMF execution on the exact follow-up commit is required.
+
+
+### Run 51 exact-main validation closure — 2026-12-13
+
+- Final code head validated: `651252ffc53ba9abe7e6d9f998df77e9414ca1ab`. All seven substantive push workflows passed on this exact head: CI Pipeline, Quality Gate, Cloud Security Gate, Multi-Architecture Images, AOSIN Cross-Platform Installers, VirtIO Runtime and Bootable Image Pipeline.
+- Quality Gate: **772 passed / 0 failed across 59 test-result suites**. Workspace formatting, workspace check, workspace tests, product-core evidence, workspace Clippy, UEFI-target check and UEFI-target Clippy all passed. The `aweloader` library reported 76 passed / 0 failed.
+- CI Pipeline passed workspace compilation, workspace tests, formatting, image generation and artifact verification. Cloud Security and Multi-Architecture workflows passed. All four Linux/Windows GUI/CLI AOSIN installer build jobs passed.
+- Bootable Image Pipeline passed: x86_64 kernel/Multiboot2 validation, UEFI PE build, FAT16 ESP validation, OVMF smoke, GRUB ISO QEMU smoke and exception-injection self-test. OVMF emitted ENTRY:PASS, ALLOCATOR:PASS, MEMMAP:PASS (114 descriptors), BOOTINFO:PASS (114 regions), `KERNEL:FILE_NOT_FOUND`, then the expected `BOOT_BLOCKED:TRUST_ROOT_NOT_CONFIGURED`. The stronger gate now proves Simple File System protocol discovery and a real file-open outcome; the missing kernel file is expected because the image pipeline does not yet package `KERNEL.EWI`. The QEMU diagnostic process ended at its configured 20-second timeout after all required markers were observed; the job passed.
+- VirtIO Runtime passed QEMU PCI-device exposure and boot with a VirtIO block device; the kernel reached RUNNING and reported its existing three-kernel-thread scheduler. This is not proof of block request/completion, read-after-write, flush or durable filesystem persistence.
+- Multi-Architecture Images passed, but the current image workflow still builds x86_64 BIOS/UEFI artifacts only. It does not validate ARM64 or RISC-V. No physical-hardware test was run.
+
+### Run 51 final status
+
+- The original CI blockers were corrected: production UEFI `alloc::vec` import, host-test `std::vec` import, rustfmt drift and the malformed embedded-NUL test fixture.
+- OVMF then exposed the incorrect Simple File System protocol GUID. Correcting Data1 from `0x0964_e5b2` to `0x964e_5b22` changed the runtime marker from `KERNEL:LOAD_FAILED:LOCATE_QUERY_FAILED` to `KERNEL:FILE_NOT_FOUND`; the new CI assertion prevents this discovery failure from being silently accepted again.
+- Four direct-to-main commits were made, with no non-main branch, PR, force push, history rewrite or deletion: `944d7e8`, `27d4bd0`, `ec4e900`, `651252f`. Existing PRs were left untouched.
+- Current main is CI-green for all seven substantive workflow families. This is validation of the current build/test/UEFI-loader milestone, not a production-ready OS release.
+
+### Next engineering objective
+
+1. Make the image pipeline produce a reproducible signed `EFI/AWEOS/KERNEL.EWI` and add a test-only trust-root fixture that never weakens the production fail-closed trust policy.
+2. Implement the retry-safe `ExitBootServices` transaction with final memory-map recapture, stale-key retry, complete loader/kernel reservations and no firmware-service use after successful exit.
+3. Define and validate kernel image placement, relocation, entry ABI, stack, page-table and BootInfo ownership before control transfer.
+4. Continue process isolation, durable VirtIO storage, NIC-backed CellNet, AWOSA userspace, AYUI desktop and installer/recovery integration as separate end-to-end gates.

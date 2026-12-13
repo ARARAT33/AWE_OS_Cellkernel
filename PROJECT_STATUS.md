@@ -84,11 +84,19 @@ Before the documentation/project-state restructuring on 2026-08-27, the `main` t
 
 That branch is the recovery point for the previous repository state and should not be deleted while the new development direction is being established.
 
+## Exact-main validation snapshot (2026-12-13)
+
+- Validated code head: `651252ffc53ba9abe7e6d9f998df77e9414ca1ab`.
+- All seven substantive workflow families passed: CI Pipeline, Quality Gate, Cloud Security, Multi-Architecture Images, AOSIN installers, VirtIO Runtime and Bootable Image Pipeline.
+- Quality Gate: 772 passed / 0 failed across 59 suites; workspace format/check/tests/Clippy, product-core evidence and UEFI-target check/Clippy passed.
+- OVMF proves UEFI entry, allocator, memory-map and BootInfo setup, Simple File System lookup and the expected missing-kernel-file outcome. It then correctly refuses boot because the production trust root is empty.
+- The image pipeline still does not package a signed `KERNEL.EWI`; `ExitBootServices` and the final kernel transfer remain absent. VirtIO QEMU evidence is device exposure plus kernel boot, not durable block I/O. Multi-Architecture Images still emits x86_64 BIOS/UEFI only. No physical hardware was tested.
+
 ## Next development cycle (updated 2026-12-13)
 
 Prioritize the next missing end-to-end boundary and use exact-main CI evidence:
 
-1. Validate the Run 51 compiler/format/test fixes and the corrected UEFI Simple File System GUID on exact `main`; require OVMF to report `KERNEL:FILE_NOT_FOUND` or `KERNEL:LOADED`, never `KERNEL:LOAD_FAILED`.
+1. Run 51 validation is closed on exact main head `651252f`: all seven substantive workflow families passed, including the strengthened OVMF Simple File System lookup gate. Keep the same evidence boundaries; do not equate this with a complete OS boot.
 2. Make the image pipeline emit a reproducible, correctly signed `EFI/AWEOS/KERNEL.EWI` artifact. Use test-only signing material in CI; never silently provision a production trust root.
 3. Implement the retry-safe UEFI `ExitBootServices` transaction: finish firmware allocations first, recapture the memory map immediately before exit, retry on stale map keys, and preserve the validated BootInfo/reservation invariants.
 4. Define and test the final kernel image placement, entry ABI, stack, page-table and memory-map ownership contract before transferring control from UEFI to CellKernel.
