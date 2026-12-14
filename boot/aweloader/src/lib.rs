@@ -1,6 +1,7 @@
 #![no_std]
 
 pub mod boot_info;
+pub mod exit_boot;
 pub mod firmware_load;
 pub mod handoff;
 pub mod security;

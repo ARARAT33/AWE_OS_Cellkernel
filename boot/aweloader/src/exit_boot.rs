@@ -1,5 +1,3 @@
-#![no_std]
-
 //! Retry-safe ExitBootServices transaction support for the AWEOS UEFI boot path.
 //!
 //! ExitBootServices is the point of no return of the boot: afterwards the
@@ -24,7 +22,8 @@ use core::cell::UnsafeCell;
 use awe_boot_protocol::MEMORY_REGION_USABLE;
 
 use crate::uefi::{
-    EFI_DESCRIPTOR_MAX_SIZE, EFI_DESCRIPTOR_MIN_SIZE, NormalizedMemoryMap, normalize_memory_map,
+    EFI_DESCRIPTOR_MAX_SIZE, EFI_DESCRIPTOR_MIN_SIZE, EFI_LOADER_CODE, EFI_LOADER_DATA,
+    NormalizedMemoryMap, normalize_memory_map, parse_memory_map,
 };
 
 /// Upper bound on the post-loader memory-map buffer used for the
@@ -51,8 +50,10 @@ pub enum ExitBootError {
     MapBufferTooSmall,
     /// The recaptured map failed normalization or bounds validation.
     MapInvalid,
-    /// The recaptured map no longer covers a loader-owned range as usable.
+    /// The recaptured map no longer covers a loader-owned code/data range.
     CoverageLost,
+    /// The final memory map could not be converted into a valid BootInfo.
+    BootInfoRejected,
     /// The firmware reports an unsupported descriptor ABI version.
     DescriptorVersionUnsupported,
     /// ExitBootServices itself failed with a non-retryable status.
@@ -70,6 +71,7 @@ impl ExitBootError {
             ExitBootError::MapBufferTooSmall => "MAP_BUFFER_TOO_SMALL",
             ExitBootError::MapInvalid => "MAP_INVALID",
             ExitBootError::CoverageLost => "COVERAGE_LOST",
+            ExitBootError::BootInfoRejected => "BOOTINFO_REJECTED",
             ExitBootError::DescriptorVersionUnsupported => "DESCRIPTOR_VERSION",
             ExitBootError::ExitBootServicesFailed => "EBS_STATUS",
             ExitBootError::RetryExhausted => "RETRY_EXHAUSTED",
@@ -78,7 +80,7 @@ impl ExitBootError {
 }
 
 /// A validated post-loader memory-map capture with its firmware map key.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ExitBootMap {
     /// The normalized, validated snapshot of the final firmware map.
     pub map: NormalizedMemoryMap,
@@ -108,6 +110,15 @@ static EXIT_BOOT_BUFFER: ExitBootBufferCell =
 pub unsafe fn exit_boot_buffer_bytes() -> &'static mut [u8] {
     let pointer = EXIT_BOOT_BUFFER.0.get().cast::<u8>();
     unsafe { core::slice::from_raw_parts_mut(pointer, EXIT_BOOT_MAP_BYTES) }
+}
+
+/// Physical/virtual address and byte length of the loader-owned transaction
+/// buffer. This exposes no reference, so callers can include the range in
+/// the final BootInfo reservation list without creating an alias to the
+/// mutable transaction slice.
+pub fn exit_boot_buffer_range() -> (u64, u64) {
+    let pointer = EXIT_BOOT_BUFFER.0.get().cast::<u8>();
+    (pointer as usize as u64, EXIT_BOOT_MAP_BYTES as u64)
 }
 
 /// True when a firmware-reported descriptor stride is within the accepted
@@ -150,12 +161,69 @@ fn range_covered(map: &NormalizedMemoryMap, base: u64, length: u64) -> bool {
     true
 }
 
+/// Check that a required loader-owned range is covered only by EFI loader
+/// code/data descriptors. These descriptors are intentionally normalized as
+/// RESERVED in BootInfo; they are not conventional memory and must not be
+/// rejected merely because they are unavailable to the kernel allocator.
+fn loader_range_covered(
+    bytes: &[u8],
+    descriptor_size: usize,
+    base: u64,
+    length: u64,
+) -> bool {
+    if length == 0 {
+        return true;
+    }
+    let Some(end) = base.checked_add(length) else {
+        return false;
+    };
+    let Ok(descriptors) = parse_memory_map(bytes, descriptor_size) else {
+        return false;
+    };
+
+    let mut cursor = base;
+    for descriptor in descriptors {
+        if descriptor.number_of_pages == 0 {
+            continue;
+        }
+        let Some(region_length) = descriptor.number_of_pages.checked_mul(4096) else {
+            return false;
+        };
+        let Some(region_end) = descriptor.physical_start.checked_add(region_length) else {
+            return false;
+        };
+        if region_end <= cursor {
+            continue;
+        }
+        if descriptor.physical_start > cursor
+            || !matches!(descriptor.typ, EFI_LOADER_CODE | EFI_LOADER_DATA)
+        {
+            return false;
+        }
+        cursor = region_end.min(end);
+        if cursor == end {
+            return true;
+        }
+    }
+    false
+}
+
+fn loader_ranges_covered(
+    bytes: &[u8],
+    descriptor_size: usize,
+    required: &[(u64, u64)],
+) -> bool {
+    required
+        .iter()
+        .all(|&(base, length)| loader_range_covered(bytes, descriptor_size, base, length))
+}
+
 /// Validate a post-loader memory-map recapture before ExitBootServices.
 ///
 /// Fails closed on an invalid descriptor stride, a map that fails
-/// normalization, or a map that no longer covers a required loader-owned
-/// range as usable memory. On success the map key is carried to the
-/// caller for the ExitBootServices call itself.
+/// normalization, or a required loader-owned range that is not fully covered
+/// by EFI_LOADER_CODE / EFI_LOADER_DATA descriptors. On success the map key
+/// and normalized final snapshot are carried to the caller.
 pub fn accept_recapture(
     bytes: &[u8],
     descriptor_size: usize,
@@ -166,7 +234,7 @@ pub fn accept_recapture(
         return Err(ExitBootError::DescriptorSizeInvalid);
     }
     let map = normalize_memory_map(bytes, descriptor_size).map_err(|_| ExitBootError::MapInvalid)?;
-    if !coverage_ok(&map, required) {
+    if !loader_ranges_covered(bytes, descriptor_size, required) {
         return Err(ExitBootError::CoverageLost);
     }
     Ok(ExitBootMap { map, map_key })
@@ -183,7 +251,11 @@ mod tests {
     extern crate std;
 
     use super::*;
-    use crate::uefi::{EFI_CONVENTIONAL_MEMORY, UefiMemoryDescriptor};
+    use crate::uefi::{
+        EFI_CONVENTIONAL_MEMORY, EFI_LOADER_CODE, EFI_LOADER_DATA, EFI_MEMORY_MAPPED_IO,
+        UefiMemoryDescriptor,
+    };
+    use std::vec;
     use std::vec::Vec;
 
     const STRIDE: usize = core::mem::size_of::<UefiMemoryDescriptor>();
@@ -270,9 +342,55 @@ mod tests {
     fn accept_recapture_succeeds_and_carries_key() {
         let (bytes, _) = usable_map();
         let captured =
-            accept_recapture(&bytes, STRIDE, 0xA11CE, &[(0x0000_1000, 0x1000)]).expect("recapture");
+            accept_recapture(&bytes, STRIDE, 0xA11CE, &[(0x0002_0000, 0x1000)])
+                .expect("loader-data range must remain covered");
         assert_eq!(captured.map_key, 0xA11CE);
         assert!(captured.map.usable_region_count() >= 1);
+    }
+
+    #[test]
+    fn accept_recapture_accepts_adjacent_loader_code_and_data() {
+        let descriptors = [
+            descriptor(EFI_LOADER_CODE, 0x0000_1000, 1),
+            descriptor(EFI_LOADER_DATA, 0x0000_2000, 1),
+        ];
+        let bytes = map_bytes(&descriptors, STRIDE);
+        let captured = accept_recapture(&bytes, STRIDE, 7, &[(0x1800, 0x1000)])
+            .expect("adjacent loader descriptors cover the range");
+        assert_eq!(captured.map_key, 7);
+    }
+
+    #[test]
+    fn accept_recapture_rejects_conventional_memory_as_loader_owned() {
+        let descriptors = [descriptor(EFI_CONVENTIONAL_MEMORY, 0x1000, 1)];
+        let bytes = map_bytes(&descriptors, STRIDE);
+        assert_eq!(
+            accept_recapture(&bytes, STRIDE, 1, &[(0x1000, 0x1000)]),
+            Err(ExitBootError::CoverageLost)
+        );
+    }
+
+    #[test]
+    fn accept_recapture_rejects_mmio_as_loader_owned() {
+        let descriptors = [descriptor(EFI_MEMORY_MAPPED_IO, 0x1000, 1)];
+        let bytes = map_bytes(&descriptors, STRIDE);
+        assert_eq!(
+            accept_recapture(&bytes, STRIDE, 1, &[(0x1000, 0x1000)]),
+            Err(ExitBootError::CoverageLost)
+        );
+    }
+
+    #[test]
+    fn accept_recapture_rejects_loader_range_with_a_gap() {
+        let descriptors = [
+            descriptor(EFI_LOADER_CODE, 0x1000, 1),
+            descriptor(EFI_LOADER_DATA, 0x3000, 1),
+        ];
+        let bytes = map_bytes(&descriptors, STRIDE);
+        assert_eq!(
+            accept_recapture(&bytes, STRIDE, 1, &[(0x1800, 0x2000)]),
+            Err(ExitBootError::CoverageLost)
+        );
     }
 
     #[test]
@@ -344,6 +462,7 @@ mod tests {
     #[test]
     fn error_reasons_are_stable() {
         assert_eq!(ExitBootError::CoverageLost.reason(), "COVERAGE_LOST");
+        assert_eq!(ExitBootError::BootInfoRejected.reason(), "BOOTINFO_REJECTED");
         assert_eq!(ExitBootError::RetryExhausted.reason(), "RETRY_EXHAUSTED");
     }
 

@@ -20,15 +20,15 @@ use core::panic::PanicInfo;
 use core::sync::atomic::{AtomicUsize, Ordering};
 
 use awe_boot_protocol::{Architecture, BootInfo};
-use aweloader::boot_info::{BootInfoBuildError, BootRegions, build_boot_info};
+use aweloader::boot_info::{BootRegions, build_boot_info_with_reservations};
+use aweloader::exit_boot::{self, ExitBootError};
 use aweloader::firmware_load::{
     KERNEL_IMAGE_PATH, KernelLoadError, SequentialImageSource, load_kernel_image, utf16_path,
 };
-use aweloader::exit_boot::{self, ExitBootError};
 use aweloader::handoff::{TrustConfig, secure_handoff};
 use aweloader::uefi::{
     EFI_BOOT_SERVICES_SIGNATURE, EFI_DESCRIPTOR_MAX_SIZE, EFI_DESCRIPTOR_MIN_SIZE,
-    EFI_MAX_TABLE_SIZE, EFI_SYSTEM_TABLE_SIGNATURE, NormalizedMemoryMap,
+    EFI_LOADER_DATA, EFI_MAX_TABLE_SIZE, EFI_SYSTEM_TABLE_SIGNATURE, NormalizedMemoryMap,
     memory_descriptor_version_supported, normalize_memory_map, validate_efi_table_header,
 };
 const EFI_ERROR_BIT: usize = 1usize << (usize::BITS - 1);
@@ -37,7 +37,6 @@ const EFI_UNSUPPORTED: usize = EFI_ERROR_BIT | 3;
 const EFI_OUT_OF_RESOURCES: usize = EFI_ERROR_BIT | 9;
 const EFI_SECURITY_VIOLATION: usize = EFI_ERROR_BIT | 26;
 const EFI_SUCCESS: usize = 0;
-const EFI_LOADER_DATA: u32 = 2;
 const EFI_BUFFER_TOO_SMALL: usize = EFI_ERROR_BIT | 5;
 
 pub type GetMemoryMapFn =
@@ -48,8 +47,7 @@ pub type OutputStringFn =
 pub type AllocatePoolFn = unsafe extern "efiapi" fn(u32, usize, *mut *mut u8) -> usize;
 pub type FreePoolFn = unsafe extern "efiapi" fn(*mut u8) -> usize;
 
-pub type ExitBootServicesFn =
-    unsafe extern "efiapi" fn(usize, usize, *mut u8, usize, u32) -> usize;
+pub type ExitBootServicesFn = unsafe extern "efiapi" fn(usize, usize) -> usize;
 
 #[repr(C)]
 pub struct EfiTableHeader {
@@ -448,9 +446,11 @@ fn load_kernel_from_firmware(services: &EfiBootServices) -> KernelFileOutcome {
 /// firmware may invalidate the map under the loader; each
 /// EFI_INVALID_PARAMETER answer retries the bounded transaction.
 fn exit_boot_transaction(
+    image_handle: usize,
     services: &EfiBootServices,
     required: &[(u64, u64)],
-) -> Result<(), ExitBootError> {
+    boot_state: &mut LoaderBootState,
+) -> Result<exit_boot::ExitBootMap, ExitBootError> {
     if services.get_memory_map == 0 || services.exit_boot_services == 0 {
         return Err(ExitBootError::NoExitBootServices);
     }
@@ -491,25 +491,26 @@ fn exit_boot_transaction(
             return Err(ExitBootError::MapInvalid);
         }
 
-        // Validate the recapture before the point of no return.
-        let captured = exit_boot::accept_recapture(
-            &buffer[..map_size],
-            descriptor_size,
-            map_key,
-            required,
-        )?;
+        // The map is normalized and the required image/loader ranges are
+        // validated before any irreversible firmware call.
+        let captured =
+            exit_boot::accept_recapture(&buffer[..map_size], descriptor_size, map_key, required)?;
 
-        let status = unsafe {
-            exit_boot_services(
-                captured.map_key,
-                map_size,
-                buffer.as_mut_ptr(),
-                descriptor_size,
-                descriptor_version,
-            )
-        };
+        // Rebuild BootInfo from this exact post-allocation map. If firmware
+        // invalidates the map key, the next iteration recaptures and rebuilds
+        // the complete region array before retrying.
+        boot_state.info = build_boot_info_with_reservations(
+            &captured.map,
+            required,
+            &mut boot_state.regions,
+        )
+        .map_err(|_| ExitBootError::BootInfoRejected)?;
+
+        // UEFI ExitBootServices is exactly (ImageHandle, MapKey). No
+        // Boot Services call or allocation is permitted after success.
+        let status = unsafe { exit_boot_services(image_handle, captured.map_key) };
         if status == EFI_SUCCESS {
-            return Ok(());
+            return Ok(captured);
         }
         if status == EFI_INVALID_PARAMETER {
             // The map was invalidated under the loader; recapture and retry.
@@ -793,7 +794,7 @@ fn debugcon_write(_message: &str) {}
 /// the duration of this call and a valid image handle.
 #[unsafe(no_mangle)]
 pub unsafe extern "efiapi" fn efi_main(
-    _image_handle: usize,
+    image_handle: usize,
     system_table: *mut EfiSystemTable,
 ) -> usize {
     if system_table.is_null() {
@@ -866,51 +867,12 @@ pub unsafe extern "efiapi" fn efi_main(
         "\n",
     );
 
-    // Assemble the BootInfo the kernel will later consume. The
-    // loader-owned boot-state bytes are reserved so the kernel
-    // allocator can never hand them out. Assembly failures fail closed.
-    let boot_state = unsafe { &mut *BOOT_STATE.0.get() };
-    let state_base = (boot_state as *const LoaderBootState as usize) as u64;
+    // Keep the loader-owned state range now, but defer BootInfo assembly
+    // until the final post-allocation memory map is captured immediately
+    // before ExitBootServices.
+    let state_base = BOOT_STATE.0.get() as usize as u64;
     let state_len = core::mem::size_of::<LoaderBootState>() as u64;
-    match build_boot_info(
-        &memory_map.map,
-        Some((state_base, state_len)),
-        &mut boot_state.regions,
-    ) {
-        Ok(info) => {
-            boot_state.info = info;
-            debugcon_write_numbered3(
-                "AWEOS:UEFI:BOOTINFO:PASS regions=",
-                boot_state.info.memory_region_count as usize,
-                " reserved_bytes=",
-                state_len as usize,
-                " descriptors=",
-                memory_map.map.descriptor_count(),
-                "\n",
-            );
-        }
-        Err(error) => {
-            debugcon_write("AWEOS:UEFI:BOOTINFO:FAIL\n");
-            match error {
-                BootInfoBuildError::RegionCapacityExceeded => {
-                    debugcon_write("AWEOS:UEFI:BOOTINFO:FAIL_REASON:REGION_CAPACITY\n");
-                }
-                BootInfoBuildError::LoaderRangeInvalid
-                | BootInfoBuildError::LoaderRangeNotCovered
-                | BootInfoBuildError::LoaderRangeOverlapsMmio => {
-                    debugcon_write("AWEOS:UEFI:BOOTINFO:FAIL_REASON:LOADER_RANGE\n");
-                }
-                BootInfoBuildError::InvariantViolation | BootInfoBuildError::ValidationFailed => {
-                    debugcon_write("AWEOS:UEFI:BOOTINFO:FAIL_REASON:VALIDATION\n");
-                }
-            }
-            let _ = output_ascii(
-                table,
-                "AWEOS: boot information assembly failed; boot stopped.\r\n",
-            );
-            return EFI_SECURITY_VIOLATION;
-        }
-    }
+    debugcon_write("AWEOS:UEFI:BOOTINFO:FINAL_MAP_DEFERRED\n");
     // Firmware file-loading path: read the signed kernel image bytes from
     // the EFI System Partition. Loading bytes executes nothing; the
     // fail-closed trust gate below still stops the boot before any
@@ -979,22 +941,30 @@ pub unsafe extern "efiapi" fn efi_main(
                     "\n",
                 );
 
-                // Loader-owned ranges that must still be usable memory in
-                // the final map: the boot state and the loaded kernel
-                // image bytes.
-                let mut required: Vec<(u64, u64)> = vec![(state_base, state_len)];
-                if !image.is_empty() {
-                    required.push((image.as_ptr() as usize as u64, image.len() as u64));
-                }
+                // Every range that must survive the transition is checked
+                // against loader-owned EFI descriptors and reserved in the
+                // BootInfo built from the exact map accepted by firmware.
+                let required = [
+                    (state_base, state_len),
+                    (image.as_ptr() as usize as u64, image.len() as u64),
+                    exit_boot::exit_boot_buffer_range(),
+                ];
+                let boot_state = unsafe { &mut *BOOT_STATE.0.get() };
 
-                match exit_boot_transaction(boot_services, &required) {
-                    Ok(()) => {
+                match exit_boot_transaction(image_handle, boot_services, &required, boot_state) {
+                    Ok(captured) => {
                         debugcon_write("AWEOS:UEFI:EBS:DONE\n");
-                        debugcon_write("AWEOS:UEFI:EBS:KERNEL_ENTRY_PENDING\n");
-                        let _ = output_ascii(
-                            table,
-                            "AWEOS: boot services exited; kernel entry pending.\r\n",
+                        debugcon_write_numbered3(
+                            "AWEOS:UEFI:BOOTINFO:FINAL:PASS regions=",
+                            boot_state.info.memory_region_count as usize,
+                            " descriptors=",
+                            captured.map.descriptor_count(),
+                            " state_bytes=",
+                            state_len as usize,
+                            "\n",
                         );
+                        debugcon_write("AWEOS:UEFI:EBS:KERNEL_ENTRY_PENDING\n");
+                        // No UEFI console or Boot Services call is legal here.
                         halt_after_exit_boot_services();
                     }
                     Err(error) => {

@@ -202,9 +202,31 @@ fn reserve_loader_range(
 /// loader-owned pages, and assemble a protocol-valid BootInfo pointing at
 /// that storage. The returned pointer remains valid only while the region
 /// storage remains alive and unmoved.
+/// Copy the validated snapshot into loader-owned storage, reserve one optional
+/// loader-owned range, and assemble a protocol-valid BootInfo pointing at
+/// that storage. The returned pointer remains valid only while the region
+/// storage remains alive and unmoved.
 pub fn build_boot_info(
     map: &NormalizedMemoryMap,
     loader_owned: Option<(u64, u64)>,
+    regions: &mut BootRegions,
+) -> Result<BootInfo, BootInfoBuildError> {
+    match loader_owned {
+        Some(range) => build_boot_info_with_reservations(map, &[range], regions),
+        None => build_boot_info_with_reservations(map, &[], regions),
+    }
+}
+
+/// Build BootInfo from the supplied validated map while reserving every
+/// loader-owned byte range before the kernel can allocate from it.
+///
+/// Multiple reservations are applied in order to the same bounded region
+/// array. The function performs no heap allocation, which allows the UEFI
+/// loader to rebuild BootInfo after the final memory-map recapture and
+/// before calling ExitBootServices.
+pub fn build_boot_info_with_reservations(
+    map: &NormalizedMemoryMap,
+    loader_owned: &[(u64, u64)],
     regions: &mut BootRegions,
 ) -> Result<BootInfo, BootInfoBuildError> {
     *regions = BootRegions::new();
@@ -217,7 +239,7 @@ pub fn build_boot_info(
     regions.storage[..snapshot.len()].copy_from_slice(snapshot);
     regions.count = snapshot.len();
 
-    if let Some((base, length)) = loader_owned {
+    for &(base, length) in loader_owned {
         reserve_loader_range(regions, base, length)?;
     }
 
@@ -307,6 +329,21 @@ mod tests {
         assert_eq!(region_at(&regions, 0).kind, MEMORY_REGION_USABLE);
         assert_eq!(region_at(&regions, 1).base, 0x8000);
         assert_eq!(region_at(&regions, 1).kind, MEMORY_REGION_USABLE);
+    }
+
+    #[test]
+    fn multiple_loader_ranges_are_reserved_in_the_same_boot_map() {
+        let map = map_from(&[conventional(0x1000, 0x10)]);
+        let mut regions = BootRegions::new();
+        let ranges = [(0x3000, 0x1000), (0x9000, 0x1000)];
+        let info = build_boot_info_with_reservations(&map, &ranges, &mut regions)
+            .expect("both loader-owned ranges must be reserved");
+        assert!(validate_boot_info(&info));
+        assert_eq!(info.memory_region_count, 5);
+        assert_eq!(region_at(&regions, 1).base, 0x3000);
+        assert_eq!(region_at(&regions, 1).kind, MEMORY_REGION_RESERVED);
+        assert_eq!(region_at(&regions, 3).base, 0x9000);
+        assert_eq!(region_at(&regions, 3).kind, MEMORY_REGION_RESERVED);
     }
 
     #[test]
