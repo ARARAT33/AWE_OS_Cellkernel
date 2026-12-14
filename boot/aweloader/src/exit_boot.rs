@@ -474,5 +474,4 @@ mod tests {
         );
         assert_eq!(ExitBootError::RetryExhausted.reason(), "RETRY_EXHAUSTED");
     }
-
 }
