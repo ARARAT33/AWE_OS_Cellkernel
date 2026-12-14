@@ -27,8 +27,8 @@ use aweloader::firmware_load::{
 };
 use aweloader::handoff::{TrustConfig, secure_handoff};
 use aweloader::uefi::{
-    EFI_BOOT_SERVICES_SIGNATURE, EFI_DESCRIPTOR_MAX_SIZE, EFI_DESCRIPTOR_MIN_SIZE,
-    EFI_LOADER_DATA, EFI_MAX_TABLE_SIZE, EFI_SYSTEM_TABLE_SIGNATURE, NormalizedMemoryMap,
+    EFI_BOOT_SERVICES_SIGNATURE, EFI_DESCRIPTOR_MAX_SIZE, EFI_DESCRIPTOR_MIN_SIZE, EFI_LOADER_DATA,
+    EFI_MAX_TABLE_SIZE, EFI_SYSTEM_TABLE_SIGNATURE, NormalizedMemoryMap,
     memory_descriptor_version_supported, normalize_memory_map, validate_efi_table_header,
 };
 const EFI_ERROR_BIT: usize = 1usize << (usize::BITS - 1);
@@ -499,12 +499,9 @@ fn exit_boot_transaction(
         // Rebuild BootInfo from this exact post-allocation map. If firmware
         // invalidates the map key, the next iteration recaptures and rebuilds
         // the complete region array before retrying.
-        boot_state.info = build_boot_info_with_reservations(
-            &captured.map,
-            required,
-            &mut boot_state.regions,
-        )
-        .map_err(|_| ExitBootError::BootInfoRejected)?;
+        boot_state.info =
+            build_boot_info_with_reservations(&captured.map, required, &mut boot_state.regions)
+                .map_err(|_| ExitBootError::BootInfoRejected)?;
 
         // UEFI ExitBootServices is exactly (ImageHandle, MapKey). No
         // Boot Services call or allocation is permitted after success.

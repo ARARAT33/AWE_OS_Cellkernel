@@ -80,7 +80,7 @@ impl ExitBootError {
 }
 
 /// A validated post-loader memory-map capture with its firmware map key.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug)]
 pub struct ExitBootMap {
     /// The normalized, validated snapshot of the final firmware map.
     pub map: NormalizedMemoryMap,
@@ -124,7 +124,7 @@ pub fn exit_boot_buffer_range() -> (u64, u64) {
 /// True when a firmware-reported descriptor stride is within the accepted
 /// bounds for the transaction.
 pub const fn descriptor_stride_ok(descriptor_size: usize) -> bool {
-    (EFI_DESCRIPTOR_MIN_SIZE..=EFI_DESCRIPTOR_MAX_SIZE).contains(&descriptor_size)
+    descriptor_size >= EFI_DESCRIPTOR_MIN_SIZE && descriptor_size <= EFI_DESCRIPTOR_MAX_SIZE
 }
 
 /// True when every required loader-owned range is fully covered by usable
@@ -165,12 +165,7 @@ fn range_covered(map: &NormalizedMemoryMap, base: u64, length: u64) -> bool {
 /// code/data descriptors. These descriptors are intentionally normalized as
 /// RESERVED in BootInfo; they are not conventional memory and must not be
 /// rejected merely because they are unavailable to the kernel allocator.
-fn loader_range_covered(
-    bytes: &[u8],
-    descriptor_size: usize,
-    base: u64,
-    length: u64,
-) -> bool {
+fn loader_range_covered(bytes: &[u8], descriptor_size: usize, base: u64, length: u64) -> bool {
     if length == 0 {
         return true;
     }
@@ -208,11 +203,7 @@ fn loader_range_covered(
     false
 }
 
-fn loader_ranges_covered(
-    bytes: &[u8],
-    descriptor_size: usize,
-    required: &[(u64, u64)],
-) -> bool {
+fn loader_ranges_covered(bytes: &[u8], descriptor_size: usize, required: &[(u64, u64)]) -> bool {
     required
         .iter()
         .all(|&(base, length)| loader_range_covered(bytes, descriptor_size, base, length))
@@ -233,7 +224,8 @@ pub fn accept_recapture(
     if !descriptor_stride_ok(descriptor_size) {
         return Err(ExitBootError::DescriptorSizeInvalid);
     }
-    let map = normalize_memory_map(bytes, descriptor_size).map_err(|_| ExitBootError::MapInvalid)?;
+    let map =
+        normalize_memory_map(bytes, descriptor_size).map_err(|_| ExitBootError::MapInvalid)?;
     if !loader_ranges_covered(bytes, descriptor_size, required) {
         return Err(ExitBootError::CoverageLost);
     }
@@ -341,9 +333,8 @@ mod tests {
     #[test]
     fn accept_recapture_succeeds_and_carries_key() {
         let (bytes, _) = usable_map();
-        let captured =
-            accept_recapture(&bytes, STRIDE, 0xA11CE, &[(0x0002_0000, 0x1000)])
-                .expect("loader-data range must remain covered");
+        let captured = accept_recapture(&bytes, STRIDE, 0xA11CE, &[(0x0002_0000, 0x1000)])
+            .expect("loader-data range must remain covered");
         assert_eq!(captured.map_key, 0xA11CE);
         assert!(captured.map.usable_region_count() >= 1);
     }
@@ -364,20 +355,20 @@ mod tests {
     fn accept_recapture_rejects_conventional_memory_as_loader_owned() {
         let descriptors = [descriptor(EFI_CONVENTIONAL_MEMORY, 0x1000, 1)];
         let bytes = map_bytes(&descriptors, STRIDE);
-        assert_eq!(
+        assert!(matches!(
             accept_recapture(&bytes, STRIDE, 1, &[(0x1000, 0x1000)]),
             Err(ExitBootError::CoverageLost)
-        );
+        ));
     }
 
     #[test]
     fn accept_recapture_rejects_mmio_as_loader_owned() {
         let descriptors = [descriptor(EFI_MEMORY_MAPPED_IO, 0x1000, 1)];
         let bytes = map_bytes(&descriptors, STRIDE);
-        assert_eq!(
+        assert!(matches!(
             accept_recapture(&bytes, STRIDE, 1, &[(0x1000, 0x1000)]),
             Err(ExitBootError::CoverageLost)
-        );
+        ));
     }
 
     #[test]
@@ -387,20 +378,20 @@ mod tests {
             descriptor(EFI_LOADER_DATA, 0x3000, 1),
         ];
         let bytes = map_bytes(&descriptors, STRIDE);
-        assert_eq!(
+        assert!(matches!(
             accept_recapture(&bytes, STRIDE, 1, &[(0x1800, 0x2000)]),
             Err(ExitBootError::CoverageLost)
-        );
+        ));
     }
 
     #[test]
     fn accept_recapture_rejects_invalid_stride() {
         let (bytes, _) = usable_map();
         for stride in [0usize, STRIDE - 1, STRIDE + 1] {
-            assert_eq!(
+            assert!(matches!(
                 accept_recapture(&bytes, stride, 1, &[]),
                 Err(ExitBootError::DescriptorSizeInvalid)
-            );
+            ));
         }
     }
 
@@ -411,10 +402,10 @@ mod tests {
             descriptor(EFI_CONVENTIONAL_MEMORY, 0x0000_1000, 1),
         ];
         let bytes = map_bytes(&descriptors, STRIDE);
-        assert_eq!(
+        assert!(matches!(
             accept_recapture(&bytes, STRIDE, 1, &[]),
             Err(ExitBootError::MapInvalid)
-        );
+        ));
     }
 
     #[test]
@@ -424,10 +415,10 @@ mod tests {
             descriptor(EFI_CONVENTIONAL_MEMORY, 0x0000_2000, 4),
         ];
         let bytes = map_bytes(&descriptors, STRIDE);
-        assert_eq!(
+        assert!(matches!(
             accept_recapture(&bytes, STRIDE, 1, &[]),
             Err(ExitBootError::MapInvalid)
-        );
+        ));
     }
 
     #[test]
@@ -438,19 +429,19 @@ mod tests {
         assert!(!coverage_ok(&map, &[(0x0002_0000, 0x1000)]));
         let descriptors = [descriptor(EFI_CONVENTIONAL_MEMORY, 0x0000_1000, 2)];
         let bytes = map_bytes(&descriptors, STRIDE);
-        assert_eq!(
+        assert!(matches!(
             accept_recapture(&bytes, STRIDE, 1, &[(0x0002_0000, 0x1000)]),
             Err(ExitBootError::CoverageLost)
-        );
+        ));
         let _ = map;
     }
 
     #[test]
     fn accept_recapture_rejects_empty_buffer() {
-        assert_eq!(
+        assert!(matches!(
             accept_recapture(&[], STRIDE, 1, &[]),
             Err(ExitBootError::MapInvalid)
-        );
+        ));
     }
 
     #[test]
@@ -462,7 +453,10 @@ mod tests {
     #[test]
     fn error_reasons_are_stable() {
         assert_eq!(ExitBootError::CoverageLost.reason(), "COVERAGE_LOST");
-        assert_eq!(ExitBootError::BootInfoRejected.reason(), "BOOTINFO_REJECTED");
+        assert_eq!(
+            ExitBootError::BootInfoRejected.reason(),
+            "BOOTINFO_REJECTED"
+        );
         assert_eq!(ExitBootError::RetryExhausted.reason(), "RETRY_EXHAUSTED");
     }
 
