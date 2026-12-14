@@ -367,7 +367,7 @@ fn open_kernel_file(
     if status != EFI_SUCCESS || actual_size > size {
         return Err("LOCATE_FAILED");
     }
-    let found = actual_size / core::mem::size_of::<usize>();
+    let found = parse_handle_count(actual_size, core::mem::size_of::<usize>())?;
 
     let Ok(path) = utf16_path(KERNEL_IMAGE_PATH) else {
         return Err("PATH_INVALID");
@@ -395,11 +395,14 @@ fn open_kernel_file(
         };
         let mut file: *mut EfiFileProtocol = core::ptr::null_mut();
         let status = unsafe { open(root, &mut file, path.as_ptr(), EFI_FILE_MODE_READ, 0) };
-        if status == EFI_FILE_NOT_FOUND {
-            unsafe { close_file(root) };
-            return Err("FILE_NOT_FOUND");
-        }
-        if status != EFI_SUCCESS || file.is_null() {
+        // A volume without the image (EFI_FILE_NOT_FOUND) is not a boot
+        // failure: keep scanning the remaining volumes. Fail closed with
+        // FILE_NOT_FOUND only after every handle has been checked.
+        let handle_opened = status == EFI_SUCCESS && !file.is_null();
+        if volume_scan_step(status, handle_opened) == VolumeScanStep::KeepScanning {
+            if !file.is_null() {
+                unsafe { close_file(file) };
+            }
             unsafe { close_file(root) };
             continue;
         }
@@ -412,6 +415,38 @@ fn open_kernel_file(
         unsafe { close_file(root) };
     }
     Err("FILE_NOT_FOUND")
+}
+
+/// Pure decision for one volume's Open() result in the kernel-file scan.
+/// The contract: only a successful open that produced a non-null handle can
+/// yield a usable file. Every other outcome, including EFI_FILE_NOT_FOUND,
+/// means the scan must continue through the remaining volumes; "file not
+/// found" is reported only after every Simple File System volume has been
+/// checked. This keeps multi-volume systems (for example a firmware ESP
+/// plus a second partition) from failing boot on the first empty volume.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum VolumeScanStep {
+    Accept,
+    KeepScanning,
+}
+
+fn volume_scan_step(status: usize, handle_opened: bool) -> VolumeScanStep {
+    if status == EFI_SUCCESS && handle_opened {
+        VolumeScanStep::Accept
+    } else {
+        VolumeScanStep::KeepScanning
+    }
+}
+
+/// Validate the byte count returned by LocateHandle. It must be non-zero
+/// and an exact multiple of the handle size; a truncated or oversized
+/// answer means the firmware behaved inconsistently and the scan must
+/// fail closed instead of silently truncating the volume list.
+fn parse_handle_count(actual_size: usize, handle_size: usize) -> Result<usize, &'static str> {
+    if handle_size == 0 || actual_size == 0 || actual_size % handle_size != 0 {
+        return Err("LOCATE_SIZE_INVALID");
+    }
+    Ok(actual_size / handle_size)
 }
 
 /// Load the reserved kernel image bytes from firmware through the shared,
@@ -995,6 +1030,57 @@ pub unsafe extern "efiapi" fn efi_main(
         "AWEOS: no verified kernel image was presented; boot stopped.\r\n",
     );
     EFI_UNSUPPORTED
+}
+
+#[cfg(test)]
+mod volume_scan_tests {
+    use super::*;
+
+    #[test]
+    fn volume_scan_accepts_only_successful_non_null_open() {
+        assert_eq!(volume_scan_step(EFI_SUCCESS, true), VolumeScanStep::Accept);
+    }
+
+    #[test]
+    fn volume_scan_keeps_scanning_on_file_not_found() {
+        // EFI_FILE_NOT_FOUND (EFI_ERROR_BIT | 14) must keep the scan alive
+        // on the remaining volumes; the first empty volume must not abort
+        // the boot.
+        assert_eq!(
+            volume_scan_step(EFI_ERROR_BIT | 14, false),
+            VolumeScanStep::KeepScanning
+        );
+    }
+
+    #[test]
+    fn volume_scan_keeps_scanning_on_firmware_error() {
+        assert_eq!(
+            volume_scan_step(EFI_ERROR_BIT | 1, true),
+            VolumeScanStep::KeepScanning
+        );
+    }
+
+    #[test]
+    fn volume_scan_rejects_success_with_null_handle() {
+        assert_eq!(
+            volume_scan_step(EFI_SUCCESS, false),
+            VolumeScanStep::KeepScanning
+        );
+    }
+
+    #[test]
+    fn parse_handle_count_accepts_exact_multiples() {
+        assert_eq!(parse_handle_count(8, 8), Ok(1));
+        assert_eq!(parse_handle_count(64, 8), Ok(8));
+        assert_eq!(parse_handle_count(8, 4), Ok(2));
+    }
+
+    #[test]
+    fn parse_handle_count_rejects_zero_and_truncated_counts() {
+        assert_eq!(parse_handle_count(0, 8), Err("LOCATE_SIZE_INVALID"));
+        assert_eq!(parse_handle_count(10, 8), Err("LOCATE_SIZE_INVALID"));
+        assert_eq!(parse_handle_count(64, 0), Err("LOCATE_SIZE_INVALID"));
+    }
 }
 
 #[panic_handler]
