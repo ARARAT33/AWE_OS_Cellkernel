@@ -1,0 +1,56 @@
+name: Safe branch integration audit
+
+on:
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+  schedule:
+    - cron: "17 * * * *"
+
+# PR validation is read-only. The scheduled/manual integration job overrides
+# these permissions explicitly and is never run for pull_request events.
+permissions:
+  contents: read
+  pull-requests: read
+  checks: read
+
+concurrency:
+  group: safe-branch-integration
+  cancel-in-progress: false
+
+jobs:
+  validate:
+    if: ${{ github.event_name == 'pull_request' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+      checks: read
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Check branch-audit shell syntax
+        run: |
+          bash -n scripts/branch-integration-audit.sh
+          bash -n scripts/test-branch-integration-audit.sh
+
+      - name: Run branch-audit regression tests
+        run: bash scripts/test-branch-integration-audit.sh
+
+  integrate:
+    if: ${{ github.event_name != 'pull_request' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+      checks: read
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Audit branch proposals and safely auto-merge verified PRs
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        shell: bash
+        run: bash scripts/branch-integration-audit.sh

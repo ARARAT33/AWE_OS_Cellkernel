@@ -1,0 +1,102 @@
+name: CI Diagnostics
+
+on:
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  diagnose:
+    name: cargo failure diagnostics
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: stable
+          components: clippy
+          targets: x86_64-unknown-none
+
+      - name: Collect cargo diagnostics
+        shell: bash
+        run: |
+          set -euo pipefail
+          : > /tmp/diag.txt
+
+          # Keep collecting evidence after an individual Cargo command fails.
+          # With -e and pipefail left active, the first failed pipeline would
+          # otherwise terminate this step before PIPESTATUS and the log are saved.
+          set +e
+          {
+            echo "## CI diagnostics (head ${{ github.sha }})"
+            echo '~~~text'
+
+            echo '--- clippy: kernel with kernel-selftest feature ---'
+            cargo clippy -p aweos-kernel --features kernel-selftest 2>&1 | tail -n 120
+            clippy_status=${PIPESTATUS[0]}
+            printf 'CLIPPY_SELFTEST_EXIT=%s\n' "$clippy_status"
+
+            echo '--- check: kernel-bin with selftest feature (x86_64-unknown-none) ---'
+            cargo check -p aweos-kernel-bin --target x86_64-unknown-none --features selftest 2>&1 | tail -n 80
+            check_status=${PIPESTATUS[0]}
+            printf 'CHECK_SELFTEST_EXIT=%s\n' "$check_status"
+
+            echo '--- test: workspace, all targets (virtio job parity) ---'
+            cargo test --workspace --all-targets 2>&1 | tail -n 200
+            test_status=${PIPESTATUS[0]}
+            printf 'TEST_ALL_TARGETS_EXIT=%s\n' "$test_status"
+
+            echo '~~~'
+            printf 'SUMMARY: clippy=%s check=%s tests=%s\n' "$clippy_status" "$check_status" "$test_status"
+          } > /tmp/diag.txt
+          set -e
+
+          # Print and preserve the complete diagnostic report before failing.
+          cat /tmp/diag.txt
+          if [[ "$clippy_status" -ne 0 || "$check_status" -ne 0 || "$test_status" -ne 0 ]]; then
+            exit 1
+          fi
+
+      - name: Comment diagnostics on PR
+        if: always()
+        uses: actions/github-script@v8
+        with:
+          script: |
+            if (!context.issue.number) {
+              core.info('No pull-request context; skipping diagnostics comment.');
+              return;
+            }
+
+            const fs = require('fs');
+            const body = fs.readFileSync('/tmp/diag.txt', 'utf8').slice(0, 60000);
+            let lastError;
+
+            // GitHub may transiently return an empty/truncated response body.
+            // The cargo diagnostics result is authoritative; comment delivery
+            // is best-effort and must not turn a passing validation into a red check.
+            for (let attempt = 1; attempt <= 3; attempt++) {
+              try {
+                await github.rest.issues.createComment({
+                  owner: context.repo.owner,
+                  repo: context.repo.repo,
+                  issue_number: context.issue.number,
+                  body
+                });
+                core.info('Posted cargo diagnostics to the pull request.');
+                return;
+              } catch (error) {
+                lastError = error;
+                core.warning(`Diagnostics comment attempt ${attempt}/3 failed: ${error.message}`);
+                if (attempt < 3) {
+                  await new Promise(resolve => setTimeout(resolve, 1000 * attempt));
+                }
+              }
+            }
+
+            core.warning(`Cargo diagnostics completed, but the PR comment could not be delivered after 3 attempts: ${lastError?.message ?? 'unknown error'}`);
