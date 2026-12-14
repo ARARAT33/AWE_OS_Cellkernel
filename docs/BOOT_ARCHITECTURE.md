@@ -38,6 +38,12 @@ Firmware
   -> init service
 ```
 
+## Current x86_64 UEFI evidence (2026-12-14)
+
+The repository now contains an x86_64 UEFI application that is executed by OVMF from the removable-media fallback path. The current smoke gate validates the entry marker, UEFI pool allocator probe, initial memory-map parsing/normalization and the fail-closed state. The current image does not contain `\\EFI\\AWEOS\\KERNEL.EWI`, and the immutable production trust configuration is empty, so OVMF intentionally stops before the verified-image and ExitBootServices path.
+
+The source includes a bounded signed-image file loader, the Ed25519/SHA-256 `secure_handoff()` call path and a retry-bounded ExitBootServices transaction. Those latter stages are not yet positively exercised in firmware. The transaction's successful path currently halts at `KERNEL_ENTRY_PENDING`; there is no UEFI ELF segment loader or UEFI-to-kernel control transfer. The separate GRUB/Multiboot2 QEMU smoke reaches the kernel's alive marker but is not evidence for the UEFI handoff.
+
 ## Design requirement
 
 The common protocol is intentionally tiny. Hardware-specific code belongs in adapters, not in the portable kernel. This permits the same higher layers to run on desktops, servers, phones and embedded boards.

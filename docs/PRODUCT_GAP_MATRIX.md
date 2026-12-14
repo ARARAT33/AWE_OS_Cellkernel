@@ -15,11 +15,11 @@ This is the engineering map for turning the repository into a real Linux/Windows
 |---|---|---|
 | AWE loader identity/architecture validation | Foundation | real image boot certification |
 | BootInfo ABI | Foundation | ABI compatibility tests |
-| ELF/image validation | Foundation | load-and-execute test |
+| ELF/image validation | Foundation | signed envelope is verified conditionally in the UEFI source path; ELF PT_LOAD copy/zero, destination mapping and execute test remain missing |
 | BIOS entry | Foundation | stage-2 disk read + mode transition |
-| UEFI | Foundation | real UEFI loader + memory map |
-| Page-table/CR3 handoff | Planned | activate paging from loader |
-| Secure/measured boot | Planned | cryptographic release-image verification |
+| UEFI | Foundation | OVMF entry, allocator and initial memory-map validation pass; signed-image/EBS positive path and kernel transfer still need firmware proof |
+| Page-table/CR3 handoff | Planned | ELF load layout, verified destination mapping, CR3 activation contract and UEFI-to-kernel transfer |
+| Secure/measured boot | Foundation | Ed25519/SHA-256 verifier and UEFI secure_handoff call path exist; production trust root and positive OVMF signature test are missing |
 | Anti-rollback | Foundation | persistent monotonic version source |
 | Recovery boot | Planned | failed-update recovery test |
 

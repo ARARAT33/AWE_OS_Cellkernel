@@ -19,6 +19,10 @@
 - [ ] ARM exception vectors
 - [ ] RISC-V trap vectors
 
+### Phase 1 evidence boundary (2026-12-14)
+
+The x86_64 UEFI entry, bounded firmware file loader, signed-image verifier call path and retry-safe ExitBootServices transaction now exist in source. OVMF currently validates only entry, allocator and initial memory-map handling, then stops because the ESP contains no `KERNEL.EWI` and the production trust store is empty. The workflow explicitly asserts that ExitBootServices has not succeeded. Do not mark the UEFI boot milestone complete until a CI-only test-signed image reaches `EBS:DONE` under OVMF and a separate, reviewed ELF loader transfers control to CellKernel. The existing GRUB/Multiboot2 QEMU smoke is separate evidence.
+
 ## Phase 2 — memory and CPU
 - [ ] physical frame allocator
 - [ ] x86_64 4-level/5-level paging

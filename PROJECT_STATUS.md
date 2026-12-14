@@ -2,7 +2,7 @@
 
 **Project track:** AWE development project #2  
 **Status:** Active development / preserved for continued work  
-**Date:** 2026-12-13  
+**Date:** 2026-12-14  
 **Primary branch:** `main`  
 **Preserved snapshot:** `archive/pre-restructure-2026-08-27`
 
@@ -25,7 +25,15 @@ The immediate focus is **engineering the bootable and testable AWE_OS core**, wi
 7. AYUI and first-party userspace
 8. recovery, validation and release evidence
 
-## Current implementation evidence (updated 2026-12-03)
+## Latest verified checkpoint (2026-12-14)
+
+- Current `main` head: `1f0b384192dbf08f3c1d10826916dd45c2a74b2a`; the recursive repository tree contains 507 paths. The Rust workspace is split across boot protocol/loader, kernel/kernel-bin, system services, first-party apps, tools and product-core tests.
+- All seven push-triggered workflow families on that exact main head completed successfully: CI Pipeline, Quality Gate, Bootable Image Pipeline, VirtIO Runtime, Multi-Architecture Images, Cloud Security Gate and AOSIN installers. The boot workflow's OVMF UEFI smoke and GRUB/Multiboot2 QEMU smoke jobs both passed. Exact run IDs and job-level evidence are in `docs/AI-DEVELOPMENT-LOG-2026-12-14-run53.md`.
+- OVMF currently proves UEFI entry, UEFI allocator operation and initial memory-map discovery/normalization. It then fails closed because the ESP has no `KERNEL.EWI` and the production trust store is empty. The smoke gate explicitly requires that `EBS:DONE` is absent. ExitBootServices is implemented and unit-tested, but not yet reached in OVMF.
+- The signed-image verifier is connected to the UEFI source path, but no production trust root is provisioned. The UEFI path still halts after successful ExitBootServices is reached in a future positive test; ELF segment loading and control transfer to the kernel are not implemented.
+- Existing open PRs #55 and #64 were left untouched. This run used only the existing `main` ref: no branch creation/checkout, no PR, no force push, and no ref deletion.
+
+## Historical implementation evidence (updated 2026-12-03; retained for traceability)
 
 - Run 28 candidate (2026-12-03): reconciles the live CPUID discovery/QEMU probe from PR #94 with the 32..=52 MAXPHYADDR floor from PR #96. The detected physical width is passed into the shared CR3 root validator; the QEMU self-test requires a sample-root validation marker and a 52/48 physical/linear regression test. Initial combined head `380a9780533c9679bc45af511dbbe7ce30fab3bc` passed 15/15 checks. The follow-up avoids querying CPUID leaf `0x80000008` unless the extended maximum leaf advertises it; exact code head `b6d408a74c3541d916920034262a5d419d68e783` passed 16/16 checks and 689/0 tests across 57 Rust test binaries, including the QEMU root-check marker. This remains read-only validation: no CR3/CR4/TLB operation, higher-half activation or process isolation.
 

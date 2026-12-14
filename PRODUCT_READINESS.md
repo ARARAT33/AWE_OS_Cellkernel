@@ -66,9 +66,13 @@ The current tree contains foundations for:
 - [ ] Hardware compatibility matrix is maintained.
 - [ ] No high/critical unresolved issue blocks release.
 
-## UEFI boot-chain progress (2026-12-13)
+## UEFI boot-chain progress (2026-12-14)
 
-The UEFI application validates firmware tables and the memory map, assembles BootInfo with loader-owned memory reservations, discovers the EFI Simple File System protocol, performs bounded file lookup/loading and passes loaded bytes to `secure_handoff()`. On exact main head `651252ffc53ba9abe7e6d9f998df77e9414ca1ab`, OVMF emitted ENTRY:PASS, ALLOCATOR:PASS, MEMMAP:PASS (114 descriptors), BOOTINFO:PASS (114 regions), `KERNEL:FILE_NOT_FOUND`, then `BOOT_BLOCKED:TRUST_ROOT_NOT_CONFIGURED`. The missing file is expected: the image pipeline does not yet package `KERNEL.EWI`. All seven substantive workflow families passed; the Quality Gate reported 772 passed / 0 failed across 59 suites. This validates the loader's current pre-handoff path only. The trust store remains intentionally empty, `ExitBootServices` and final kernel control transfer are unimplemented, and Gate A remains unchecked.
+Current `main` is `1f0b384192dbf08f3c1d10826916dd45c2a74b2a`. All seven push-triggered workflow families on this exact head completed successfully: CI Pipeline, Quality Gate, Bootable Image Pipeline, VirtIO Runtime, Multi-Architecture Images, Cloud Security Gate and AOSIN installers. The Quality Gate and UEFI loader jobs succeeded; the Bootable Image Pipeline's OVMF and GRUB/QEMU jobs succeeded. The exact latest workflow run IDs and their scope are recorded in `docs/AI-DEVELOPMENT-LOG-2026-12-14-run53.md`.
+
+The current UEFI source validates firmware tables, captures and normalizes the initial memory map, discovers Simple File System volumes, loads a bounded `KERNEL.EWI` candidate and calls `secure_handoff()` when a trusted key is available. The retry-safe `ExitBootServices` transaction is implemented: it uses a static 64 KiB map buffer, allows at most eight retries, validates loader-owned ranges, reconstructs BootInfo from the final map, and calls the firmware service. However, the production trust arrays are empty and the image builder does not yet package `KERNEL.EWI`. The current OVMF gate therefore expects `KERNEL:FILE_NOT_FOUND` and `BOOT_BLOCKED:TRUST_ROOT_NOT_CONFIGURED`, and explicitly asserts that `EBS:DONE` is absent. It also expects `BOOTINFO:FINAL_MAP_DEFERRED`, because final BootInfo assembly occurs only after image verification.
+
+Accordingly, the current OVMF result proves UEFI entry, allocator and initial memory-map discovery/normalization—not positive signed-image verification, final BootInfo assembly, successful ExitBootServices, or UEFI-to-kernel transfer. The ExitBootServices helper's unit tests are not firmware runtime evidence. The GRUB/Multiboot2 QEMU ISO separately reaches the kernel's `RUNNING`/alive marker; this does not prove UEFI handoff. No ELF `PT_LOAD` segment loader or kernel control transfer exists in the UEFI path yet. Gate A remains unchecked.
 
 ## Remaining long-term work
 

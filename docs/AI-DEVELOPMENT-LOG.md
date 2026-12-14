@@ -1,3 +1,15 @@
+## 2026-12-14 — Run 53: reconcile main-only UEFI/ExitBootServices evidence
+
+- Resumed from exact `main` head `1f0b384192dbf08f3c1d10826916dd45c2a74b2a`; audited the 507-path tree, workspace, current UEFI loader/verification/ExitBootServices code, image builder, boot workflow, previous Run 52 report and readiness/architecture docs.
+- All seven push-triggered workflow families on this exact head completed successfully: CI Pipeline, Quality Gate, Bootable Image Pipeline, VirtIO Runtime, Multi-Architecture Images, Cloud Security Gate and AOSIN installers. OVMF and GRUB/Multiboot2 QEMU jobs both passed. Exact run IDs and limits are in [Run 53 report](AI-DEVELOPMENT-LOG-2026-12-14-run53.md).
+- Confirmed that the current UEFI path contains bounded kernel-file loading, a `secure_handoff()` call path and a retry-bounded ExitBootServices transaction. The current ESP builder does not package `KERNEL.EWI`, the production trust arrays are empty, and the OVMF gate explicitly expects fail-closed trust-root rejection and no `EBS:DONE`. The transaction is implemented/unit-tested but not yet firmware-runtime-proven.
+- Confirmed that successful ExitBootServices currently halts at `KERNEL_ENTRY_PENDING`; ELF `PT_LOAD` loading and UEFI-to-kernel control transfer remain unimplemented. The separate GRUB ISO smoke reaching the kernel alive marker is not UEFI handoff evidence.
+- Found a multi-volume file-discovery edge case: the first filesystem volume without `KERNEL.EWI` causes an early return instead of trying later handles; the returned handle-buffer length also lacks an exact element-size divisibility check. Recorded for the next source change.
+- Documentation-only reconciliation across project status/readiness, boot architecture, gap matrix, roadmap, boot README and signed-image format. No source code, branches or PRs were changed; open PRs #55 and #64 remain untouched. No force push or ref deletion.
+- No local Cargo/rustc/QEMU toolchain is available; no local Rust or firmware test is claimed. Exact-main CI is baseline evidence only; post-documentation-commit CI must be inspected separately.
+
+---
+
 ## 2026-12-09 — Run 41: add a real UEFI application entry and fail-closed ESP smoke path
 
 ### Baseline audit
