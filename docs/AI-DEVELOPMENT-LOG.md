@@ -6,7 +6,7 @@
 - Confirmed that successful ExitBootServices currently halts at `KERNEL_ENTRY_PENDING`; ELF `PT_LOAD` loading and UEFI-to-kernel control transfer remain unimplemented. The separate GRUB ISO smoke reaching the kernel alive marker is not UEFI handoff evidence.
 - Found a multi-volume file-discovery edge case: the first filesystem volume without `KERNEL.EWI` causes an early return instead of trying later handles; the returned handle-buffer length also lacks an exact element-size divisibility check. Recorded for the next source change.
 - Documentation-only reconciliation across project status/readiness, boot architecture, gap matrix, roadmap, boot README and signed-image format. No source code, branches or PRs were changed; open PRs #55 and #64 remain untouched. No force push or ref deletion.
-- No local Cargo/rustc/QEMU toolchain is available; no local Rust or firmware test is claimed. Exact-main CI is baseline evidence only; post-documentation-commit CI must be inspected separately.
+- No local Cargo/rustc/QEMU toolchain is available; no local Rust or firmware test is claimed. The documentation-only main commit `11d205df` itself passed all seven push-triggered workflow families; this does not add any new kernel or UEFI runtime capability.
 
 ---
 

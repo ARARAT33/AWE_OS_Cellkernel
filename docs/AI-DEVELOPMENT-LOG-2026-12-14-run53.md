@@ -71,7 +71,9 @@ Documentation only. Updated the cumulative log, project status, product readines
 - GitHub main ref and exact-head Actions runs were inspected before writing.
 - Documentation edits were checked with exact-match replacement assertions before commit.
 - This execution container has Python 3 and OpenSSL, but no `cargo`, `rustc` or QEMU executable. No local Rust build, Clippy, unit test or firmware boot is claimed.
-- The documentation-only commit triggers the repository's normal main push workflows; those exact-head results must be checked before claiming post-commit CI validation.
+- Documentation-only commit `11d205df34aeb5b94cc9ad7493f094947e3b5a74` was pushed to `main`. All seven push-triggered workflow families on that exact head completed successfully: CI Pipeline (49327650991), Quality Gate (49327650978), Bootable Image Pipeline (49327650824), VirtIO Runtime (49327650775), Multi-Architecture Images (49327650831), Cloud Security Gate (49327650791) and AOSIN installers (49327651107).
+- On that exact head, the Quality Gate's Rust workspace and UEFI loader jobs succeeded; the Bootable Image Pipeline's OVMF/GRUB smoke and exception-injection jobs succeeded; the CI workspace build/validation succeeded; and all four installer matrix jobs succeeded. No source files changed in this documentation commit.
+- No local Cargo/rustc/QEMU toolchain is available; the above are GitHub Actions results, not local execution or physical-hardware validation.
 
 ## Next-run acceptance criteria
 
