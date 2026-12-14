@@ -39,6 +39,12 @@ const EXIT_BOOT_MAP_WORDS: usize = EXIT_BOOT_MAP_BYTES / core::mem::size_of::<u6
 /// many times and then fails closed.
 pub const MAX_EXIT_BOOT_RETRIES: usize = 8;
 
+// Compile-time invariant: the retry loop must be finite and tightly bounded.
+const _: () = {
+    assert!(MAX_EXIT_BOOT_RETRIES > 0);
+    assert!(MAX_EXIT_BOOT_RETRIES <= 64);
+};
+
 /// Bounded, fail-closed failures of the ExitBootServices transaction.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ExitBootError {
@@ -469,9 +475,4 @@ mod tests {
         assert_eq!(ExitBootError::RetryExhausted.reason(), "RETRY_EXHAUSTED");
     }
 
-    #[test]
-    fn retry_bound_is_positive_and_bounded() {
-        assert!(MAX_EXIT_BOOT_RETRIES > 0);
-        assert!(MAX_EXIT_BOOT_RETRIES <= 64);
-    }
 }
