@@ -309,8 +309,8 @@ mod tests {
         let (_, map) = usable_map();
         // Entirely inside the reserved loader-data descriptor.
         assert!(!coverage_ok(&map, &[(0x0002_0000, 0x1000)]));
-        // Beyond the end of the usable region.
-        assert!(!coverage_ok(&map, &[(0x0001_0000, 0x1000)]));
+        // Starts at the first byte after the usable region.
+        assert!(!coverage_ok(&map, &[(0x0001_1000, 0x1000)]));
         // Overflowing range can never be covered.
         assert!(!coverage_ok(&map, &[(u64::MAX - 0x10, 0x100)]));
     }
@@ -387,12 +387,21 @@ mod tests {
     #[test]
     fn accept_recapture_rejects_invalid_stride() {
         let (bytes, _) = usable_map();
-        for stride in [0usize, STRIDE - 1, STRIDE + 1] {
+        for stride in [0usize, STRIDE - 1, EFI_DESCRIPTOR_MAX_SIZE + 1] {
             assert!(matches!(
                 accept_recapture(&bytes, stride, 1, &[]),
                 Err(ExitBootError::DescriptorSizeInvalid)
             ));
         }
+    }
+
+    #[test]
+    fn accept_recapture_rejects_non_multiple_descriptor_buffer() {
+        let (bytes, _) = usable_map();
+        assert!(matches!(
+            accept_recapture(&bytes, STRIDE + 1, 1, &[]),
+            Err(ExitBootError::MapInvalid)
+        ));
     }
 
     #[test]
