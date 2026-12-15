@@ -398,11 +398,11 @@ fn open_kernel_file(
         // A volume without the image (EFI_FILE_NOT_FOUND) is not a boot
         // failure: keep scanning the remaining volumes. Fail closed with
         // FILE_NOT_FOUND only after every handle has been checked.
-        let handle_opened = status == EFI_SUCCESS && !file.is_null();
+        let handle_opened = file_handle_is_owned_by_caller(status, file);
         if volume_scan_step(status, handle_opened) == VolumeScanStep::KeepScanning {
-            if !file.is_null() {
-                unsafe { close_file(file) };
-            }
+            // UEFI transfers ownership of the output handle only on success.
+            // Never dereference/close a firmware-written pointer after Open()
+            // reports an error, even if the output slot is unexpectedly non-null.
             unsafe { close_file(root) };
             continue;
         }
@@ -430,6 +430,13 @@ enum VolumeScanStep {
     KeepScanning,
 }
 
+/// UEFI FileProtocol::Open transfers a usable handle only on EFI_SUCCESS.
+/// A non-null output value accompanying an error is not owned by the caller
+/// and must never be dereferenced or closed.
+fn file_handle_is_owned_by_caller(status: usize, file: *mut EfiFileProtocol) -> bool {
+    status == EFI_SUCCESS && !file.is_null()
+}
+
 fn volume_scan_step(status: usize, handle_opened: bool) -> VolumeScanStep {
     if status == EFI_SUCCESS && handle_opened {
         VolumeScanStep::Accept
@@ -443,7 +450,7 @@ fn volume_scan_step(status: usize, handle_opened: bool) -> VolumeScanStep {
 /// answer means the firmware behaved inconsistently and the scan must
 /// fail closed instead of silently truncating the volume list.
 fn parse_handle_count(actual_size: usize, handle_size: usize) -> Result<usize, &'static str> {
-    if handle_size == 0 || actual_size == 0 || actual_size % handle_size != 0 {
+    if handle_size == 0 || actual_size == 0 || !actual_size.is_multiple_of(handle_size) {
         return Err("LOCATE_SIZE_INVALID");
     }
     Ok(actual_size / handle_size)
@@ -1035,6 +1042,25 @@ pub unsafe extern "efiapi" fn efi_main(
 #[cfg(test)]
 mod volume_scan_tests {
     use super::*;
+
+    #[test]
+    fn failed_open_does_not_transfer_ownership_of_non_null_output() {
+        let firmware_written_pointer = 1usize as *mut EfiFileProtocol;
+        assert!(!file_handle_is_owned_by_caller(
+            EFI_ERROR_BIT | 14,
+            firmware_written_pointer
+        ));
+    }
+
+    #[test]
+    fn successful_open_transfers_only_a_non_null_handle() {
+        assert!(!file_handle_is_owned_by_caller(
+            EFI_SUCCESS,
+            core::ptr::null_mut()
+        ));
+        let opened_pointer = 1usize as *mut EfiFileProtocol;
+        assert!(file_handle_is_owned_by_caller(EFI_SUCCESS, opened_pointer));
+    }
 
     #[test]
     fn volume_scan_accepts_only_successful_non_null_open() {
