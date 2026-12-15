@@ -2389,3 +2389,15 @@ Next: inspect the current direct-GPT OVMF run and its uploaded debug/serial/host
 2. Implement the retry-safe `ExitBootServices` transaction with final memory-map recapture, stale-key retry, complete loader/kernel reservations and no firmware-service use after successful exit.
 3. Define and validate kernel image placement, relocation, entry ABI, stack, page-table and BootInfo ownership before control transfer.
 4. Continue process isolation, durable VirtIO storage, NIC-backed CellNet, AWOSA userspace, AYUI desktop and installer/recovery integration as separate end-to-end gates.
+
+
+---
+
+## 2026-12-15 — Run 56: bounded ELF64 PT_LOAD kernel-image planning
+
+- Audited the exact main head 77d2915 (Run 55 evidence commit): 509-path tree, 30-member workspace, aweloader sources, CI workflows, project status and prior run reports. Continued exclusively on main; no branch, PR, force push or ref deletion.
+- Source audit confirmed Run 55 priority 4 as the next missing boundary: no bounded ELF64 PT_LOAD load planning existed, and the orphaned elf64.rs used unchecked unsafe pointer casts with no tests and was not registered in lib.rs.
+- New boot/aweloader/src/kernel_image.rs, registered in lib.rs: a fail-closed, allocation-free, safe-read-only load planner (ET_EXEC only, typed KernelImageError, per-segment bounds/permissions/alignment/congruence checks, W^X enforcement, ordered non-overlap validation, 16-segment capacity, 512 MiB footprint bound, entry-point-inside-executable-segment check) producing a KernelLoadPlan.
+- Sixteen host unit tests cover the acceptance path and every rejection class, including a hand-built minimal image that plans successfully.
+- No local cargo, rustc or QEMU was available; validation is exact-head GitHub Actions CI (Quality Gate tests/Clippy/rustfmt, UEFI-target check/Clippy). The planner is unit-tested only and is not yet called from the UEFI entry path, so no emulator-boot or control-transfer claim is made.
+- Detailed evidence: [Run 56 report](AI-DEVELOPMENT-LOG-2026-12-15-run56.md).

@@ -4,6 +4,7 @@ pub mod boot_info;
 pub mod exit_boot;
 pub mod firmware_load;
 pub mod handoff;
+pub mod kernel_image;
 pub mod security;
 pub mod trust;
 pub mod uefi;
@@ -69,7 +70,7 @@ impl LoaderState {
 /// before transferring control to the kernel.
 ///
 /// # Safety
-/// `kernel_entry` must point to a valid AWEOS kernel entry and `info` must be
+/// kernel_entry must point to a valid AWEOS kernel entry and info must be
 /// valid for the lifetime required by the kernel.
 pub unsafe fn handoff(kernel_entry: extern "C" fn(*const BootInfo) -> !, info: &BootInfo) -> ! {
     kernel_entry(info as *const BootInfo)
