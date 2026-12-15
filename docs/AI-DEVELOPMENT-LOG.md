@@ -1,3 +1,23 @@
+## 2026-12-15 — Run 55: close UEFI scan ownership and test-harness gaps
+
+- Resumed from `main` at `de36ffcdc1371da3afd158ea6e64e5aa8f5f9175`. Audited the complete 509-entry Git tree, all 30 workspace members, boot/UEFI loader, x86_64 kernel entry and memory/interrupt/scheduler/IPC/security/storage/network modules, service/runtime crates, native apps, installer sources, CI workflows, project status, readiness docs and Run 54 report. The repository is public, the default branch is `main`, the branch is writable/unprotected, and the authenticated connection has push permission. Existing PRs #55 and #64 were left untouched; no branch or PR was created or checked out.
+
+- Run 54's exact-head Quality Gate failed only in the UEFI Clippy job: `parse_handle_count` manually implemented a multiple check, triggering `clippy::manual_is_multiple_of` under `-D warnings`. The workspace job and UEFI `cargo check` had succeeded. The failure log is available in [Quality Gate run 49388222047](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/49388222047).
+
+- Commit [`aed5424`](https://github.com/ARARAT33/AWE_OS_Cellkernel/commit/aed5424d2bdba6143feb8f0243be164b00496c61) changed the divisibility check to `usize::is_multiple_of`, added an explicit UEFI file-handle ownership predicate, and removed an unsafe `close_file` call on a non-null output pointer returned alongside a failed `Open()` status. UEFI transfers a valid file handle only on success; an error-path output value must not be dereferenced or closed. The exact-head seven workflow families on `aed5424` all passed.
+
+- Audit found that Run 54's six new tests were placed inside `uefi_main.rs`, while `boot/aweloader/Cargo.toml` sets the UEFI binary's `test = false`. Therefore those binary-local tests were not actually part of `cargo test --workspace`. Commit [`de36ffc`](https://github.com/ARARAT33/AWE_OS_Cellkernel/commit/de36ffcdc1371da3afd158ea6e64e5aa8f5f9175) moved the volume-scan helpers into the `aweloader` library as `volume_scan.rs`, re-used them from the UEFI binary, and added seven library unit tests so the workspace test harness can execute them. Exact-head CI for `de36ffc` is pending and will be recorded after completion.
+
+- Local environment: `git` is available, but `cargo`, `rustc` and QEMU are absent. A shallow clone attempt also failed because the execution container could not resolve `github.com`. No local Rust build, unit-test or firmware result is claimed.
+
+- The product boot blocker is unchanged: the ESP builder still does not package a signed `EFI/AWEOS/KERNEL.EWI`, the production trust root is empty, the OVMF workflow expects fail-closed rejection and absence of `EBS:DONE`, and the UEFI path still lacks ELF64 `PT_LOAD` loading and kernel control transfer. GRUB/Multiboot2 QEMU boot is separate evidence and does not prove UEFI handoff. No physical-hardware boot is claimed.
+
+- Broader product audit confirms that several user-space crates remain bounded foundations rather than an end-user OS: `storaged` documents metadata/cache only and no durable device I/O; `netd` has interface/socket/firewall tables but no demonstrated NIC-backed transport; the file manager still renders fixed example entries; and the AOSIN GUI contains hard-coded scan counters and page-state logic rather than a validated disk installer. AWENET remains optional. These gaps remain release blockers.
+
+- Next priorities: (1) obtain exact-head CI for the extracted host-testable scan module; (2) build a CI-only signed `KERNEL.EWI` with ephemeral private signing material and a test-only trust root; (3) prove valid-image OVMF flow through `ExitBootServices` plus unsigned/tampered/unknown-key rejection; (4) implement and validate ELF64 segment loading and transfer; then (5) progress durable VirtIO storage, NIC-backed networking, Ring 3 isolation, AWOSA execution and AYUI device integration as end-to-end vertical slices.
+
+---
+
 ## 2026-12-14 — Run 53: reconcile main-only UEFI/ExitBootServices evidence
 
 - Resumed from exact `main` head `1f0b384192dbf08f3c1d10826916dd45c2a74b2a`; audited the 507-path tree, workspace, current UEFI loader/verification/ExitBootServices code, image builder, boot workflow, previous Run 52 report and readiness/architecture docs.
