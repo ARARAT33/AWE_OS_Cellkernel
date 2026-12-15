@@ -164,3 +164,11 @@ uses a lower-half bootstrap identity map, so user mappings in the same PML4
 region require a deliberate kernel higher-half mapping design before process
 isolation can be activated.
 
+
+
+## UEFI volume discovery update — 2026-12-15
+
+The UEFI loader's multi-volume discovery now has explicit ownership handling: a file handle is accepted only after successful `Open()` with a non-null result; failed-call output pointers are not closed or dereferenced. Handle-count validation uses the standard `is_multiple_of` API. The helpers are in the `aweloader` library so their seven unit tests are actually included in `cargo test --workspace` (the UEFI binary has `test = false`).
+
+Validated source commit `e4cd0e8` passed all seven workflow families. The Quality Gate reported 798 passed tests across 59 targets and zero failures. This is a loader-source and test-harness improvement only; it does not change the boot readiness gate. OVMF still stops at `KERNEL:FILE_NOT_FOUND` and `TRUST_ROOT_NOT_CONFIGURED`, with no `ExitBootServices` completion or kernel handoff. See [Run 55 report](docs/AI-DEVELOPMENT-LOG-2026-12-15-run55.md).
+

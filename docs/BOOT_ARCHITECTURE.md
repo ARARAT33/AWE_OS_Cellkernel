@@ -51,3 +51,11 @@ The common protocol is intentionally tiny. Hardware-specific code belongs in ada
 ## Validation
 
 A boot target is considered supported only after successful boot and automated smoke tests on a real target or a reproducible emulator. 32/64-bit support means that the corresponding toolchain, ABI, boot entry, pointer width, page-table format and scheduler context are implemented and tested; it is not merely a label in a configuration file.
+
+
+
+## UEFI volume discovery evidence — 2026-12-15
+
+The loader accepts a file handle only when UEFI `Open()` returns `EFI_SUCCESS` and a non-null handle. Failed-call output pointers are not treated as owned handles. The volume-scan decision and handle-count validation are in the host-testable `aweloader::volume_scan` library module; seven tests execute under the workspace test harness. Source commit `e4cd0e8` passed all seven CI workflow families.
+
+The OVMF smoke still demonstrates only UEFI entry, allocator and memory-map validation followed by fail-closed rejection because `KERNEL.EWI` is absent and the production trust root is not configured. It does not reach `ExitBootServices` or transfer control to CellKernel. The separate GRUB/Multiboot2 ISO boot result must not be conflated with UEFI handoff.

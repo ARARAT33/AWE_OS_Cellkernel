@@ -2,7 +2,7 @@
 
 **Project track:** AWE development project #2  
 **Status:** Active development / preserved for continued work  
-**Date:** 2026-12-14  
+**Date:** 2026-12-15  
 **Primary branch:** `main`  
 **Preserved snapshot:** `archive/pre-restructure-2026-08-27`
 
@@ -117,3 +117,13 @@ Prioritize the next missing end-to-end boundary and use exact-main CI evidence:
 ## Long-term objective
 
 Build AWE_OS incrementally into a real, reproducible, security-oriented operating system while keeping CellKernel small, modular, auditable, and suitable for continued development over multiple project cycles.
+
+## Exact-main validation snapshot — 2026-12-15
+
+Validated source commit: `e4cd0e813841cfcfb13b9341e07e3f2652aa3a72`.
+
+All seven GitHub Actions workflow families passed on that exact source commit. The Quality Gate ran 798 tests across 59 Rust test targets with zero failures; formatting, workspace check/Clippy and UEFI application check/Clippy passed. Seven volume-scan tests were confirmed in the executed workspace test log.
+
+The UEFI OVMF test still intentionally fails closed after validating UEFI entry, allocator and memory map: the kernel image is absent from the ESP and the production trust root is not configured. `ExitBootServices` and kernel control transfer are not reached. The separate GRUB/Multiboot2 ISO test reached the kernel alive marker. VirtIO QEMU proved device exposure and kernel boot coexistence, not block I/O or persistence.
+
+The image workflow currently emits x86_64 artifacts only. ARM64/RISC-V, physical hardware, end-user disk installation, durable storage, NIC-backed networking, Ring 3 isolation and a fully operational native desktop remain unvalidated.

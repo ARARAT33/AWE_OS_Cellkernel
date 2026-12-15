@@ -75,3 +75,9 @@ The x86_64 UEFI entry, bounded firmware file loader, signed-image verifier call 
 - [ ] Android runtime/ABI compatibility
 
 Compatibility is implemented progressively and tested per API family. “Supports all applications/drivers” is not considered complete until representative software and hardware test matrices pass.
+
+
+
+## Phase 1 evidence note — 2026-12-15
+
+UEFI volume discovery now scans the available Simple File System handles with explicit file-handle ownership rules, and its seven pure contract tests run in the workspace test harness. This does not complete the boot milestone: the current OVMF path still finds no `KERNEL.EWI`, has no production trust root, and does not reach `ExitBootServices` or the kernel entry point.
