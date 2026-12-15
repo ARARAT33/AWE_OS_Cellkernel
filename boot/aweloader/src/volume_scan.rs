@@ -42,7 +42,10 @@ mod tests {
 
     #[test]
     fn successful_open_transfers_only_a_non_null_handle() {
-        assert!(!file_handle_is_owned_by_caller(EFI_SUCCESS, core::ptr::null_mut()));
+        assert!(!file_handle_is_owned_by_caller(
+            EFI_SUCCESS,
+            core::ptr::null_mut::<u8>()
+        ));
         assert!(file_handle_is_owned_by_caller(
             EFI_SUCCESS,
             core::ptr::dangling_mut::<u8>()
@@ -60,10 +63,7 @@ mod tests {
 
     #[test]
     fn volume_scan_accepts_only_success_with_owned_handle() {
-        assert_eq!(
-            volume_scan_step(EFI_SUCCESS, true),
-            VolumeScanStep::Accept
-        );
+        assert_eq!(volume_scan_step(EFI_SUCCESS, true), VolumeScanStep::Accept);
     }
 
     #[test]

@@ -26,14 +26,14 @@ use aweloader::firmware_load::{
     KERNEL_IMAGE_PATH, KernelLoadError, SequentialImageSource, load_kernel_image, utf16_path,
 };
 use aweloader::handoff::{TrustConfig, secure_handoff};
-use aweloader::volume_scan::{
-    EFI_SUCCESS, VolumeScanStep, file_handle_is_owned_by_caller, parse_handle_count,
-    volume_scan_step,
-};
 use aweloader::uefi::{
     EFI_BOOT_SERVICES_SIGNATURE, EFI_DESCRIPTOR_MAX_SIZE, EFI_DESCRIPTOR_MIN_SIZE, EFI_LOADER_DATA,
     EFI_MAX_TABLE_SIZE, EFI_SYSTEM_TABLE_SIGNATURE, NormalizedMemoryMap,
     memory_descriptor_version_supported, normalize_memory_map, validate_efi_table_header,
+};
+use aweloader::volume_scan::{
+    EFI_SUCCESS, VolumeScanStep, file_handle_is_owned_by_caller, parse_handle_count,
+    volume_scan_step,
 };
 const EFI_ERROR_BIT: usize = 1usize << (usize::BITS - 1);
 const EFI_INVALID_PARAMETER: usize = EFI_ERROR_BIT | 2;
