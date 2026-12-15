@@ -26,6 +26,10 @@ use aweloader::firmware_load::{
     KERNEL_IMAGE_PATH, KernelLoadError, SequentialImageSource, load_kernel_image, utf16_path,
 };
 use aweloader::handoff::{TrustConfig, secure_handoff};
+use aweloader::volume_scan::{
+    EFI_SUCCESS, VolumeScanStep, file_handle_is_owned_by_caller, parse_handle_count,
+    volume_scan_step,
+};
 use aweloader::uefi::{
     EFI_BOOT_SERVICES_SIGNATURE, EFI_DESCRIPTOR_MAX_SIZE, EFI_DESCRIPTOR_MIN_SIZE, EFI_LOADER_DATA,
     EFI_MAX_TABLE_SIZE, EFI_SYSTEM_TABLE_SIGNATURE, NormalizedMemoryMap,
@@ -36,7 +40,6 @@ const EFI_INVALID_PARAMETER: usize = EFI_ERROR_BIT | 2;
 const EFI_UNSUPPORTED: usize = EFI_ERROR_BIT | 3;
 const EFI_OUT_OF_RESOURCES: usize = EFI_ERROR_BIT | 9;
 const EFI_SECURITY_VIOLATION: usize = EFI_ERROR_BIT | 26;
-const EFI_SUCCESS: usize = 0;
 const EFI_BUFFER_TOO_SMALL: usize = EFI_ERROR_BIT | 5;
 
 pub type GetMemoryMapFn =
@@ -415,45 +418,6 @@ fn open_kernel_file(
         unsafe { close_file(root) };
     }
     Err("FILE_NOT_FOUND")
-}
-
-/// Pure decision for one volume's Open() result in the kernel-file scan.
-/// The contract: only a successful open that produced a non-null handle can
-/// yield a usable file. Every other outcome, including EFI_FILE_NOT_FOUND,
-/// means the scan must continue through the remaining volumes; "file not
-/// found" is reported only after every Simple File System volume has been
-/// checked. This keeps multi-volume systems (for example a firmware ESP
-/// plus a second partition) from failing boot on the first empty volume.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum VolumeScanStep {
-    Accept,
-    KeepScanning,
-}
-
-/// UEFI FileProtocol::Open transfers a usable handle only on EFI_SUCCESS.
-/// A non-null output value accompanying an error is not owned by the caller
-/// and must never be dereferenced or closed.
-fn file_handle_is_owned_by_caller(status: usize, file: *mut EfiFileProtocol) -> bool {
-    status == EFI_SUCCESS && !file.is_null()
-}
-
-fn volume_scan_step(status: usize, handle_opened: bool) -> VolumeScanStep {
-    if status == EFI_SUCCESS && handle_opened {
-        VolumeScanStep::Accept
-    } else {
-        VolumeScanStep::KeepScanning
-    }
-}
-
-/// Validate the byte count returned by LocateHandle. It must be non-zero
-/// and an exact multiple of the handle size; a truncated or oversized
-/// answer means the firmware behaved inconsistently and the scan must
-/// fail closed instead of silently truncating the volume list.
-fn parse_handle_count(actual_size: usize, handle_size: usize) -> Result<usize, &'static str> {
-    if handle_size == 0 || actual_size == 0 || !actual_size.is_multiple_of(handle_size) {
-        return Err("LOCATE_SIZE_INVALID");
-    }
-    Ok(actual_size / handle_size)
 }
 
 /// Load the reserved kernel image bytes from firmware through the shared,
@@ -1037,76 +1001,6 @@ pub unsafe extern "efiapi" fn efi_main(
         "AWEOS: no verified kernel image was presented; boot stopped.\r\n",
     );
     EFI_UNSUPPORTED
-}
-
-#[cfg(test)]
-mod volume_scan_tests {
-    use super::*;
-
-    #[test]
-    fn failed_open_does_not_transfer_ownership_of_non_null_output() {
-        let firmware_written_pointer = 1usize as *mut EfiFileProtocol;
-        assert!(!file_handle_is_owned_by_caller(
-            EFI_ERROR_BIT | 14,
-            firmware_written_pointer
-        ));
-    }
-
-    #[test]
-    fn successful_open_transfers_only_a_non_null_handle() {
-        assert!(!file_handle_is_owned_by_caller(
-            EFI_SUCCESS,
-            core::ptr::null_mut()
-        ));
-        let opened_pointer = 1usize as *mut EfiFileProtocol;
-        assert!(file_handle_is_owned_by_caller(EFI_SUCCESS, opened_pointer));
-    }
-
-    #[test]
-    fn volume_scan_accepts_only_successful_non_null_open() {
-        assert_eq!(volume_scan_step(EFI_SUCCESS, true), VolumeScanStep::Accept);
-    }
-
-    #[test]
-    fn volume_scan_keeps_scanning_on_file_not_found() {
-        // EFI_FILE_NOT_FOUND (EFI_ERROR_BIT | 14) must keep the scan alive
-        // on the remaining volumes; the first empty volume must not abort
-        // the boot.
-        assert_eq!(
-            volume_scan_step(EFI_ERROR_BIT | 14, false),
-            VolumeScanStep::KeepScanning
-        );
-    }
-
-    #[test]
-    fn volume_scan_keeps_scanning_on_firmware_error() {
-        assert_eq!(
-            volume_scan_step(EFI_ERROR_BIT | 1, true),
-            VolumeScanStep::KeepScanning
-        );
-    }
-
-    #[test]
-    fn volume_scan_rejects_success_with_null_handle() {
-        assert_eq!(
-            volume_scan_step(EFI_SUCCESS, false),
-            VolumeScanStep::KeepScanning
-        );
-    }
-
-    #[test]
-    fn parse_handle_count_accepts_exact_multiples() {
-        assert_eq!(parse_handle_count(8, 8), Ok(1));
-        assert_eq!(parse_handle_count(64, 8), Ok(8));
-        assert_eq!(parse_handle_count(8, 4), Ok(2));
-    }
-
-    #[test]
-    fn parse_handle_count_rejects_zero_and_truncated_counts() {
-        assert_eq!(parse_handle_count(0, 8), Err("LOCATE_SIZE_INVALID"));
-        assert_eq!(parse_handle_count(10, 8), Err("LOCATE_SIZE_INVALID"));
-        assert_eq!(parse_handle_count(64, 0), Err("LOCATE_SIZE_INVALID"));
-    }
 }
 
 #[panic_handler]
