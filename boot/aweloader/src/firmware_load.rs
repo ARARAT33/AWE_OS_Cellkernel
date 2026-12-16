@@ -1,3 +1,4 @@
+
 //! Firmware-side kernel image loading for the AWEOS UEFI boot path.
 //!
 //! This module turns bytes read from the EFI System Partition into a
