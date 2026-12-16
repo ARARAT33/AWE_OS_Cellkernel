@@ -1,4 +1,3 @@
-#![no_std]
 
 //! Boot-time trust store for AWEOS image verification.
 //!
