@@ -35,16 +35,20 @@ pub struct Bar {
 }
 
 impl Bar {
+    /// Validate a resolved config-region window. A region is a
+    /// sub-window of a BAR at a capability-supplied offset, so its
+    /// length need not be a power of two and its base need not be
+    /// aligned to its length (the BAR itself, checked during
+    /// resolution, is the power-of-two-aligned object). What must
+    /// hold here: a real, non-empty window that does not wrap.
     pub fn validate(self) -> Result<(), PciError> {
-        if self.size == 0 || !self.size.is_power_of_two() {
-            return Err(PciError::InvalidBar);
-        }
-        if self.base & (self.size - 1) != 0 {
+        if self.base == 0 || self.size == 0 {
             return Err(PciError::InvalidBar);
         }
         if self.is_io && self.base > u32::MAX as u64 {
             return Err(PciError::InvalidBar);
         }
+        self.end()?;
         Ok(())
     }
 
@@ -79,6 +83,9 @@ pub struct VirtioPciCapabilities {
     pub common_cfg: Bar,
     pub notify_cfg: Bar,
     pub device_cfg: Option<Bar>,
+    pub isr_cfg: Option<Bar>,
+    /// Per-queue notify offset multiplier from the notify capability.
+    pub notify_off_multiplier: u32,
     pub is_modern: bool,
 }
 
@@ -92,6 +99,9 @@ impl VirtioPciCapabilities {
         if let Some(cfg) = self.device_cfg {
             // Device-specific config is optional, but when present it must be a
             // real MMIO/IO window just like the mandatory capabilities.
+            cfg.validate()?;
+        }
+        if let Some(cfg) = self.isr_cfg {
             cfg.validate()?;
         }
         Ok(())
@@ -450,6 +460,8 @@ mod tests {
                 prefetchable: false,
             },
             device_cfg: None,
+            isr_cfg: None,
+            notify_off_multiplier: 4,
             is_modern: true,
         }
     }
@@ -478,16 +490,35 @@ mod tests {
             .validate()
             .is_ok()
         );
-        assert_eq!(
+        // A resolved region window: non-power-of-two length at a
+        // capability offset inside its BAR is valid.
+        assert!(
             Bar {
-                base: 0x1800,
-                size: 0x1000,
+                base: 0x3040,
+                size: 56,
                 is_io: false,
                 prefetchable: false
             }
-            .validate(),
-            Err(PciError::InvalidBar)
+            .validate()
+            .is_ok()
         );
+        // Zero base / zero size are never real windows.
+        for bar in [
+            Bar {
+                base: 0,
+                size: 0x1000,
+                is_io: false,
+                prefetchable: false,
+            },
+            Bar {
+                base: 0x1000,
+                size: 0,
+                is_io: false,
+                prefetchable: false,
+            },
+        ] {
+            assert_eq!(bar.validate(), Err(PciError::InvalidBar));
+        }
         assert_eq!(
             Bar {
                 base: u64::MAX - 3,
