@@ -1,4 +1,3 @@
-
 //! Bounded ELF64 PT_LOAD kernel-image planning for the AWEOS boot path.
 //!
 //! This module turns a loaded kernel image into a validated load plan: the
