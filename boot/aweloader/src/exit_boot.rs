@@ -22,8 +22,8 @@ use core::cell::UnsafeCell;
 use awe_boot_protocol::MEMORY_REGION_USABLE;
 
 use crate::uefi::{
-    EFI_DESCRIPTOR_MAX_SIZE, EFI_DESCRIPTOR_MIN_SIZE, EFI_LOADER_CODE, EFI_LOADER_DATA,
-    NormalizedMemoryMap, normalize_memory_map, parse_memory_map,
+    EFI_CONVENTIONAL_MEMORY, EFI_DESCRIPTOR_MAX_SIZE, EFI_DESCRIPTOR_MIN_SIZE, EFI_LOADER_CODE,
+    EFI_LOADER_DATA, NormalizedMemoryMap, normalize_memory_map, parse_memory_map,
 };
 
 /// Upper bound on the post-loader memory-map buffer used for the
@@ -58,6 +58,11 @@ pub enum ExitBootError {
     MapInvalid,
     /// The recaptured map no longer covers a loader-owned code/data range.
     CoverageLost,
+    /// A kernel segment destination is not fully covered by conventional
+    /// (free) memory in the recaptured map, so copying there after
+    /// ExitBootServices would overwrite firmware, runtime, ACPI, MMIO or
+    /// otherwise non-free memory.
+    DestinationNotFree,
     /// The final memory map could not be converted into a valid BootInfo.
     BootInfoRejected,
     /// The firmware reports an unsupported descriptor ABI version.
@@ -77,6 +82,7 @@ impl ExitBootError {
             ExitBootError::MapBufferTooSmall => "MAP_BUFFER_TOO_SMALL",
             ExitBootError::MapInvalid => "MAP_INVALID",
             ExitBootError::CoverageLost => "COVERAGE_LOST",
+            ExitBootError::DestinationNotFree => "DEST_NOT_FREE",
             ExitBootError::BootInfoRejected => "BOOTINFO_REJECTED",
             ExitBootError::DescriptorVersionUnsupported => "DESCRIPTOR_VERSION",
             ExitBootError::ExitBootServicesFailed => "EBS_STATUS",
@@ -167,13 +173,22 @@ fn range_covered(map: &NormalizedMemoryMap, base: u64, length: u64) -> bool {
     true
 }
 
-/// Check that a required loader-owned range is covered only by EFI loader
-/// code/data descriptors. These descriptors are intentionally normalized as
-/// RESERVED in BootInfo; they are not conventional memory and must not be
-/// rejected merely because they are unavailable to the kernel allocator.
-fn loader_range_covered(bytes: &[u8], descriptor_size: usize, base: u64, length: u64) -> bool {
+/// Check that a range is covered only by descriptors whose type is in
+/// `allowed`. Descriptors must already have passed normalization (sorted,
+/// non-overlapping); the walk then only has to prove there is no gap and
+/// no disallowed descriptor under the range. `allow_empty` distinguishes
+/// loader-owned ranges (an empty one needs no coverage) from kernel
+/// segment destinations (an empty destination is never valid).
+fn typed_range_covered(
+    bytes: &[u8],
+    descriptor_size: usize,
+    base: u64,
+    length: u64,
+    allowed: &[u32],
+    allow_empty: bool,
+) -> bool {
     if length == 0 {
-        return true;
+        return allow_empty;
     }
     let Some(end) = base.checked_add(length) else {
         return false;
@@ -196,9 +211,7 @@ fn loader_range_covered(bytes: &[u8], descriptor_size: usize, base: u64, length:
         if region_end <= cursor {
             continue;
         }
-        if descriptor.physical_start > cursor
-            || !matches!(descriptor.typ, EFI_LOADER_CODE | EFI_LOADER_DATA)
-        {
+        if descriptor.physical_start > cursor || !allowed.contains(&descriptor.typ) {
             return false;
         }
         cursor = region_end.min(end);
@@ -210,9 +223,40 @@ fn loader_range_covered(bytes: &[u8], descriptor_size: usize, base: u64, length:
 }
 
 fn loader_ranges_covered(bytes: &[u8], descriptor_size: usize, required: &[(u64, u64)]) -> bool {
-    required
-        .iter()
-        .all(|&(base, length)| loader_range_covered(bytes, descriptor_size, base, length))
+    // Loader code/data descriptors are intentionally normalized as
+    // RESERVED in BootInfo; they are not conventional memory and must not
+    // be rejected merely because they are unavailable to the allocator.
+    required.iter().all(|&(base, length)| {
+        typed_range_covered(
+            bytes,
+            descriptor_size,
+            base,
+            length,
+            &[EFI_LOADER_CODE, EFI_LOADER_DATA],
+            true,
+        )
+    })
+}
+
+/// True when every kernel segment destination is fully covered by
+/// conventional memory in the recaptured map. Conventional is the only
+/// type that is unambiguously free to overwrite after ExitBootServices:
+/// loader/boot-services ranges may hold the executing loader, runtime
+/// and ACPI NVS/reclaim ranges must survive for firmware/ACPI, and
+/// reserved/unusable/MMIO ranges are not RAM at all. Transfer planning
+/// alone cannot prove this, because it never sees the final map.
+fn destinations_free(bytes: &[u8], descriptor_size: usize, destinations: &[(u64, u64)]) -> bool {
+    !destinations.is_empty()
+        && destinations.iter().all(|&(base, length)| {
+            typed_range_covered(
+                bytes,
+                descriptor_size,
+                base,
+                length,
+                &[EFI_CONVENTIONAL_MEMORY],
+                false,
+            )
+        })
 }
 
 /// Validate a post-loader memory-map recapture before ExitBootServices.
@@ -227,6 +271,39 @@ pub fn accept_recapture(
     map_key: usize,
     required: &[(u64, u64)],
 ) -> Result<ExitBootMap, ExitBootError> {
+    accept_recapture_inner(bytes, descriptor_size, map_key, required, None)
+}
+
+/// Like `accept_recapture`, and additionally proves every kernel segment
+/// destination range is conventional-memory-covered in this exact
+/// recaptured map. The UEFI entry must use this form: without it, a
+/// signed image could place a segment over runtime-services, ACPI,
+/// MMIO or loader memory and nothing in the final map would stop the
+/// post-ExitBootServices copy. Checked on every retry recapture, since
+/// the map (and therefore what is free) can change between attempts.
+pub fn accept_recapture_with_destinations(
+    bytes: &[u8],
+    descriptor_size: usize,
+    map_key: usize,
+    required: &[(u64, u64)],
+    destinations: &[(u64, u64)],
+) -> Result<ExitBootMap, ExitBootError> {
+    accept_recapture_inner(
+        bytes,
+        descriptor_size,
+        map_key,
+        required,
+        Some(destinations),
+    )
+}
+
+fn accept_recapture_inner(
+    bytes: &[u8],
+    descriptor_size: usize,
+    map_key: usize,
+    required: &[(u64, u64)],
+    destinations: Option<&[(u64, u64)]>,
+) -> Result<ExitBootMap, ExitBootError> {
     if !descriptor_stride_ok(descriptor_size) {
         return Err(ExitBootError::DescriptorSizeInvalid);
     }
@@ -234,6 +311,11 @@ pub fn accept_recapture(
         normalize_memory_map(bytes, descriptor_size).map_err(|_| ExitBootError::MapInvalid)?;
     if !loader_ranges_covered(bytes, descriptor_size, required) {
         return Err(ExitBootError::CoverageLost);
+    }
+    if let Some(destinations) = destinations {
+        if !destinations_free(bytes, descriptor_size, destinations) {
+            return Err(ExitBootError::DestinationNotFree);
+        }
     }
     Ok(ExitBootMap { map, map_key })
 }
@@ -250,8 +332,8 @@ mod tests {
 
     use super::*;
     use crate::uefi::{
-        EFI_CONVENTIONAL_MEMORY, EFI_LOADER_CODE, EFI_LOADER_DATA, EFI_MEMORY_MAPPED_IO,
-        UefiMemoryDescriptor,
+        EFI_ACPI_MEMORY_NVS, EFI_ACPI_RECLAIM_MEMORY, EFI_CONVENTIONAL_MEMORY, EFI_LOADER_CODE,
+        EFI_LOADER_DATA, EFI_MEMORY_MAPPED_IO, EFI_RUNTIME_SERVICES_DATA, UefiMemoryDescriptor,
     };
     use std::vec;
     use std::vec::Vec;
@@ -457,6 +539,87 @@ mod tests {
             accept_recapture(&[], STRIDE, 1, &[]),
             Err(ExitBootError::MapInvalid)
         ));
+    }
+
+    #[test]
+    fn destinations_must_be_conventional_memory_covered() {
+        // Conventional destination spanning two adjacent descriptors.
+        let descriptors = [
+            descriptor(EFI_CONVENTIONAL_MEMORY, 0x0010_0000, 0x10),
+            descriptor(EFI_CONVENTIONAL_MEMORY, 0x0011_0000, 0x10),
+            descriptor(EFI_LOADER_DATA, 0x0020_0000, 0x10),
+        ];
+        let bytes = map_bytes(&descriptors, STRIDE);
+        let captured = accept_recapture_with_destinations(
+            &bytes,
+            STRIDE,
+            9,
+            &[(0x0020_0000, 0x1000)],
+            &[(0x0010_8000, 0x1_0000)],
+        )
+        .expect("conventional-covered destination must pass");
+        assert_eq!(captured.map_key, 9);
+    }
+
+    #[test]
+    fn destinations_over_non_free_memory_are_rejected() {
+        // Loader, runtime, ACPI reclaim/NVS and MMIO destinations would
+        // each be overwritten by the post-EBS copy; all must fail closed
+        // even though transfer planning (which never sees the final map)
+        // accepted the placement.
+        for typ in [
+            EFI_LOADER_CODE,
+            EFI_LOADER_DATA,
+            EFI_RUNTIME_SERVICES_DATA,
+            EFI_ACPI_RECLAIM_MEMORY,
+            EFI_ACPI_MEMORY_NVS,
+            EFI_MEMORY_MAPPED_IO,
+        ] {
+            let descriptors = [descriptor(typ, 0x0010_0000, 0x10)];
+            let bytes = map_bytes(&descriptors, STRIDE);
+            assert!(
+                matches!(
+                    accept_recapture_with_destinations(
+                        &bytes,
+                        STRIDE,
+                        1,
+                        &[],
+                        &[(0x0010_0000, 0x1000)]
+                    ),
+                    Err(ExitBootError::DestinationNotFree)
+                ),
+                "descriptor type {typ} must not be a segment destination"
+            );
+        }
+    }
+
+    #[test]
+    fn destination_spanning_conventional_into_reserved_is_rejected() {
+        let descriptors = [
+            descriptor(EFI_CONVENTIONAL_MEMORY, 0x0010_0000, 1),
+            descriptor(EFI_RUNTIME_SERVICES_DATA, 0x0010_1000, 1),
+        ];
+        let bytes = map_bytes(&descriptors, STRIDE);
+        // Head is free, tail is runtime memory: still rejected.
+        assert!(matches!(
+            accept_recapture_with_destinations(&bytes, STRIDE, 1, &[], &[(0x0010_0800, 0x1000)]),
+            Err(ExitBootError::DestinationNotFree)
+        ));
+        // Gap with no descriptor at all under the tail.
+        assert!(matches!(
+            accept_recapture_with_destinations(&bytes, STRIDE, 1, &[], &[(0x0010_0000, 0x4000)]),
+            Err(ExitBootError::DestinationNotFree)
+        ));
+        // No destinations, and a zero-length destination, are invalid.
+        assert!(matches!(
+            accept_recapture_with_destinations(&bytes, STRIDE, 1, &[], &[]),
+            Err(ExitBootError::DestinationNotFree)
+        ));
+        assert!(matches!(
+            accept_recapture_with_destinations(&bytes, STRIDE, 1, &[], &[(0x0010_0000, 0)]),
+            Err(ExitBootError::DestinationNotFree)
+        ));
+        assert_eq!(ExitBootError::DestinationNotFree.reason(), "DEST_NOT_FREE");
     }
 
     #[test]
