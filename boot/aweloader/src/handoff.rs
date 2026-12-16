@@ -1,4 +1,3 @@
-#![no_std]
 
 //! Fail-closed secure-handoff contract for the AWEOS boot path.
 //!
@@ -16,9 +15,10 @@
 //!   whose SHA-256 digest and Ed25519-authenticated manifest are verified
 //!   against the immutable boot trust store before handoff.
 //!
-//! The UEFI boot stage does not yet consume this contract; wiring it into
-//! the UEFI entry with an immutable production trust root and QEMU
-//! unsigned/tampered-image rejection assertions remains explicit future
+//! The UEFI entry consumes this contract and then requires a validated
+//! transfer plan (see transfer_plan) before ExitBootServices. No
+//! production trust root is provisioned yet, and QEMU
+//! unsigned/tampered-image rejection assertions remain explicit future
 //! work. Nothing here claims end-to-end Secure Boot.
 
 use crate::LoaderState;
