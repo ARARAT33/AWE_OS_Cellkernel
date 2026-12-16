@@ -512,8 +512,7 @@ mod tests {
     #[test]
     fn signed_manifest_entry_must_match_the_elf_entry() {
         let payload = elf64_kernel_payload();
-        let (image, store, _) =
-            signed_image_with_payload(0x42, 7, &payload, ELF_TEST_ENTRY + 1);
+        let (image, store, _) = signed_image_with_payload(0x42, 7, &payload, ELF_TEST_ENTRY + 1);
         let verified = secure_handoff(&image, Architecture::X86_64, &store).unwrap();
 
         assert_eq!(
