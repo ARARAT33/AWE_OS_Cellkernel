@@ -1,3 +1,4 @@
+
 //! Boot-time trust store for AWEOS image verification.
 //!
 //! The store holds the Ed25519 public keys that the loader is allowed to

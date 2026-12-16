@@ -105,6 +105,29 @@ impl VirtioPciCapabilities {
         if let Some(cfg) = self.isr_cfg {
             cfg.validate()?;
         }
+        // Resolved windows in the same address space must be
+        // disjoint. The capability parser proves same-BAR regions
+        // do not overlap, but regions in different BARs (or caps
+        // constructed directly) can still resolve to overlapping
+        // absolute ranges when BAR windows alias, letting e.g. a
+        // notify write land inside the common config structure.
+        let windows = [
+            Some(self.common_cfg),
+            Some(self.notify_cfg),
+            self.device_cfg,
+            self.isr_cfg,
+        ];
+        for (index, first) in windows.iter().enumerate() {
+            for second in &windows[index + 1..] {
+                if let (Some(first), Some(second)) = (first, second)
+                    && first.is_io == second.is_io
+                    && first.base < second.end()?
+                    && second.base < first.end()?
+                {
+                    return Err(PciError::InvalidBar);
+                }
+            }
+        }
         Ok(())
     }
 }
@@ -182,25 +205,111 @@ pub const PCI_CAP_ID_VENDOR: u8 = 0x09;
 /// pointer landing inside one is an overlapping interpretation,
 /// exactly as for a VirtIO vendor capability.
 const PCI_CAP_ID_PM: u8 = 0x01;
+const PCI_CAP_ID_AGP: u8 = 0x02;
+const PCI_CAP_ID_VPD: u8 = 0x03;
+const PCI_CAP_ID_SLOTID: u8 = 0x04;
 const PCI_CAP_ID_MSI: u8 = 0x05;
+const PCI_CAP_ID_CHSWP: u8 = 0x06;
+const PCI_CAP_ID_PCIX: u8 = 0x07;
+const PCI_CAP_ID_HT: u8 = 0x08;
+const PCI_CAP_ID_DBG: u8 = 0x0a;
+const PCI_CAP_ID_CCRC: u8 = 0x0b;
+const PCI_CAP_ID_SHPC: u8 = 0x0c;
+const PCI_CAP_ID_SSVID: u8 = 0x0d;
+const PCI_CAP_ID_AGP3: u8 = 0x0e;
+const PCI_CAP_ID_SECDEV: u8 = 0x0f;
 const PCI_CAP_ID_PCIE: u8 = 0x10;
 const PCI_CAP_ID_MSIX: u8 = 0x11;
+const PCI_CAP_ID_SATA: u8 = 0x12;
+const PCI_CAP_ID_AF: u8 = 0x13;
+const PCI_CAP_ID_EA: u8 = 0x14;
+const PCI_CAP_ID_FPB: u8 = 0x15;
 
 /// Minimum extent of a standard capability whose layout is known,
-/// or `None` when this driver cannot size it (it is then skipped
-/// after pointer/duplicate validation only). Lengths are
-/// conservative lower bounds, never larger than the real structure:
-/// PM is 8 bytes, MSI-X is 12, a PCIe capability always carries at
-/// least its capability register and device-capabilities dword, and
-/// MSI grows with its 64-bit-address and per-vector-masking bits in
-/// the message-control register.
-fn standard_cap_min_len(cap_id: u8, config: &[u8], at: usize) -> Option<usize> {
-    match cap_id {
-        PCI_CAP_ID_PM => Some(8),
+/// `None` when this driver cannot size it (it is then skipped after
+/// pointer/duplicate validation only), or `Some(Err(..))` when a
+/// sized structure is itself malformed (declared length below its
+/// register block, or a variable-length entry walk running off the
+/// snapshot). Lengths are conservative lower bounds, never larger
+/// than the real structure: VPD is 8 bytes, MSI-X is 12, PM and
+/// PCIe capabilities are validated/sized from their capability
+/// registers (see their arms below), SATA is 8 or 16 with inline
+/// registers, and MSI grows with its 64-bit-address and
+/// per-vector-masking bits in the message-control register. AF
+/// declares its own length; EA's extent is the header plus its
+/// sized entries. The
+/// remaining assigned IDs are sized too, however implausible on a
+/// VirtIO function: AGP/AGP-8x carry version, status, and command
+/// dwords (12), PCI-X carries command plus status (8 in the type-0
+/// form; the bridge form is larger), SHPC and bridge subsystem-ID
+/// carry a second dword (base offset / subsystem IDs, 8), and
+/// every HyperTransport block carries at least a dword past its
+/// command word (8; link blocks run far longer). Slot-ID,
+/// CompactPCI hot-swap, debug-port, central-resource-control, and
+/// secure-device register blocks fit their first dword, so 4.
+/// Flattening Portal Bridge (0x15, the last assigned standard ID)
+/// carries header, capabilities, RID/MEM vector-control, and
+/// vector access control/data dwords: 36 bytes, however implausible
+/// on a type-0 VirtIO function (FPB is defined for bridge ports).
+/// Without these extents the chain could converge into the payload
+/// of e.g. an EA entry, the PCIe device-control dword, or an AGP
+/// status dword and reinterpret those bytes as a fabricated
+/// VirtIO capability, which the visited-pointer cycle check alone
+/// cannot see: the converging pointer names a fresh offset, not a
+/// revisited one. Truly unassigned/future IDs stay unsized: the
+/// standard header has no generic length byte (byte +2 is
+/// structure-specific — a version, a control word, a BAR/offset
+/// encoding), so inventing a length from it would reject valid
+/// future layouts; they are skipped after pointer/duplicate
+/// validation only.
+fn standard_cap_min_len(cap_id: u8, config: &[u8], at: usize) -> Option<Result<usize, PciError>> {
+    // Caller guarantees at + 4 <= 256 (dword-aligned pointer inside
+    // the snapshot), so the first dword is always readable; reads
+    // past it are bounds-checked per structure below.
+    let len = match cap_id {
+        PCI_CAP_ID_SLOTID | PCI_CAP_ID_CHSWP | PCI_CAP_ID_DBG | PCI_CAP_ID_CCRC
+        | PCI_CAP_ID_SECDEV => 4,
+        PCI_CAP_ID_VPD | PCI_CAP_ID_PCIX | PCI_CAP_ID_HT | PCI_CAP_ID_SHPC | PCI_CAP_ID_SSVID => 8,
+        PCI_CAP_ID_PM => {
+            // PMC register at +2: version bits 2:0. The assigned
+            // versions (1, 2, and 3 for PM 1.0, 1.1, and 1.2) all
+            // carry the same register block — PMC at +2, PMCSR at
+            // +4, and the PMCSR_BSE/Data bytes at +6/+7 — so the
+            // extent is 8 bytes regardless of version. Version 0
+            // is unassigned, so (as with a version-0 PCIe
+            // capability) the structure is malformed rather than
+            // sized by guesswork: a zeroed or fabricated payload
+            // must not pass as a PM capability merely because its
+            // next pointer happens to land past +8. A later
+            // version is sized by the same 8-byte lower bound
+            // instead of rejected, matching the PCIe arm's
+            // later-version handling. No other PMC bit is checked:
+            // the remaining fields describe optional power states
+            // and wake support this driver does not consume.
+            if read_u16le(config, at + 2) & 0x7 == 0 {
+                return Some(Err(PciError::InvalidCapabilityList));
+            }
+            8
+        }
+        PCI_CAP_ID_AGP | PCI_CAP_ID_AGP3 => 12,
         PCI_CAP_ID_MSI => {
-            // Caller guarantees at + 4 <= 256 (dword-aligned pointer
-            // inside the snapshot), so message control is readable.
             let control = read_u16le(config, at + 2);
+            // Message Control layout: enable bit 0, multiple-message
+            // capable 3:1, multiple-message enable 6:4, 64-bit
+            // address bit 7, per-vector masking bit 8, extended
+            // message data capable bit 9 / enable bit 10, and bits
+            // 15:11 reserved. A nonzero reserved field, or extended
+            // data enabled without being capable, cannot come from a
+            // real function: the structure is malformed rather than
+            // sized by guesswork (same rule as version-0 PM/PCIe).
+            // The enable/MMC/MME fields themselves are not checked:
+            // they describe interrupt state this driver does not
+            // consume, and firmware may legitimately leave MSI
+            // enabled. Extended message data rides in the upper
+            // half of the message-data dword, so it adds no extent.
+            if control & 0xf800 != 0 || (control & (1 << 10) != 0 && control & (1 << 9) == 0) {
+                return Some(Err(PciError::InvalidCapabilityList));
+            }
             let mut len = 12;
             if control & (1 << 7) != 0 {
                 len += 4; // 64-bit message address
@@ -208,12 +317,94 @@ fn standard_cap_min_len(cap_id: u8, config: &[u8], at: usize) -> Option<usize> {
             if control & (1 << 8) != 0 {
                 len += 8; // mask + pending dwords
             }
-            Some(len)
+            len
         }
-        PCI_CAP_ID_PCIE => Some(8),
-        PCI_CAP_ID_MSIX => Some(12),
-        _ => None,
-    }
+        PCI_CAP_ID_PCIE => {
+            // Capability register at +2: version bits 3:0,
+            // device/port type bits 7:4. Every function carries
+            // device capabilities (+4) and device control/status
+            // (+8). Endpoints (types 0/1) also carry link
+            // capabilities/control-status at +12/+16, which
+            // root-complex integrated endpoints and event
+            // collectors (9/0xa) omit, so v1 is 20 or 12 bytes.
+            // Version 2 appends device capabilities/control 2 at
+            // the fixed offsets +36/+40 — the slot/root dwords
+            // between are reserved space inside the structure,
+            // not free config space a later capability may occupy
+            // — and endpoints add link capabilities/control 2 at
+            // +44/+48, so v2 is 52 or 44 bytes. A later version
+            // can only append past those fixed offsets, so it is
+            // sized as v2. Version 0 is unassigned, and bridge
+            // port types (4..=8) are header-type-1 functions
+            // while types 2, 3, and 0xb..=0xf are reserved: any
+            // of those contradicts the header-type-0 function the
+            // caller required, so the structure is malformed
+            // here rather than sized by guesswork. Without this,
+            // the chain could converge into e.g. the link or
+            // device-2 registers of a v2 endpoint (the common
+            // VirtIO presentation) and reinterpret them as a
+            // fabricated VirtIO capability.
+            let cap_reg = read_u16le(config, at + 2);
+            let version = cap_reg & 0xf;
+            let port_type = (cap_reg >> 4) & 0xf;
+            if version == 0 {
+                return Some(Err(PciError::InvalidCapabilityList));
+            }
+            let endpoint = match port_type {
+                0 | 1 => true,
+                9 | 0xa => false,
+                _ => return Some(Err(PciError::InvalidCapabilityList)),
+            };
+            match (version >= 2, endpoint) {
+                (false, true) => 20,
+                (false, false) => 12,
+                (true, true) => 52,
+                (true, false) => 44,
+            }
+        }
+        PCI_CAP_ID_MSIX => 12,
+        PCI_CAP_ID_FPB => 36,
+        PCI_CAP_ID_SATA => {
+            // Register-location dword at +4; the inline form
+            // (specifier 0xf) appends the HBA registers in config
+            // space, doubling the structure to 16 bytes. A SATA
+            // capability truncated before +8 is rejected by the
+            // caller's extent check either way.
+            if at + 8 <= 256 && read_u32le(config, at + 4) & 0xf == 0xf {
+                16
+            } else {
+                8
+            }
+        }
+        PCI_CAP_ID_AF => {
+            // Byte +2 declares the structure length; the register
+            // block (capabilities/control/status) needs 6 bytes.
+            let declared = config[at + 2] as usize;
+            if declared < 6 {
+                return Some(Err(PciError::InvalidCapabilityList));
+            }
+            declared
+        }
+        PCI_CAP_ID_EA => {
+            // Header dword (entry count in byte +2, masked to 6
+            // bits), then that many entries from +4 (header type 0
+            // is enforced by the caller, so no bridge bus-number
+            // dword). Each entry header's low 3 bits count the
+            // dwords after the header dword itself.
+            let entries = (config[at + 2] & 0x3f) as usize;
+            let mut cursor = at + 4;
+            for _ in 0..entries {
+                if cursor + 4 > 256 {
+                    return Some(Err(PciError::InvalidCapabilityList));
+                }
+                let entry_dwords = (read_u32le(config, cursor) & 0x7) as usize;
+                cursor += 4 * (entry_dwords + 1);
+            }
+            cursor - at
+        }
+        _ => return None,
+    };
+    Some(Ok(len))
 }
 /// VirtIO capability `cfg_type` values (virtio spec, PCI transport).
 pub const VIRTIO_PCI_CAP_COMMON_CFG: u8 = 1;
@@ -250,6 +441,21 @@ pub struct VirtioNotifyRegion {
     pub notify_off_multiplier: u32,
 }
 
+/// MSI-X table and PBA windows decoded from the MSI-X
+/// capability. Locations only, like `VirtioCapRegion`: the
+/// parser proves the BIRs name real BAR slots, the extents do
+/// not wrap, and both windows are disjoint from each other and
+/// from every VirtIO region in the same BAR. Whether each BIR
+/// names an assigned memory BAR (not I/O, reserved, the upper
+/// slot of a 64-bit BAR, or an absent/zero-size BAR) and the
+/// window fits inside that BAR's sized length is the probe
+/// layer's check, since only it owns BAR types and lengths.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct MsixCapRegions {
+    pub table: VirtioCapRegion,
+    pub pba: VirtioCapRegion,
+}
+
 /// VirtIO config regions discovered from the PCI capability list.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct VirtioPciCapRegions {
@@ -257,6 +463,7 @@ pub struct VirtioPciCapRegions {
     pub notify: VirtioNotifyRegion,
     pub isr: Option<VirtioCapRegion>,
     pub device: Option<VirtioCapRegion>,
+    pub msix: Option<MsixCapRegions>,
 }
 
 impl VirtioPciCapRegions {
@@ -331,8 +538,14 @@ fn validate_region(
 
 /// Parse and harden the VirtIO PCI capability list from a 256-byte
 /// config-space snapshot (the caller owns config reads; this performs
-/// no I/O). Fail-closed on every structural defect a hostile or broken
-/// device could present:
+/// no I/O). The snapshot must be exactly 256 bytes: PCIe extended
+/// capabilities live at 0x100+ in the 4 KiB extended config space,
+/// which this parser neither receives nor needs (VirtIO discovery
+/// uses standard vendor capabilities, and the platform config
+/// accessor addresses only the legacy 256 bytes), so a longer
+/// snapshot fails closed rather than silently ignoring the extended
+/// region a caller might believe was audited. Fail-closed on every
+/// structural defect a hostile or broken device could present:
 ///
 /// * status register must advertise a capability list, header type 0;
 /// * every capability pointer is dword-aligned, at/after 0x40 (never
@@ -349,19 +562,33 @@ fn validate_region(
 /// * regions sharing a BAR must not overlap each other;
 /// * standard (non-vendor) capabilities are not trusted blindly
 ///   either: the reserved null ID (0) is rejected, each standard ID
-///   may appear at most once, and where the structure extent is
-///   known (PM/MSI/PCIe/MSI-X) it must fit the snapshot and no
-///   capability pointer may land inside it — otherwise payload
-///   bytes of e.g. an MSI-X capability could be reinterpreted as a
-///   fabricated VirtIO capability.
+///   may appear at most once (HyperTransport blocks excepted — they
+///   legitimately repeat per link/feature), and every assigned
+///   standard ID's known minimum extent must fit the snapshot with
+///   no capability pointer landing inside it — otherwise the chain
+///   could converge into payload bytes of e.g. an MSI-X, EA, or AGP
+///   capability and reinterpret them as a fabricated VirtIO
+///   capability, a fresh offset the cycle check cannot see;
+/// * an MSI-X capability's table and PBA windows (BIR + offset,
+///   sized from the message-control table-size field) must name a
+///   real BAR (BIR 0..=5; 6/7 are reserved), must not wrap, and
+///   must be disjoint from each other and from every returned
+///   VirtIO region in the same BAR — otherwise programming
+///   interrupt entries would corrupt VirtIO config, or queue
+///   programming would corrupt the interrupt table. The windows
+///   are returned in `msix` so the probe layer can complete the
+///   check this parser cannot: each BIR must name an assigned
+///   memory BAR and the window must fit its sized length.
 ///
-/// Unknown capability IDs and future VirtIO `cfg_type`s are skipped
-/// (after the same pointer validation), so newer devices still parse.
+/// Unknown (unassigned/future) capability IDs and future VirtIO
+/// `cfg_type`s are skipped (after the same pointer validation), so
+/// newer devices still parse; an unknown ID cannot be sized,
+/// because the standard header carries no generic length byte.
 /// The PCI_CFG access capability (type 5) is recognized, validated
 /// (duplicate/truncated/bad-BAR rejected) but not returned: this
 /// driver does not use config-space BAR access.
 pub fn parse_virtio_pci_capabilities(config: &[u8]) -> Result<VirtioPciCapRegions, PciError> {
-    if config.len() < 256 {
+    if config.len() != 256 {
         return Err(PciError::InvalidCapabilityList);
     }
     if read_u16le(config, 0x00) != VIRTIO_VENDOR_ID {
@@ -379,6 +606,10 @@ pub fn parse_virtio_pci_capabilities(config: &[u8]) -> Result<VirtioPciCapRegion
     let mut isr = None;
     let mut device = None;
     let mut pci_cfg_seen = false;
+    // MSI-X (table, PBA) BAR windows, cross-checked against the
+    // VirtIO regions once the whole list has been walked (the
+    // MSI-X capability may precede the vendor capabilities).
+    let mut msix_windows: Option<(VirtioCapRegion, VirtioCapRegion)> = None;
     let mut visited = [0u8; MAX_PCI_CAPABILITIES];
     let mut visited_count = 0usize;
     // Byte ranges of capabilities with a known extent (VirtIO
@@ -386,8 +617,8 @@ pub fn parse_virtio_pci_capabilities(config: &[u8]) -> Result<VirtioPciCapRegion
     // pointer landing inside one (overlapping interpretations).
     let mut cap_ranges = [(0u16, 0u16); MAX_PCI_CAPABILITIES];
     let mut cap_range_count = 0usize;
-    // Standard capability IDs seen; unlike vendor-specific caps,
-    // each may appear at most once per function.
+    // Standard capability IDs seen; unlike vendor-specific (and
+    // HyperTransport) caps, each may appear at most once.
     let mut standard_ids = [0u8; MAX_PCI_CAPABILITIES];
     let mut standard_id_count = 0usize;
 
@@ -512,17 +743,56 @@ pub fn parse_virtio_pci_capabilities(config: &[u8]) -> Result<VirtioPciCapRegion
             }
         } else {
             // Standard capability: skipped, but not blindly. A
-            // second capability with the same ID is ambiguous, and
-            // a known-size structure must fit the snapshot without
-            // swallowing an earlier capability start; recording its
-            // range also stops a later pointer landing inside it
-            // and reinterpreting its payload as another capability.
-            if standard_ids[..standard_id_count].contains(&cap_id) {
-                return Err(PciError::DuplicateCapability);
+            // second capability with the same ID is ambiguous —
+            // except HyperTransport, whose blocks legitimately
+            // repeat (one per link/feature, distinguished by the
+            // type bits in the command word; cf. Linux
+            // pci_find_next_ht_capability) — and a known-size
+            // structure must fit the snapshot without swallowing
+            // an earlier capability start; recording its range
+            // also stops a later pointer landing inside it and
+            // reinterpreting its payload as another capability.
+            if cap_id != PCI_CAP_ID_HT {
+                if standard_ids[..standard_id_count].contains(&cap_id) {
+                    return Err(PciError::DuplicateCapability);
+                }
+                standard_ids[standard_id_count] = cap_id;
+                standard_id_count += 1;
             }
-            standard_ids[standard_id_count] = cap_id;
-            standard_id_count += 1;
-            if let Some(cap_len) = standard_cap_min_len(cap_id, config, at) {
+            if cap_id == PCI_CAP_ID_MSIX {
+                // Message control at +2 (table size = vectors-1 in
+                // bits 10:0), table offset|BIR at +4, PBA
+                // offset|BIR at +8. Each table entry is 16 bytes;
+                // the PBA holds one pending bit per vector, rounded
+                // up to whole qwords. Decode both windows now
+                // (rejecting reserved BIRs and wrapping extents);
+                // overlap against the VirtIO regions is checked
+                // after the walk.
+                if at + 12 > 256 {
+                    return Err(PciError::InvalidCapabilityList);
+                }
+                let vectors = (read_u16le(config, at + 2) & 0x7ff) as u32 + 1;
+                let window = |dword: u32, length: u32| -> Result<VirtioCapRegion, PciError> {
+                    let bar = (dword & 0x7) as u8;
+                    if bar > 5 {
+                        return Err(PciError::InvalidCapabilityList);
+                    }
+                    let region = VirtioCapRegion {
+                        bar,
+                        offset: dword & !0x7,
+                        length,
+                    };
+                    if region.end().is_none() {
+                        return Err(PciError::InvalidCapabilityList);
+                    }
+                    Ok(region)
+                };
+                msix_windows = Some((
+                    window(read_u32le(config, at + 4), vectors * 16)?,
+                    window(read_u32le(config, at + 8), vectors.div_ceil(64) * 8)?,
+                ));
+            }
+            if let Some(cap_len) = standard_cap_min_len(cap_id, config, at).transpose()? {
                 if at + cap_len > 256
                     || visited[..visited_count - 1]
                         .iter()
@@ -543,17 +813,31 @@ pub fn parse_virtio_pci_capabilities(config: &[u8]) -> Result<VirtioPciCapRegion
     // Regions in the same BAR must be disjoint; overlapping common /
     // notify / device windows would let queue programming corrupt
     // another config structure.
+    let overlaps = |first: VirtioCapRegion, second: VirtioCapRegion| {
+        first.bar == second.bar
+            && first.offset < second.end().unwrap_or(u32::MAX)
+            && second.offset < first.end().unwrap_or(u32::MAX)
+    };
     let regions = [Some(common), Some(notify.region), isr, device];
     for (index, first) in regions.iter().enumerate() {
         for second in &regions[index + 1..] {
             if let (Some(first), Some(second)) = (first, second)
-                && first.bar == second.bar
-                && first.offset < second.end().unwrap_or(u32::MAX)
-                && second.offset < first.end().unwrap_or(u32::MAX)
+                && overlaps(*first, *second)
             {
                 return Err(PciError::InvalidCapabilityList);
             }
         }
+    }
+    // The MSI-X table/PBA windows must likewise be disjoint from
+    // each other and from every VirtIO region in the same BAR.
+    if let Some((table, pba)) = msix_windows
+        && (overlaps(table, pba)
+            || regions
+                .iter()
+                .flatten()
+                .any(|&region| overlaps(table, region) || overlaps(pba, region)))
+    {
+        return Err(PciError::InvalidCapabilityList);
     }
 
     Ok(VirtioPciCapRegions {
@@ -561,6 +845,7 @@ pub fn parse_virtio_pci_capabilities(config: &[u8]) -> Result<VirtioPciCapRegion
         notify,
         isr,
         device,
+        msix: msix_windows.map(|(table, pba)| MsixCapRegions { table, pba }),
     })
 }
 
@@ -689,6 +974,48 @@ mod tests {
         assert_eq!(t.configure_queue_count(5), Err(PciError::InvalidQueueCount));
     }
 
+    #[test]
+    fn rejects_overlapping_resolved_config_windows() {
+        // Notify window starting inside the common window: queue
+        // notify writes would land in the common config structure.
+        // The capability parser only proves same-BAR regions are
+        // disjoint, so cross-BAR (or directly constructed) windows
+        // must be checked here, on the resolved absolute ranges.
+        let mut overlapping = caps();
+        overlapping.notify_cfg.base = 0x1800;
+        assert_eq!(
+            VirtioPciTransport::new(virtio_id(), overlapping, VirtioFeatures::VERSION_1, 8),
+            Err(PciError::InvalidBar)
+        );
+        // Device and ISR windows overlapping the mandatory ones are
+        // rejected the same way.
+        let mut overlapping = caps();
+        overlapping.device_cfg = Some(Bar {
+            base: 0x2800,
+            size: 0x40,
+            is_io: false,
+            prefetchable: false,
+        });
+        assert_eq!(overlapping.validate(), Err(PciError::InvalidBar));
+        let mut overlapping = caps();
+        overlapping.isr_cfg = Some(Bar {
+            base: 0x1000,
+            size: 1,
+            is_io: false,
+            prefetchable: false,
+        });
+        assert_eq!(overlapping.validate(), Err(PciError::InvalidBar));
+        // Adjacent (touching but disjoint) windows stay valid.
+        let mut adjacent = caps();
+        adjacent.device_cfg = Some(Bar {
+            base: 0x3000,
+            size: 0x40,
+            is_io: false,
+            prefetchable: false,
+        });
+        assert!(adjacent.validate().is_ok());
+    }
+
     // --- Capability-list parser fixtures ---
 
     fn put_virtio_cap(
@@ -782,10 +1109,13 @@ mod tests {
     fn skips_unknown_capabilities_and_future_cfg_types() {
         let mut config = valid_config();
         // Prepend an MSI-X cap (0x11, 12 bytes at 0x84) and a future
-        // virtio cfg_type after it.
+        // virtio cfg_type after it. Its table/PBA windows sit at
+        // BAR0+0x4000/0x5000, disjoint from the VirtIO regions.
         config[0x34] = 0x84;
         config[0x84] = 0x11;
         config[0x85] = 0x90;
+        config[0x88..0x8c].copy_from_slice(&0x4000u32.to_le_bytes());
+        config[0x8c..0x90].copy_from_slice(&0x5000u32.to_le_bytes());
         put_virtio_cap(&mut config, 0x90, 0x40, 16, 0x7f, 0, 0, 16);
         assert!(parse_virtio_pci_capabilities(&config).is_ok());
     }
@@ -1065,11 +1395,13 @@ mod tests {
             parse_virtio_pci_capabilities(&config),
             Err(PciError::InvalidCapabilityList)
         );
-        // Same for an 8-byte PM capability at 0x84 pointing to 0x88.
+        // Same for an 8-byte PM capability at 0x84 pointing to 0x88
+        // (PMC version 3, so the overlap is what rejects it).
         let mut config = valid_config();
         config[0x34] = 0x84;
         config[0x84] = PCI_CAP_ID_PM;
         config[0x85] = 0x88;
+        config[0x86..0x88].copy_from_slice(&0x0003u16.to_le_bytes());
         assert_eq!(
             parse_virtio_pci_capabilities(&config),
             Err(PciError::InvalidCapabilityList)
@@ -1142,5 +1474,544 @@ mod tests {
         config[0x85] = 0x90;
         put_virtio_cap(&mut config, 0x90, 0x40, 16, 0x7f, 0, 0, 16);
         assert!(parse_virtio_pci_capabilities(&config).is_ok());
+    }
+
+    #[test]
+    fn msi_message_control_reserved_and_emd_bits_are_validated() {
+        // Plain 32-bit MSI at 0x84, chain continuing at 0x90.
+        let base = |control: u16| {
+            let mut config = valid_config();
+            config[0x34] = 0x84;
+            config[0x84] = PCI_CAP_ID_MSI;
+            config[0x85] = 0x90;
+            config[0x86..0x88].copy_from_slice(&control.to_le_bytes());
+            put_virtio_cap(&mut config, 0x90, 0x40, 16, 0x7f, 0, 0, 16);
+            config
+        };
+        // Enable + MMC/MME + EMD capable/enabled are legitimate.
+        for control in [0x0000u16, 0x0001, 0x0077, 0x0600] {
+            assert!(
+                parse_virtio_pci_capabilities(&base(control)).is_ok(),
+                "control {control:#x}"
+            );
+        }
+        // Reserved bits 15:11 set, or EMD enabled without capable:
+        // malformed even with an otherwise valid next pointer.
+        for control in [0x0800u16, 0x8000, 0xf800, 0x0400] {
+            assert_eq!(
+                parse_virtio_pci_capabilities(&base(control)),
+                Err(PciError::InvalidCapabilityList),
+                "control {control:#x}"
+            );
+        }
+    }
+
+    #[test]
+    fn pm_capability_version_and_extent_are_validated() {
+        // PMC at +2, version bits 2:0: 1, 2, and 3 are the
+        // assigned PM 1.0/1.1/1.2 versions and all carry the same
+        // 8-byte register block, so each parses with the chain
+        // continuing past it. Non-version PMC bits (here PME
+        // support from D0, bit 11) are not this driver's concern.
+        for pmc in [0x0001u16, 0x0002, 0x0803] {
+            let mut config = valid_config();
+            config[0x34] = 0x84;
+            config[0x84] = PCI_CAP_ID_PM;
+            config[0x85] = 0x40;
+            config[0x86..0x88].copy_from_slice(&pmc.to_le_bytes());
+            assert!(
+                parse_virtio_pci_capabilities(&config).is_ok(),
+                "pmc {pmc:#x}"
+            );
+        }
+        // Version 0 is unassigned: malformed even with an
+        // otherwise valid next pointer, and even when other PMC
+        // bits are set — a zeroed/fabricated payload must not
+        // pass as a PM capability.
+        for pmc in [0x0000u16, 0x8000] {
+            let mut config = valid_config();
+            config[0x34] = 0x84;
+            config[0x84] = PCI_CAP_ID_PM;
+            config[0x85] = 0x40;
+            config[0x86..0x88].copy_from_slice(&pmc.to_le_bytes());
+            assert_eq!(
+                parse_virtio_pci_capabilities(&config),
+                Err(PciError::InvalidCapabilityList),
+                "pmc {pmc:#x}"
+            );
+        }
+        // The extent is the full register block: a next pointer
+        // at +4 lands on PMCSR and is inside the structure, while
+        // +8 (past PMCSR_BSE/Data) parses.
+        let mut config = valid_config();
+        config[0x34] = 0x84;
+        config[0x84] = PCI_CAP_ID_PM;
+        config[0x85] = 0x88;
+        config[0x86..0x88].copy_from_slice(&0x0003u16.to_le_bytes());
+        assert_eq!(
+            parse_virtio_pci_capabilities(&config),
+            Err(PciError::InvalidCapabilityList)
+        );
+        config[0x85] = 0x8c;
+        put_virtio_cap(&mut config, 0x8c, 0x40, 16, 0x7f, 0, 0, 16);
+        assert!(parse_virtio_pci_capabilities(&config).is_ok());
+        // A later (unassigned) version is sized by the same
+        // 8-byte lower bound rather than rejected, matching the
+        // PCIe arm's later-version handling.
+        let mut config = valid_config();
+        config[0x34] = 0x84;
+        config[0x84] = PCI_CAP_ID_PM;
+        config[0x85] = 0x40;
+        config[0x86..0x88].copy_from_slice(&0x0007u16.to_le_bytes());
+        assert!(parse_virtio_pci_capabilities(&config).is_ok());
+        // Truncated PM capability at the end of config space: its
+        // 8-byte extent runs off the snapshot.
+        let mut config = valid_config();
+        config[0x74 + 1] = 0xfc;
+        config[0xfc] = PCI_CAP_ID_PM;
+        config[0xfd] = 0;
+        config[0xfe..0x100].copy_from_slice(&0x0003u16.to_le_bytes());
+        assert_eq!(
+            parse_virtio_pci_capabilities(&config),
+            Err(PciError::InvalidCapabilityList)
+        );
+    }
+
+    #[test]
+    fn rejects_chain_converging_into_standard_capability_payload() {
+        // PCIe capability at 0x84 (v1 RCiEP, capability register
+        // 0x0091: the shortest form): the device control/status
+        // dword at +8 is mandatory on every function, so a next
+        // pointer there converges into the structure even though
+        // it never revisits a capability start. +12 (past it)
+        // parses; endpoint/v2 extents are covered separately.
+        let mut config = valid_config();
+        config[0x34] = 0x84;
+        config[0x84] = PCI_CAP_ID_PCIE;
+        config[0x85] = 0x8c;
+        config[0x86..0x88].copy_from_slice(&0x0091u16.to_le_bytes());
+        assert_eq!(
+            parse_virtio_pci_capabilities(&config),
+            Err(PciError::InvalidCapabilityList)
+        );
+        config[0x85] = 0x90;
+        put_virtio_cap(&mut config, 0x90, 0x40, 16, 0x7f, 0, 0, 16);
+        assert!(parse_virtio_pci_capabilities(&config).is_ok());
+        // VPD (8 bytes) at 0x84 pointing into its data dword.
+        let mut config = valid_config();
+        config[0x34] = 0x84;
+        config[0x84] = PCI_CAP_ID_VPD;
+        config[0x85] = 0x88;
+        assert_eq!(
+            parse_virtio_pci_capabilities(&config),
+            Err(PciError::InvalidCapabilityList)
+        );
+        // SATA with inline registers (specifier 0xf) is 16 bytes:
+        // +8 is still inside it; the short form ends at +8.
+        let mut config = valid_config();
+        config[0x34] = 0x84;
+        config[0x84] = PCI_CAP_ID_SATA;
+        config[0x85] = 0x8c;
+        config[0x88] = 0x0f;
+        assert_eq!(
+            parse_virtio_pci_capabilities(&config),
+            Err(PciError::InvalidCapabilityList)
+        );
+        config[0x88] = 0x04; // registers in BAR0: short form
+        put_virtio_cap(&mut config, 0x8c, 0x40, 16, 0x7f, 0, 0, 16);
+        assert!(parse_virtio_pci_capabilities(&config).is_ok());
+        // AF declares its length (8 here): +4 is inside it, and a
+        // declared length below the 6-byte register block is
+        // malformed even with an otherwise valid next pointer.
+        let mut config = valid_config();
+        config[0x34] = 0x84;
+        config[0x84] = PCI_CAP_ID_AF;
+        config[0x85] = 0x88;
+        config[0x86] = 8;
+        assert_eq!(
+            parse_virtio_pci_capabilities(&config),
+            Err(PciError::InvalidCapabilityList)
+        );
+        config[0x85] = 0x8c;
+        config[0x86] = 4;
+        put_virtio_cap(&mut config, 0x8c, 0x40, 16, 0x7f, 0, 0, 16);
+        assert_eq!(
+            parse_virtio_pci_capabilities(&config),
+            Err(PciError::InvalidCapabilityList)
+        );
+        config[0x86] = 8;
+        assert!(parse_virtio_pci_capabilities(&config).is_ok());
+        // EA at 0x84 with one entry of 2 trailing dwords
+        // (header + base + max-offset): extent is 4 + 12 = 16
+        // bytes, so +8 converges into the entry; +16 parses.
+        let mut config = valid_config();
+        config[0x34] = 0x84;
+        config[0x84] = PCI_CAP_ID_EA;
+        config[0x85] = 0x8c;
+        config[0x86] = 1; // one entry
+        config[0x88] = 2; // entry size: 2 dwords after the header
+        assert_eq!(
+            parse_virtio_pci_capabilities(&config),
+            Err(PciError::InvalidCapabilityList)
+        );
+        config[0x85] = 0x94;
+        put_virtio_cap(&mut config, 0x94, 0x40, 16, 0x7f, 0, 0, 16);
+        assert!(parse_virtio_pci_capabilities(&config).is_ok());
+        // EA whose entries run off the snapshot, and EA whose
+        // first entry header itself is past the end.
+        let mut config = valid_config();
+        config[0x74 + 1] = 0xf0;
+        config[0xf0] = PCI_CAP_ID_EA;
+        config[0xf1] = 0;
+        config[0xf2] = 1;
+        config[0xf4] = 7; // 8-dword entry: 0xf0 + 4 + 32 > 256
+        assert_eq!(
+            parse_virtio_pci_capabilities(&config),
+            Err(PciError::InvalidCapabilityList)
+        );
+        let mut config = valid_config();
+        config[0x74 + 1] = 0xfc;
+        config[0xfc] = PCI_CAP_ID_EA;
+        config[0xfd] = 0;
+        config[0xfe] = 1;
+        assert_eq!(
+            parse_virtio_pci_capabilities(&config),
+            Err(PciError::InvalidCapabilityList)
+        );
+    }
+
+    #[test]
+    fn pcie_capability_extent_follows_version_and_port_type() {
+        // The PCIe capability register (+2: version bits 3:0,
+        // device/port type bits 7:4) decides which register blocks
+        // the structure carries, so a flat 12-byte extent lets the
+        // chain converge into link/device-2 registers and
+        // reinterpret them as a fabricated VirtIO capability.
+        // Endpoint/legacy-endpoint (types 0/1) carry link
+        // capabilities + control/status at +12/+16 even in v1;
+        // RCiEP / RC event collector (9/0xa) omit the link block.
+        for cap_reg in [0x0001u16, 0x0011] {
+            for next in [0x90u8, 0x94] {
+                let mut config = valid_config();
+                config[0x34] = 0x84;
+                config[0x84] = PCI_CAP_ID_PCIE;
+                config[0x85] = next;
+                config[0x86..0x88].copy_from_slice(&cap_reg.to_le_bytes());
+                put_virtio_cap(&mut config, next as usize, 0x40, 16, 0x7f, 0, 0, 16);
+                assert_eq!(
+                    parse_virtio_pci_capabilities(&config),
+                    Err(PciError::InvalidCapabilityList),
+                    "cap_reg {cap_reg:#x} next {next:#x}"
+                );
+            }
+            let mut config = valid_config();
+            config[0x34] = 0x84;
+            config[0x84] = PCI_CAP_ID_PCIE;
+            config[0x85] = 0x98; // +20: just past link control/status
+            config[0x86..0x88].copy_from_slice(&cap_reg.to_le_bytes());
+            put_virtio_cap(&mut config, 0x98, 0x40, 16, 0x7f, 0, 0, 16);
+            assert!(parse_virtio_pci_capabilities(&config).is_ok());
+        }
+        for cap_reg in [0x0091u16, 0x00a1] {
+            let mut config = valid_config();
+            config[0x34] = 0x84;
+            config[0x84] = PCI_CAP_ID_PCIE;
+            config[0x85] = 0x90; // +12: no link block to converge into
+            config[0x86..0x88].copy_from_slice(&cap_reg.to_le_bytes());
+            put_virtio_cap(&mut config, 0x90, 0x40, 16, 0x7f, 0, 0, 16);
+            assert!(parse_virtio_pci_capabilities(&config).is_ok());
+        }
+        // Version 2 appends device capabilities/control 2 at the
+        // fixed offsets +36/+40 (the slot/root dwords before them
+        // are reserved space inside the structure, not free config
+        // space), and endpoints also carry link capabilities/
+        // control 2 at +44/+48: extent 52, not 12 or 20.
+        for next in [0x98u8, 0xa8, 0xb0, 0xb4] {
+            let mut config = valid_config();
+            config[0x34] = 0x84;
+            config[0x84] = PCI_CAP_ID_PCIE;
+            config[0x85] = next;
+            config[0x86..0x88].copy_from_slice(&0x0002u16.to_le_bytes());
+            put_virtio_cap(&mut config, next as usize, 0x40, 16, 0x7f, 0, 0, 16);
+            assert_eq!(
+                parse_virtio_pci_capabilities(&config),
+                Err(PciError::InvalidCapabilityList),
+                "v2 endpoint next {next:#x}"
+            );
+        }
+        let mut config = valid_config();
+        config[0x34] = 0x84;
+        config[0x84] = PCI_CAP_ID_PCIE;
+        config[0x85] = 0xb8; // +52
+        config[0x86..0x88].copy_from_slice(&0x0002u16.to_le_bytes());
+        put_virtio_cap(&mut config, 0xb8, 0x40, 16, 0x7f, 0, 0, 16);
+        assert!(parse_virtio_pci_capabilities(&config).is_ok());
+        // A v2 RCiEP has no link-2 block, but device control 2 at
+        // +40 still bounds it: +44 parses, inside does not.
+        for next in [0x98u8, 0xa8] {
+            let mut config = valid_config();
+            config[0x34] = 0x84;
+            config[0x84] = PCI_CAP_ID_PCIE;
+            config[0x85] = next;
+            config[0x86..0x88].copy_from_slice(&0x0092u16.to_le_bytes());
+            put_virtio_cap(&mut config, next as usize, 0x40, 16, 0x7f, 0, 0, 16);
+            assert_eq!(
+                parse_virtio_pci_capabilities(&config),
+                Err(PciError::InvalidCapabilityList),
+                "v2 RCiEP next {next:#x}"
+            );
+        }
+        let mut config = valid_config();
+        config[0x34] = 0x84;
+        config[0x84] = PCI_CAP_ID_PCIE;
+        config[0x85] = 0xb0; // +44
+        config[0x86..0x88].copy_from_slice(&0x0092u16.to_le_bytes());
+        put_virtio_cap(&mut config, 0xb0, 0x40, 16, 0x7f, 0, 0, 16);
+        assert!(parse_virtio_pci_capabilities(&config).is_ok());
+        // Version 0 is not an assigned capability version, and
+        // bridge port types (4..=8: root/switch/bridge ports are
+        // header-type-1 functions) or reserved types (2, 3,
+        // 0xb..=0xf) contradict the header-type-0 function this
+        // parser already required: fail closed instead of sizing
+        // a structure whose layout cannot be trusted here.
+        for cap_reg in [
+            0x0000u16, 0x0022, 0x0032, 0x0042, 0x0052, 0x0062, 0x0072, 0x0082, 0x00b2, 0x00f2,
+        ] {
+            let mut config = valid_config();
+            config[0x34] = 0x84;
+            config[0x84] = PCI_CAP_ID_PCIE;
+            config[0x85] = 0x40;
+            config[0x86..0x88].copy_from_slice(&cap_reg.to_le_bytes());
+            assert_eq!(
+                parse_virtio_pci_capabilities(&config),
+                Err(PciError::InvalidCapabilityList),
+                "cap_reg {cap_reg:#x}"
+            );
+        }
+        // Truncated v2 endpoint capability at the end of config
+        // space: its 52-byte extent runs off the snapshot.
+        let mut config = valid_config();
+        config[0x74 + 1] = 0xd0;
+        config[0xd0] = PCI_CAP_ID_PCIE;
+        config[0xd1] = 0;
+        config[0xd2..0xd4].copy_from_slice(&0x0002u16.to_le_bytes());
+        assert_eq!(
+            parse_virtio_pci_capabilities(&config),
+            Err(PciError::InvalidCapabilityList)
+        );
+    }
+
+    #[test]
+    fn assigned_standard_capabilities_are_sized_and_ht_may_repeat() {
+        // AGP / AGP-8x (12 bytes: version, status, command) at
+        // 0x84: a next pointer at +4 or +8 converges into the
+        // status/command dwords; +12 parses. Previously these IDs
+        // were unsized, so the payload could be reinterpreted as a
+        // fabricated VirtIO capability.
+        for cap_id in [PCI_CAP_ID_AGP, PCI_CAP_ID_AGP3] {
+            for next in [0x88u8, 0x8c] {
+                let mut config = valid_config();
+                config[0x34] = 0x84;
+                config[0x84] = cap_id;
+                config[0x85] = next;
+                assert_eq!(
+                    parse_virtio_pci_capabilities(&config),
+                    Err(PciError::InvalidCapabilityList),
+                    "cap {cap_id:#x} next {next:#x}"
+                );
+            }
+            let mut config = valid_config();
+            config[0x34] = 0x84;
+            config[0x84] = cap_id;
+            config[0x85] = 0x90;
+            put_virtio_cap(&mut config, 0x90, 0x40, 16, 0x7f, 0, 0, 16);
+            assert!(parse_virtio_pci_capabilities(&config).is_ok());
+        }
+        // PCI-X / SHPC / bridge subsystem-ID (8 bytes) at 0x84:
+        // +4 is the status / base-offset / subsystem-ID dword.
+        for cap_id in [PCI_CAP_ID_PCIX, PCI_CAP_ID_SHPC, PCI_CAP_ID_SSVID] {
+            let mut config = valid_config();
+            config[0x34] = 0x84;
+            config[0x84] = cap_id;
+            config[0x85] = 0x88;
+            assert_eq!(
+                parse_virtio_pci_capabilities(&config),
+                Err(PciError::InvalidCapabilityList),
+                "cap {cap_id:#x}"
+            );
+            config[0x85] = 0x8c;
+            put_virtio_cap(&mut config, 0x8c, 0x40, 16, 0x7f, 0, 0, 16);
+            assert!(parse_virtio_pci_capabilities(&config).is_ok());
+        }
+        // Truncated AGP at the end of config space.
+        let mut config = valid_config();
+        config[0x74 + 1] = 0xf8;
+        config[0xf8] = PCI_CAP_ID_AGP;
+        config[0xf9] = 0;
+        assert_eq!(
+            parse_virtio_pci_capabilities(&config),
+            Err(PciError::InvalidCapabilityList)
+        );
+        // Two HyperTransport blocks are a legitimate layout (one
+        // per link/feature), not a duplicate; but a next pointer
+        // into an HT block's second dword still converges.
+        let mut config = valid_config();
+        config[0x34] = 0x84;
+        config[0x84] = PCI_CAP_ID_HT;
+        config[0x85] = 0x8c;
+        config[0x8c] = PCI_CAP_ID_HT;
+        config[0x8d] = 0x40;
+        assert!(parse_virtio_pci_capabilities(&config).is_ok());
+        config[0x85] = 0x88;
+        assert_eq!(
+            parse_virtio_pci_capabilities(&config),
+            Err(PciError::InvalidCapabilityList)
+        );
+        // A truly unknown/future ID is skipped (no generic length
+        // byte exists to size it by), but a second one is still an
+        // ambiguous duplicate.
+        let mut config = valid_config();
+        config[0x34] = 0x84;
+        config[0x84] = 0x42;
+        config[0x85] = 0x40;
+        assert!(parse_virtio_pci_capabilities(&config).is_ok());
+        config[0x85] = 0x88;
+        config[0x88] = 0x42;
+        config[0x89] = 0x40;
+        assert_eq!(
+            parse_virtio_pci_capabilities(&config),
+            Err(PciError::DuplicateCapability)
+        );
+    }
+
+    #[test]
+    fn fpb_capability_is_sized_and_oversized_snapshot_rejected() {
+        // Flattening Portal Bridge (0x15) is the last assigned
+        // standard capability ID: header, capabilities, RID/MEM
+        // vector controls, and vector access control/data dwords
+        // make a 36-byte structure. A next pointer into that
+        // payload must not reinterpret it as another capability.
+        for next in [0x88u8, 0x9c, 0xa4] {
+            let mut config = valid_config();
+            config[0x34] = 0x84;
+            config[0x84] = PCI_CAP_ID_FPB;
+            config[0x85] = next;
+            // Fabricated capability inside the FPB payload.
+            put_virtio_cap(&mut config, next as usize, 0x40, 16, 0x7f, 0, 0, 16);
+            assert_eq!(
+                parse_virtio_pci_capabilities(&config),
+                Err(PciError::InvalidCapabilityList),
+                "next {next:#x}"
+            );
+        }
+        // Pointing just past the 36-byte structure parses.
+        let mut config = valid_config();
+        config[0x34] = 0x84;
+        config[0x84] = PCI_CAP_ID_FPB;
+        config[0x85] = 0xa8;
+        put_virtio_cap(&mut config, 0xa8, 0x40, 16, 0x7f, 0, 0, 16);
+        assert!(parse_virtio_pci_capabilities(&config).is_ok());
+        // Truncated FPB at the end of config space.
+        let mut config = valid_config();
+        config[0x74 + 1] = 0xe8;
+        config[0xe8] = PCI_CAP_ID_FPB;
+        config[0xe9] = 0;
+        assert_eq!(
+            parse_virtio_pci_capabilities(&config),
+            Err(PciError::InvalidCapabilityList)
+        );
+        // The snapshot contract is exactly the 256-byte legacy
+        // config space: PCIe extended capabilities (0x100+) are
+        // outside it and not parsed, so a longer snapshot must
+        // fail closed instead of silently ignoring that region.
+        let mut oversized = [0u8; 4096];
+        oversized[..256].copy_from_slice(&valid_config());
+        assert_eq!(
+            parse_virtio_pci_capabilities(&oversized),
+            Err(PciError::InvalidCapabilityList)
+        );
+        assert_eq!(
+            parse_virtio_pci_capabilities(&oversized[..512]),
+            Err(PciError::InvalidCapabilityList)
+        );
+    }
+
+    /// Prepend an MSI-X capability at 0x84 to the valid fixture.
+    /// `vectors_minus_one` is the message-control table-size field;
+    /// the table/PBA dwords are raw offset|BIR encodings.
+    fn with_msix(vectors_minus_one: u16, table: u32, pba: u32) -> [u8; 256] {
+        let mut config = valid_config();
+        config[0x34] = 0x84;
+        config[0x84] = PCI_CAP_ID_MSIX;
+        config[0x85] = 0x40;
+        config[0x86..0x88].copy_from_slice(&(vectors_minus_one & 0x7ff).to_le_bytes());
+        config[0x88..0x8c].copy_from_slice(&table.to_le_bytes());
+        config[0x8c..0x90].copy_from_slice(&pba.to_le_bytes());
+        config
+    }
+
+    #[test]
+    fn msix_table_and_pba_are_validated() {
+        // Valid layout: 4 vectors, table (4*16 bytes) at BAR0+0x4000,
+        // PBA (1 qword) at BAR0+0x5000, disjoint from every VirtIO
+        // region in the fixture (common 0x0, notify 0x1000, device
+        // 0x2000, ISR 0x3000, all BAR0).
+        assert!(parse_virtio_pci_capabilities(&with_msix(3, 0x4000, 0x5000)).is_ok());
+        // The decoded windows are returned for the probe layer's
+        // BAR-type/fit check (4 vectors: 64-byte table, 8-byte PBA).
+        let regions = parse_virtio_pci_capabilities(&with_msix(3, 0x4000, 0x5002)).unwrap();
+        assert_eq!(
+            regions.msix,
+            Some(MsixCapRegions {
+                table: VirtioCapRegion {
+                    bar: 0,
+                    offset: 0x4000,
+                    length: 64
+                },
+                pba: VirtioCapRegion {
+                    bar: 2,
+                    offset: 0x5000,
+                    length: 8
+                },
+            })
+        );
+        // Same table/PBA offset in different BARs is a different window.
+        assert!(parse_virtio_pci_capabilities(&with_msix(3, 0x4000, 0x4002)).is_ok());
+        // BIR 6/7 are reserved: they name no BAR at all.
+        for (table, pba) in [(0x4006, 0x5000), (0x4000, 0x5007)] {
+            assert_eq!(
+                parse_virtio_pci_capabilities(&with_msix(3, table, pba)),
+                Err(PciError::InvalidCapabilityList),
+                "table {table:#x} pba {pba:#x}"
+            );
+        }
+        // Table overlapping the common config region, and PBA
+        // overlapping the notify region: programming interrupt
+        // entries would corrupt VirtIO config (or vice versa).
+        assert_eq!(
+            parse_virtio_pci_capabilities(&with_msix(3, 0x0000, 0x5000)),
+            Err(PciError::InvalidCapabilityList)
+        );
+        assert_eq!(
+            parse_virtio_pci_capabilities(&with_msix(3, 0x4000, 0x1000)),
+            Err(PciError::InvalidCapabilityList)
+        );
+        // Table overlapping the device region via its extent
+        // (2048 vectors * 16 bytes from 0x4000 reaches back over
+        // nothing, so use a base whose extent crosses 0x2000).
+        assert_eq!(
+            parse_virtio_pci_capabilities(&with_msix(0x7ff, 0x0800, 0x9000)),
+            Err(PciError::InvalidCapabilityList)
+        );
+        // Table and PBA overlapping each other in the same BAR.
+        assert_eq!(
+            parse_virtio_pci_capabilities(&with_msix(3, 0x4000, 0x4000)),
+            Err(PciError::InvalidCapabilityList)
+        );
+        // Table extent wrapping u32 (offset 0xffff_fff8, max vectors).
+        assert_eq!(
+            parse_virtio_pci_capabilities(&with_msix(0x7ff, 0xffff_fff8, 0x5000)),
+            Err(PciError::InvalidCapabilityList)
+        );
     }
 }

@@ -79,8 +79,10 @@ impl VirtioPciProbe {
     /// (0 = unassigned/unsized). Common/notify/device/ISR windows
     /// are resolved from the BAR index and offset each capability
     /// actually names — there is no BAR0/BAR1 assumption — and any
-    /// missing capability, snapshot/function mismatch, or region
-    /// that does not fit its BAR fails closed.
+    /// missing capability, snapshot/function mismatch, overlapping
+    /// or wrapping BAR window, or region (VirtIO or MSI-X
+    /// table/PBA) that does not fit an assigned memory BAR
+    /// fails closed.
     pub fn prepare(
         function: PciFunction,
         config: &[u8],
@@ -110,6 +112,30 @@ impl VirtioPciProbe {
             return Err(ProbeError::UnsupportedTransport);
         }
         let regions = parse_virtio_pci_capabilities(config).map_err(ProbeError::from)?;
+        // Validate the BAR windows themselves, not only the regions
+        // resolved inside them: overlapping or address-wrapping BAR
+        // windows make decode ambiguous even when the resolved
+        // regions happen to be disjoint. collect_inputs enforces
+        // this while sizing; the pure path must not admit what the
+        // platform path rejects.
+        Self::validate_bar_windows(&function, &bar_sizes)?;
+        // MSI-X table/PBA windows get the same BAR resolution as
+        // the VirtIO regions: the parser proved BIR range,
+        // non-wrapping extents, and same-BAR disjointness, but
+        // only this layer knows whether each BIR names an
+        // assigned memory BAR (not I/O, reserved, a 64-bit BAR's
+        // upper slot, or an absent/zero-size BAR) and whether
+        // offset+length fits that BAR's sized length. The device
+        // must not be admitted with interrupt windows that would
+        // fault or alias when programmed, even though this
+        // transport does not program MSI-X yet. Resolved windows
+        // cannot alias the VirtIO regions: same-BAR disjointness
+        // is the parser's proof, and validate_bar_windows has
+        // already rejected overlapping assigned BAR windows.
+        if let Some(msix) = regions.msix {
+            Self::resolve_region(&function, msix.table, &bar_sizes)?;
+            Self::resolve_region(&function, msix.pba, &bar_sizes)?;
+        }
         let caps = VirtioPciCapabilities {
             common_cfg: Self::resolve_region(&function, regions.common, &bar_sizes)?,
             notify_cfg: Self::resolve_region(&function, regions.notify.region, &bar_sizes)?,
@@ -389,8 +415,15 @@ impl VirtioPciProbe {
     /// Validate sized BAR windows against each other: assigned
     /// BARs must be power-of-two sized, base-aligned, and
     /// non-wrapping, and no two assigned BARs in the same
-    /// address space (memory vs I/O) may overlap. Unassigned
-    /// BARs (base 0) and reserved types are left for capability
+    /// address space (memory vs I/O) may overlap. The sizes
+    /// themselves must be ones BAR sizing could have produced
+    /// (`decode_bar_size`): zero, or a power of two of at least
+    /// 16 bytes (memory) / 4 bytes (I/O) — and exactly zero for
+    /// reserved BAR types and for the upper slot of a 64-bit
+    /// BAR, which sizing never sizes. `prepare` takes sizes
+    /// from its caller, so without this the pure path would
+    /// admit size tables `collect_inputs` can never return.
+    /// Unassigned BARs (base 0) are left for capability
     /// resolution to reject if a capability names them; an
     /// assigned base with a zero sized length is inconsistent
     /// and fails here.
@@ -405,20 +438,27 @@ impl VirtioPciProbe {
         while index < 6 {
             let raw = function.bars[index];
             let size = bar_sizes[index];
-            if index > 0 && is_64bit_memory_bar(function.bars[index - 1]) {
-                // Upper half of a 64-bit BAR: not a window, and
-                // sizing must have left its length at 0.
+            let is_io = raw & 1 != 0;
+            let is_64bit = is_64bit_memory_bar(raw);
+            if !is_io && !is_64bit && (raw >> 1) & 0x3 != 0 {
+                // Reserved type: sizing leaves its length at 0.
                 if size != 0 {
                     return Err(ProbeError::InvalidBar);
                 }
                 index += 1;
                 continue;
             }
-            let is_io = raw & 1 != 0;
-            let is_64bit = is_64bit_memory_bar(raw);
-            if !is_io && !is_64bit && (raw >> 1) & 0x3 != 0 {
-                index += 1;
-                continue;
+            if is_64bit {
+                // The walk jumps over the upper slot below, so its
+                // (always-zero) sized length is checked here, at
+                // the BAR that owns it.
+                if index + 1 >= 6 || bar_sizes[index + 1] != 0 {
+                    return Err(ProbeError::InvalidBar);
+                }
+            }
+            let minimum = if is_io { 4 } else { 16 };
+            if size != 0 && (size < minimum || !size.is_power_of_two()) {
+                return Err(ProbeError::InvalidBar);
             }
             let base = if is_io {
                 (raw & !0x3) as u64
@@ -451,8 +491,8 @@ impl VirtioPciProbe {
     /// Resolve one capability region to an absolute window inside
     /// the BAR it names. Fails closed on: BAR index past BAR5, a
     /// region naming the upper half of a 64-bit BAR, I/O or
-    /// reserved BAR types, an unassigned/unsized or non-power-of-two
-    /// BAR, a BAR base misaligned to its size, and a region that
+    /// reserved BAR types, an unassigned/unsized, sub-16-byte, or
+    /// non-power-of-two BAR, a BAR base misaligned to its size, and a region that
     /// overflows or extends past the end of its BAR. A genuine
     /// 64-bit memory BAR is decoded with its upper half.
     pub fn resolve_region(
@@ -483,7 +523,9 @@ impl VirtioPciProbe {
             _ => return Err(ProbeError::InvalidBar),
         };
         let bar_size = bar_sizes[index];
-        if base == 0 || bar_size == 0 || !bar_size.is_power_of_two() || base & (bar_size - 1) != 0 {
+        // Memory BARs are at least 16 bytes (see decode_bar_size);
+        // a smaller supplied size cannot come from real sizing.
+        if base == 0 || bar_size < 16 || !bar_size.is_power_of_two() || base & (bar_size - 1) != 0 {
             return Err(ProbeError::InvalidBar);
         }
         let region_end = (region.offset as u64)
@@ -1021,6 +1063,167 @@ mod tests {
             VirtioPciProbe::decode_bar_size(0xffff_ffff_ffff_fff8, false),
             Err(ProbeError::InvalidBar)
         );
+    }
+
+    #[test]
+    fn prepare_rejects_overlapping_and_wrapping_bar_windows() {
+        // BAR4 window [0x5000, 0x6000) overlaps BAR2 [0x4000,
+        // 0x6000), while the resolved regions themselves stay
+        // disjoint (device/ISR moved to BAR4+0x800/0x900). BAR
+        // decode is ambiguous even when today's regions do not
+        // collide; collect_inputs already rejects this, so the
+        // pure prepare path must not admit it either.
+        let mut function = network_function();
+        function.bars[4] = 0x5008;
+        let mut config = config_for(&function);
+        config[0x64 + 8..0x64 + 12].copy_from_slice(&0x800u32.to_le_bytes());
+        config[0x74 + 8..0x74 + 12].copy_from_slice(&0x900u32.to_le_bytes());
+        assert_eq!(prepare(function, &config), Err(ProbeError::InvalidBar));
+        // A 64-bit BAR2 whose window wraps the top of the address
+        // space (base 0xffff_ffff_ffff_e000, size 0x2000): the
+        // resolved common/notify windows near its start do not
+        // themselves wrap, but the BAR window does.
+        let mut function = network_function();
+        function.bars[2] = 0xffff_e004;
+        function.bars[3] = 0xffff_ffff;
+        let config = config_for(&function);
+        assert_eq!(prepare(function, &config), Err(ProbeError::InvalidBar));
+    }
+
+    #[test]
+    fn prepare_rejects_bar_sizes_sizing_could_never_produce() {
+        // Nonzero size in the upper slot of a 64-bit BAR: sizing
+        // leaves it 0, and the window walk jumps over the slot, so
+        // this must be checked at the 64-bit BAR itself.
+        let mut function = network_function();
+        function.bars[2] = 0x4004;
+        function.bars[3] = 0x1;
+        let mut sizes = BAR_SIZES;
+        sizes[3] = 0x1000;
+        assert_eq!(
+            VirtioPciProbe::prepare(
+                function,
+                &config_for(&function),
+                sizes,
+                VirtioFeatures::VERSION_1,
+                4,
+            ),
+            Err(ProbeError::InvalidBar)
+        );
+        // Sub-minimum memory BAR (8 bytes; sizing enforces >= 16)
+        // actually named by the device/ISR capabilities.
+        let function = network_function();
+        let mut config = config_for(&function);
+        config[0x64 + 8..0x64 + 12].copy_from_slice(&0u32.to_le_bytes());
+        config[0x64 + 12..0x64 + 16].copy_from_slice(&4u32.to_le_bytes());
+        config[0x74 + 8..0x74 + 12].copy_from_slice(&4u32.to_le_bytes());
+        let mut sizes = BAR_SIZES;
+        sizes[4] = 8;
+        assert_eq!(
+            VirtioPciProbe::prepare(function, &config, sizes, VirtioFeatures::VERSION_1, 4),
+            Err(ProbeError::InvalidBar)
+        );
+        // Direct resolution must not admit it either.
+        assert_eq!(
+            VirtioPciProbe::resolve_region(
+                &function,
+                VirtioCapRegion {
+                    bar: 4,
+                    offset: 4,
+                    length: 1
+                },
+                &sizes
+            ),
+            Err(ProbeError::InvalidBar)
+        );
+        // Reserved BAR type carrying a size (sizing leaves it 0),
+        // a non-power-of-two size on an unassigned BAR, and a
+        // sub-minimum I/O BAR (2 bytes; sizing enforces >= 4) are
+        // likewise impossible sizing outputs.
+        for (bar0, size) in [(0x1002, 0x1000), (0, 3), (0x1001, 2)] {
+            let mut function = network_function();
+            function.bar0 = bar0;
+            function.bars[0] = bar0;
+            let mut sizes = BAR_SIZES;
+            sizes[0] = size;
+            assert_eq!(
+                VirtioPciProbe::prepare(
+                    function,
+                    &config_for(&function),
+                    sizes,
+                    VirtioFeatures::VERSION_1,
+                    4,
+                ),
+                Err(ProbeError::InvalidBar),
+                "bar0={bar0:#x} size={size:#x}"
+            );
+        }
+    }
+
+    /// Append an MSI-X capability (4 vectors: 64-byte table,
+    /// 8-byte PBA) after the ISR capability in the fixture.
+    /// `table`/`pba` are raw offset|BIR dwords.
+    fn with_msix(config: &mut [u8; 256], table: u32, pba: u32) {
+        config[0x74 + 1] = 0x84;
+        config[0x84] = 0x11; // PCI_CAP_ID_MSIX
+        config[0x85] = 0;
+        config[0x86..0x88].copy_from_slice(&3u16.to_le_bytes());
+        config[0x88..0x8c].copy_from_slice(&table.to_le_bytes());
+        config[0x8c..0x90].copy_from_slice(&pba.to_le_bytes());
+    }
+
+    #[test]
+    fn msix_windows_must_fit_a_real_memory_bar() {
+        let function = network_function();
+        // Valid, exact-fit boundaries: table ends exactly at the
+        // end of BAR2 (0x1fc0 + 64 = 0x2000), PBA ends exactly at
+        // the end of BAR4 (0xff8 + 8 = 0x1000, BIR 4).
+        let mut config = config_for(&function);
+        with_msix(&mut config, 0x1fc0 | 2, 0xff8 | 4);
+        assert!(prepare(function, &config).is_ok());
+        // Table extending past its BAR, and PBA starting at the
+        // very end of its BAR: the parser proves disjointness but
+        // only the probe layer owns sized BAR lengths.
+        for (table, pba) in [(0x1fc8 | 2, 0x1900 | 2), (0x1800 | 2, 0x2000 | 2)] {
+            let mut config = config_for(&function);
+            with_msix(&mut config, table, pba);
+            assert_eq!(
+                prepare(function, &config),
+                Err(ProbeError::InvalidBar),
+                "table {table:#x} pba {pba:#x}"
+            );
+        }
+        // BIR naming an absent BAR (BAR1 unassigned, size 0).
+        let mut config = config_for(&function);
+        with_msix(&mut config, 1, 0x1900 | 2); // offset 0, BIR 1
+        assert_eq!(prepare(function, &config), Err(ProbeError::InvalidBar));
+        // BIR naming an I/O BAR: MSI-X structures are MMIO only,
+        // even when the I/O window is assigned and sized.
+        let mut function = network_function();
+        function.bar0 = 0x1001;
+        function.bars[0] = 0x1001;
+        let mut config = config_for(&function);
+        with_msix(&mut config, 0x0, 0x1900 | 2);
+        let mut sizes = BAR_SIZES;
+        sizes[0] = 0x100;
+        assert_eq!(
+            VirtioPciProbe::prepare(function, &config, sizes, VirtioFeatures::VERSION_1, 4),
+            Err(ProbeError::InvalidBar)
+        );
+        // BIR naming a reserved-type BAR, and the upper slot of a
+        // 64-bit BAR, are likewise not memory BARs.
+        let mut function = network_function();
+        function.bar0 = 0x1002;
+        function.bars[0] = 0x1002;
+        let mut config = config_for(&function);
+        with_msix(&mut config, 0x0, 0x1900 | 2);
+        assert_eq!(prepare(function, &config), Err(ProbeError::InvalidBar));
+        let mut function = network_function();
+        function.bars[2] = 0x4004;
+        function.bars[3] = 0x1;
+        let mut config = config_for(&function);
+        with_msix(&mut config, 3, 0x1900 | 2); // offset 0, BIR 3
+        assert_eq!(prepare(function, &config), Err(ProbeError::InvalidBar));
     }
 
     #[test]

@@ -127,7 +127,7 @@ pub use virtio_block::{
     VirtioBlockConfig, VirtioBlockQueue,
 };
 pub use virtio_pci::{
-    Bar, PciError, VIRTIO_VENDOR_ID, VirtioCapRegion, VirtioNotifyRegion, VirtioPciCapRegions,
-    VirtioPciCapabilities, VirtioPciTransport, parse_virtio_pci_capabilities,
+    Bar, MsixCapRegions, PciError, VIRTIO_VENDOR_ID, VirtioCapRegion, VirtioNotifyRegion,
+    VirtioPciCapRegions, VirtioPciCapabilities, VirtioPciTransport, parse_virtio_pci_capabilities,
 };
 pub use windows::WindowsLayer;
