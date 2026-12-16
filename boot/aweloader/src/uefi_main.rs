@@ -941,19 +941,19 @@ pub unsafe extern "efiapi" fn efi_main(
                 let load_plan = match plan_verified_kernel(&verified) {
                     Ok(plan) => plan,
                     Err(VerifiedKernelPlanError::PayloadRangeInvalid) => {
-                        debugcon_write("AWEOS:UEFI:KERNEL:ELF_PLAN:PAYLOAD_RANGE_INVALID\\n");
+                        debugcon_write("AWEOS:UEFI:KERNEL:ELF_PLAN:PAYLOAD_RANGE_INVALID\n");
                         return EFI_SECURITY_VIOLATION;
                     }
                     Err(VerifiedKernelPlanError::UnsupportedArchitecture) => {
-                        debugcon_write("AWEOS:UEFI:KERNEL:ELF_PLAN:UNSUPPORTED_ARCH\\n");
+                        debugcon_write("AWEOS:UEFI:KERNEL:ELF_PLAN:UNSUPPORTED_ARCH\n");
                         return EFI_UNSUPPORTED;
                     }
                     Err(VerifiedKernelPlanError::EntryPointMismatch) => {
-                        debugcon_write("AWEOS:UEFI:KERNEL:ELF_PLAN:ENTRY_MISMATCH\\n");
+                        debugcon_write("AWEOS:UEFI:KERNEL:ELF_PLAN:ENTRY_MISMATCH\n");
                         return EFI_SECURITY_VIOLATION;
                     }
                     Err(VerifiedKernelPlanError::InvalidImage(_)) => {
-                        debugcon_write("AWEOS:UEFI:KERNEL:ELF_PLAN:REJECTED\\n");
+                        debugcon_write("AWEOS:UEFI:KERNEL:ELF_PLAN:REJECTED\n");
                         return EFI_LOAD_ERROR;
                     }
                 };
@@ -962,7 +962,7 @@ pub unsafe extern "efiapi" fn efi_main(
                     load_plan.segments().len(),
                     " memory_bytes=",
                     load_plan.total_memory() as usize,
-                    "\\n",
+                    "\n",
                 );
                 debugcon_write_numbered(
                     "AWEOS:UEFI:KERNEL:VERIFIED payload_bytes=",

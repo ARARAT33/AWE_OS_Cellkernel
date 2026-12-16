@@ -458,7 +458,7 @@ mod tests {
 
     fn elf64_kernel_payload() -> Vec<u8> {
         let mut payload = vec![0u8; 0x2000];
-        payload[..4].copy_from_slice(b"\\x7fELF");
+        payload[..4].copy_from_slice(b"\x7fELF");
         payload[4] = 2; // ELFCLASS64
         payload[5] = 1; // little-endian
         payload[6] = 1; // ELF version
