@@ -1,4 +1,3 @@
-#![no_std]
 
 //! Firmware-side kernel image loading for the AWEOS UEFI boot path.
 //!
