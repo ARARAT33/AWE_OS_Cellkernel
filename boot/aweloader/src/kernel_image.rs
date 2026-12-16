@@ -1,4 +1,3 @@
-#![no_std]
 
 //! Bounded ELF64 PT_LOAD kernel-image planning for the AWEOS boot path.
 //!
@@ -6,7 +5,9 @@
 //! set of PT_LOAD segments, their permissions and the kernel entry point.
 //! It is the parsing and validation half of the UEFI-to-kernel handoff
 //! contract; it performs no memory writes, no page-table changes and no
-//! control transfer. The actual copy, mapping and jump remain future work.
+//! control transfer. The UEFI entry consumes it via transfer_plan behind
+//! the signed-image verifier; the actual copy, mapping and jump remain
+//! future work.
 //!
 //! The contract is fail closed: an image is either fully planned or rejected
 //! with a typed error, and no partial plan is ever returned. Relocations are
@@ -77,7 +78,9 @@ pub enum KernelImageError {
     SegmentOverlap,
     /// The total memory footprint exceeds the kernel bound.
     KernelMemoryExceeded,
-    /// The entry point does not fall inside an executable segment.
+    /// The entry point does not fall inside the file-backed part of an
+    /// executable segment (an entry in the zero-filled BSS tail would
+    /// execute zeroes, not kernel code).
     EntryOutsideExecutableSegment,
 }
 
@@ -119,6 +122,16 @@ impl LoadableSegment {
     /// Whether the byte at the given virtual address belongs to this segment.
     pub fn contains_virtual(&self, address: u64) -> bool {
         match self.memory_end() {
+            Some(end) => address >= self.virtual_address && address < end,
+            None => false,
+        }
+    }
+
+    /// Whether the byte at the given virtual address is backed by file
+    /// contents, as opposed to the zero-filled BSS tail between
+    /// `file_size` and `memory_size`.
+    pub fn contains_file_backed(&self, address: u64) -> bool {
+        match self.virtual_address.checked_add(self.file_size) {
             Some(end) => address >= self.virtual_address && address < end,
             None => false,
         }
@@ -331,9 +344,12 @@ pub fn plan_kernel_load(image: &[u8]) -> Result<KernelLoadPlan, KernelImageError
         }
     }
 
+    // The entry must land on actual file bytes: contains_virtual alone
+    // would accept an entry in an executable segment's BSS tail, where
+    // the copy step zero-fills and the CPU would execute zeroes.
     if !live
         .iter()
-        .any(|segment| segment.executable && segment.contains_virtual(entry))
+        .any(|segment| segment.executable && segment.contains_file_backed(entry))
     {
         return Err(KernelImageError::EntryOutsideExecutableSegment);
     }
@@ -477,6 +493,39 @@ mod tests {
         );
         let plan = plan_kernel_load(&image).unwrap();
         assert_eq!(plan.total_memory(), 0x1000 + 0x1000);
+    }
+
+    #[test]
+    fn entry_in_bss_tail_of_executable_segment_is_rejected() {
+        // Text segment: 0x100 file bytes, 0x1000 memory bytes. An entry
+        // at +0x800 is inside the segment but in zero-filled BSS.
+        let mut text = SegmentSpec::text(FIXTURE_OFFSET, 0x100, TEST_ENTRY);
+        text.memory_size = 0x1000;
+        let image = build_image(
+            TEST_ENTRY + 0x800,
+            &[
+                text,
+                SegmentSpec::data(FIXTURE_OFFSET, 0x40, TEST_ENTRY + 0x2000),
+            ],
+            0x1000,
+        );
+        assert_eq!(
+            plan_kernel_load(&image),
+            Err(KernelImageError::EntryOutsideExecutableSegment)
+        );
+        // Entry exactly at the end of the file-backed part is BSS too;
+        // the last file byte is accepted.
+        let mut text = SegmentSpec::text(FIXTURE_OFFSET, 0x100, TEST_ENTRY);
+        text.memory_size = 0x1000;
+        let image = build_image(TEST_ENTRY + 0x100, &[text], 0x1000);
+        assert_eq!(
+            plan_kernel_load(&image),
+            Err(KernelImageError::EntryOutsideExecutableSegment)
+        );
+        let mut text = SegmentSpec::text(FIXTURE_OFFSET, 0x100, TEST_ENTRY);
+        text.memory_size = 0x1000;
+        let image = build_image(TEST_ENTRY + 0xff, &[text], 0x1000);
+        assert!(plan_kernel_load(&image).is_ok());
     }
 
     #[test]
@@ -637,7 +686,9 @@ mod tests {
 
         let mut no_read = SegmentSpec::text(FIXTURE_OFFSET, 0x1000, TEST_ENTRY);
         no_read.flags = PF_X;
-        let image = build_image(TEST_ENTRY, &[no_read], 0x1000);
+        // Tail must cover FIXTURE_OFFSET..FIXTURE_OFFSET+0x1000 so the
+        // readability check, not the bounds check, is what rejects it.
+        let image = build_image(TEST_ENTRY, &[no_read], 0x1100);
         assert_eq!(
             plan_kernel_load(&image),
             Err(KernelImageError::NotReadableSegment)
@@ -826,8 +877,8 @@ mod tests {
         let mut ph = [0u8; 56];
         ph[0..4].copy_from_slice(&PT_LOAD.to_le_bytes());
         ph[4..8].copy_from_slice(&(PF_R | PF_X).to_le_bytes());
-        ph[8..16]
-            .copy_from_slice(&(ELF_HEADER_SIZE as u64 + PROGRAM_HEADER_SIZE as u64).to_le_bytes());
+        // Offset must be congruent with TEST_ENTRY (…00b0) modulo PAGE_SIZE.
+        ph[8..16].copy_from_slice(&FIXTURE_OFFSET.to_le_bytes());
         ph[16..24].copy_from_slice(&TEST_ENTRY.to_le_bytes());
         ph[24..32].copy_from_slice(&TEST_ENTRY.to_le_bytes());
         ph[32..40].copy_from_slice(&0x1000u64.to_le_bytes());

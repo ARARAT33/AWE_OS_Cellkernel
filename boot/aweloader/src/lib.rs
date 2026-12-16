@@ -1,11 +1,14 @@
 #![no_std]
 
+pub mod acpi;
 pub mod boot_info;
 pub mod exit_boot;
 pub mod firmware_load;
 pub mod handoff;
 pub mod kernel_image;
 pub mod security;
+pub mod segment_copy;
+pub mod transfer_plan;
 pub mod trust;
 pub mod uefi;
 pub mod validate;
