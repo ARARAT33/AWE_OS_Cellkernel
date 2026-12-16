@@ -220,6 +220,40 @@ pub struct VirtioPciCapRegions {
     pub device: Option<VirtioCapRegion>,
 }
 
+impl VirtioPciCapRegions {
+    /// BAR offset of the 2-byte queue-notify write for a queue whose
+    /// `queue_notify_off` (from the common config) is given:
+    /// `notify.offset + queue_notify_off * notify_off_multiplier`.
+    /// Fail-closed: the multiplication/addition are checked, the
+    /// result must be 2-byte aligned, and the whole 2-byte write must
+    /// lie inside the notify region the capability advertised. A
+    /// hostile device can otherwise steer the notify write outside
+    /// its BAR window (or wrap it back into another config region)
+    /// via a huge multiplier or queue_notify_off. A multiplier of 0
+    /// is the spec's shared-notify-address case and is accepted when
+    /// the base offset itself fits.
+    pub fn notify_write_offset(&self, queue_notify_off: u16) -> Result<u32, PciError> {
+        let scaled = (queue_notify_off as u32)
+            .checked_mul(self.notify.notify_off_multiplier)
+            .ok_or(PciError::InvalidCapabilityList)?;
+        let at = self
+            .notify
+            .region
+            .offset
+            .checked_add(scaled)
+            .ok_or(PciError::InvalidCapabilityList)?;
+        let end = self
+            .notify
+            .region
+            .end()
+            .ok_or(PciError::InvalidCapabilityList)?;
+        if !at.is_multiple_of(2) || at.checked_add(2).is_none_or(|write_end| write_end > end) {
+            return Err(PciError::InvalidCapabilityList);
+        }
+        Ok(at)
+    }
+}
+
 fn read_u16le(config: &[u8], offset: usize) -> u16 {
     u16::from_le_bytes([config[offset], config[offset + 1]])
 }
@@ -277,8 +311,9 @@ fn validate_region(
 ///
 /// Unknown capability IDs and future VirtIO `cfg_type`s are skipped
 /// (after the same pointer validation), so newer devices still parse.
-/// The PCI_CFG access capability (type 5) is recognized but not
-/// returned: this driver does not use config-space BAR access.
+/// The PCI_CFG access capability (type 5) is recognized, validated
+/// (duplicate/truncated/bad-BAR rejected) but not returned: this
+/// driver does not use config-space BAR access.
 pub fn parse_virtio_pci_capabilities(config: &[u8]) -> Result<VirtioPciCapRegions, PciError> {
     if config.len() < 256 {
         return Err(PciError::InvalidCapabilityList);
@@ -297,6 +332,7 @@ pub fn parse_virtio_pci_capabilities(config: &[u8]) -> Result<VirtioPciCapRegion
     let mut notify = None;
     let mut isr = None;
     let mut device = None;
+    let mut pci_cfg_seen = false;
     let mut visited = [0u8; MAX_PCI_CAPABILITIES];
     let mut visited_count = 0usize;
     // Byte ranges of VirtIO capabilities seen, to reject a later
@@ -396,8 +432,26 @@ pub fn parse_virtio_pci_capabilities(config: &[u8]) -> Result<VirtioPciCapRegion
                     }
                     device = Some(validate_region(bar, offset, length, 1, 1)?);
                 }
-                // PCI_CFG access and future types: structurally
-                // validated above, not used by this driver.
+                VIRTIO_PCI_CAP_PCI_CFG => {
+                    // Recognized but not used (no config-space BAR
+                    // access). Still fail closed on a duplicate or a
+                    // malformed one: virtio_pci_cfg_cap appends the
+                    // 4-byte pci_cfg_data window, so cap_len < 20 is
+                    // truncated, and its BAR/offset/length must name
+                    // a real BAR window like every other capability.
+                    // Not overlap-checked against the returned
+                    // regions: PCI_CFG legitimately aliases BAR space.
+                    if pci_cfg_seen {
+                        return Err(PciError::DuplicateCapability);
+                    }
+                    pci_cfg_seen = true;
+                    if cap_len < 20 {
+                        return Err(PciError::InvalidCapabilityList);
+                    }
+                    validate_region(bar, offset, length, 1, 1)?;
+                }
+                // Future cfg_types: structurally validated above,
+                // not used by this driver.
                 _ => {}
             }
         }
@@ -806,5 +860,115 @@ mod tests {
         config[0x50 + 4] = 2;
         config[0x50 + 8..0x50 + 12].copy_from_slice(&16u32.to_le_bytes());
         assert!(parse_virtio_pci_capabilities(&config).is_ok());
+    }
+    #[test]
+    fn notify_write_offset_is_checked_against_region() {
+        // Valid fixture: notify at BAR0+0x1000, length 0x100,
+        // multiplier 4.
+        let regions = parse_virtio_pci_capabilities(&valid_config()).unwrap();
+        assert_eq!(regions.notify_write_offset(0), Ok(0x1000));
+        assert_eq!(regions.notify_write_offset(3), Ok(0x100c));
+        // Last in-region write: 0x1000 + 62*4 = 0x10f8, +2 <= 0x1100.
+        assert_eq!(regions.notify_write_offset(62), Ok(0x10f8));
+        // One queue further lands past the advertised region end.
+        assert_eq!(
+            regions.notify_write_offset(64),
+            Err(PciError::InvalidCapabilityList)
+        );
+
+        // Huge multiplier: multiplication overflow is rejected, not
+        // wrapped into another window.
+        let mut config = valid_config();
+        config[0x50 + 16..0x50 + 20].copy_from_slice(&u32::MAX.to_le_bytes());
+        let regions = parse_virtio_pci_capabilities(&config).unwrap();
+        assert_eq!(
+            regions.notify_write_offset(2),
+            Err(PciError::InvalidCapabilityList)
+        );
+        assert_eq!(regions.notify_write_offset(0), Ok(0x1000));
+
+        // Odd multiplier can produce an unaligned 2-byte write.
+        let mut config = valid_config();
+        config[0x50 + 16..0x50 + 20].copy_from_slice(&3u32.to_le_bytes());
+        let regions = parse_virtio_pci_capabilities(&config).unwrap();
+        assert_eq!(
+            regions.notify_write_offset(1),
+            Err(PciError::InvalidCapabilityList)
+        );
+        assert_eq!(regions.notify_write_offset(2), Ok(0x1006));
+
+        // Multiplier 0 = shared notify address; base must still fit.
+        let mut config = valid_config();
+        config[0x50 + 16..0x50 + 20].copy_from_slice(&0u32.to_le_bytes());
+        let regions = parse_virtio_pci_capabilities(&config).unwrap();
+        assert_eq!(regions.notify_write_offset(9), Ok(0x1000));
+    }
+
+    #[test]
+    fn rejects_duplicate_or_malformed_pci_cfg_capability() {
+        // One well-formed PCI_CFG cap appended after ISR parses.
+        let mut config = valid_config();
+        config[0x74 + 1] = 0x84;
+        put_virtio_cap(
+            &mut config,
+            0x84,
+            0,
+            20,
+            VIRTIO_PCI_CAP_PCI_CFG,
+            0,
+            0,
+            0x100,
+        );
+        assert!(parse_virtio_pci_capabilities(&config).is_ok());
+        // A second PCI_CFG cap is a duplicate, not last-one-wins.
+        config[0x84 + 1] = 0x98;
+        put_virtio_cap(
+            &mut config,
+            0x98,
+            0,
+            20,
+            VIRTIO_PCI_CAP_PCI_CFG,
+            0,
+            0,
+            0x100,
+        );
+        assert_eq!(
+            parse_virtio_pci_capabilities(&config),
+            Err(PciError::DuplicateCapability)
+        );
+        // Truncated PCI_CFG (no pci_cfg_data window) is rejected.
+        let mut config = valid_config();
+        config[0x74 + 1] = 0x84;
+        put_virtio_cap(
+            &mut config,
+            0x84,
+            0,
+            16,
+            VIRTIO_PCI_CAP_PCI_CFG,
+            0,
+            0,
+            0x100,
+        );
+        assert_eq!(
+            parse_virtio_pci_capabilities(&config),
+            Err(PciError::InvalidCapabilityList)
+        );
+        // PCI_CFG naming a non-BAR register is rejected.
+        let mut config = valid_config();
+        config[0x74 + 1] = 0x84;
+        put_virtio_cap(
+            &mut config,
+            0x84,
+            0,
+            20,
+            VIRTIO_PCI_CAP_PCI_CFG,
+            6,
+            0,
+            0x100,
+        );
+        assert_eq!(
+            parse_virtio_pci_capabilities(&config),
+            Err(PciError::InvalidCapabilityList)
+        );
     }
 }
