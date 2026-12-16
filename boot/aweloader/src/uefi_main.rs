@@ -20,12 +20,15 @@ use core::panic::PanicInfo;
 use core::sync::atomic::{AtomicUsize, Ordering};
 
 use awe_boot_protocol::{Architecture, BootInfo};
+use aweloader::acpi::{self, AcpiError, Rsdp};
 use aweloader::boot_info::{BootRegions, build_boot_info_with_reservations};
 use aweloader::exit_boot::{self, ExitBootError};
 use aweloader::firmware_load::{
     KERNEL_IMAGE_PATH, KernelLoadError, SequentialImageSource, load_kernel_image, utf16_path,
 };
 use aweloader::handoff::{TrustConfig, secure_handoff};
+use aweloader::kernel_image::MAX_LOADABLE_SEGMENTS;
+use aweloader::transfer_plan::{StackRegion, plan_verified_transfer};
 use aweloader::uefi::{
     EFI_BOOT_SERVICES_SIGNATURE, EFI_DESCRIPTOR_MAX_SIZE, EFI_DESCRIPTOR_MIN_SIZE, EFI_LOADER_DATA,
     EFI_MAX_TABLE_SIZE, EFI_SYSTEM_TABLE_SIGNATURE, NormalizedMemoryMap,
@@ -127,6 +130,10 @@ pub struct EfiSystemTable {
 
 // UEFI pool allocation is valid only while Boot Services remain active.
 // The allocator must be replaced or disabled before ExitBootServices.
+/// Validated ACPI RSDP physical address from the firmware
+/// configuration table; 0 when firmware presents no ACPI table.
+static ACPI_RSDP: AtomicUsize = AtomicUsize::new(0);
+
 static ALLOCATE_POOL: AtomicUsize = AtomicUsize::new(0);
 static FREE_POOL: AtomicUsize = AtomicUsize::new(0);
 
@@ -455,6 +462,7 @@ fn exit_boot_transaction(
     image_handle: usize,
     services: &EfiBootServices,
     required: &[(u64, u64)],
+    destinations: &[(u64, u64)],
     boot_state: &mut LoaderBootState,
 ) -> Result<exit_boot::ExitBootMap, ExitBootError> {
     if services.get_memory_map == 0 || services.exit_boot_services == 0 {
@@ -499,8 +507,17 @@ fn exit_boot_transaction(
 
         // The map is normalized and the required image/loader ranges are
         // validated before any irreversible firmware call.
-        let captured =
-            exit_boot::accept_recapture(&buffer[..map_size], descriptor_size, map_key, required)?;
+        // Segment destinations are re-proven conventional-memory-covered
+        // on every recapture: the map can change between retries, and a
+        // destination that was free in an earlier capture may not be in
+        // the map firmware finally accepts.
+        let captured = exit_boot::accept_recapture_with_destinations(
+            &buffer[..map_size],
+            descriptor_size,
+            map_key,
+            required,
+            destinations,
+        )?;
 
         // Rebuild BootInfo from this exact post-allocation map. If firmware
         // invalidates the map key, the next iteration recaptures and rebuilds
@@ -508,6 +525,11 @@ fn exit_boot_transaction(
         boot_state.info =
             build_boot_info_with_reservations(&captured.map, required, &mut boot_state.regions)
                 .map_err(|_| ExitBootError::BootInfoRejected)?;
+        // The RSDP address was discovered and validated against the
+        // firmware configuration table at entry; 0 means firmware
+        // presented no ACPI table. It survives map recapture retries
+        // because it is reapplied to every rebuilt BootInfo.
+        boot_state.info.acpi_rsdp = ACPI_RSDP.load(Ordering::Acquire) as u64;
 
         // UEFI ExitBootServices is exactly (ImageHandle, MapKey). No
         // Boot Services call or allocation is permitted after success.
@@ -577,6 +599,24 @@ static BOOT_STATE: LoaderBootStateCell =
         regions: BootRegions::new(),
         info: BootInfo::empty(Architecture::X86_64),
     }));
+
+/// Loader-owned initial kernel stack storage. The usable region (guard
+/// page plus stack) is selected by StackRegion::from_loader_buffer and
+/// included in the ExitBootServices required ranges; no stack switch or
+/// control transfer happens yet, so this memory is reserved and
+/// validated, not yet executed on.
+#[repr(C, align(4096))]
+struct KernelStackBuffer([u8; 64 * 1024]);
+
+struct KernelStackCell(core::cell::UnsafeCell<KernelStackBuffer>);
+
+// SAFETY: written by nobody yet; the address/length are read once on the
+// single-threaded UEFI boot path for plan validation.
+unsafe impl Sync for KernelStackCell {}
+
+static KERNEL_STACK: KernelStackCell = KernelStackCell(core::cell::UnsafeCell::new(
+    KernelStackBuffer([0; 64 * 1024]),
+));
 
 /// Loader-owned capture of the validated firmware memory map.
 struct MemoryMapCapture {
@@ -796,6 +836,66 @@ fn debugcon_write(_message: &str) {}
 /// The caller must be UEFI firmware passing a valid System Table pointer for
 /// the duration of this call and a valid image handle.
 #[unsafe(no_mangle)]
+/// Bound on configuration-table entries scanned for ACPI. Firmware
+/// presents a handful; more is treated as corrupt.
+const MAX_CONFIG_TABLE_ENTRIES: usize = 512;
+/// EFI_CONFIGURATION_TABLE entry size: 16-byte GUID + vendor pointer.
+const CONFIG_TABLE_ENTRY_BYTES: usize = 24;
+
+/// Discover and validate the ACPI RSDP from the firmware configuration
+/// table. Absence is Ok(None); a present but corrupt table (bad entry
+/// array, conflicting GUIDs, invalid RSDP) fails closed. Only the
+/// RSDP structure itself is read, first the 20-byte ACPI 1.0 prefix
+/// and, for revision >= 2, the full 36-byte structure.
+fn discover_acpi_rsdp(table: &EfiSystemTable) -> Result<Option<(u64, Rsdp)>, AcpiError> {
+    let count = table.number_of_table_entries;
+    if count > MAX_CONFIG_TABLE_ENTRIES {
+        return Err(AcpiError::BadLength);
+    }
+    if count == 0 {
+        return Ok(None);
+    }
+    let base = table.configuration_table;
+    if base == 0 || base & 0x7 != 0 {
+        return Err(AcpiError::BadRootAddress);
+    }
+    // Collect only ACPI entries; selection logic is pure and tested.
+    let mut candidates = [([0u8; 16], 0u64); 4];
+    let mut found = 0usize;
+    for index in 0..count {
+        let entry = base + index * CONFIG_TABLE_ENTRY_BYTES;
+        let mut guid = [0u8; 16];
+        for (offset, byte) in guid.iter_mut().enumerate() {
+            *byte = unsafe { core::ptr::read_unaligned((entry + offset) as *const u8) };
+        }
+        if guid != acpi::ACPI_20_TABLE_GUID && guid != acpi::ACPI_10_TABLE_GUID {
+            continue;
+        }
+        if found >= candidates.len() {
+            return Err(AcpiError::DuplicateTable);
+        }
+        let address = unsafe { core::ptr::read_unaligned((entry + 16) as *const u64) };
+        candidates[found] = (guid, address);
+        found += 1;
+    }
+    let Some(address) = acpi::select_rsdp_address(&candidates[..found])? else {
+        return Ok(None);
+    };
+    let prefix =
+        unsafe { core::slice::from_raw_parts(address as usize as *const u8, acpi::RSDP_V1_BYTES) };
+    match acpi::validate_rsdp(prefix) {
+        Ok(rsdp) => Ok(Some((address, rsdp))),
+        Err(AcpiError::Truncated) => {
+            // Revision >= 2: the extended fields must also validate.
+            let full = unsafe {
+                core::slice::from_raw_parts(address as usize as *const u8, acpi::RSDP_V2_BYTES)
+            };
+            Ok(Some((address, acpi::validate_rsdp(full)?)))
+        }
+        Err(error) => Err(error),
+    }
+}
+
 pub unsafe extern "efiapi" fn efi_main(
     image_handle: usize,
     system_table: *mut EfiSystemTable,
@@ -820,6 +920,31 @@ pub unsafe extern "efiapi" fn efi_main(
 
     debugcon_write("AWEOS:UEFI:ENTRY:PASS\n");
     let _ = output_ascii(table, "AWEOS CellKernel: UEFI entry reached.\r\n");
+
+    // ACPI discovery: validate the firmware RSDP now and record its
+    // address for BootInfo. Absence is fine (acpi_rsdp stays 0);
+    // a present but corrupt table stops the boot fail-closed.
+    match discover_acpi_rsdp(table) {
+        Ok(Some((address, rsdp))) => {
+            ACPI_RSDP.store(address as usize, Ordering::Release);
+            debugcon_write_numbered(
+                "AWEOS:UEFI:ACPI:PASS revision=",
+                rsdp.revision as usize,
+                " rsdp=",
+                address as usize,
+                "\n",
+            );
+        }
+        Ok(None) => debugcon_write("AWEOS:UEFI:ACPI:NONE\n"),
+        Err(_) => {
+            debugcon_write("AWEOS:UEFI:BOOT_BLOCKED:ACPI_RSDP_INVALID\n");
+            let _ = output_ascii(
+                table,
+                "AWEOS: firmware ACPI table failed validation; boot stopped.\r\n",
+            );
+            return EFI_UNSUPPORTED;
+        }
+    }
     let boot_services = unsafe { &*table.boot_services };
     if !install_uefi_allocator(boot_services) {
         debugcon_write("AWEOS:UEFI:BOOT_BLOCKED:UEFI_ALLOCATOR_UNAVAILABLE\n");
@@ -944,17 +1069,96 @@ pub unsafe extern "efiapi" fn efi_main(
                     "\n",
                 );
 
+                // Select the initial kernel stack inside loader-owned
+                // storage (guard page + usable stack). Selection failure
+                // stops the boot before ExitBootServices.
+                let stack_buffer_base = KERNEL_STACK.0.get() as usize as u64;
+                let stack_buffer_len = core::mem::size_of::<KernelStackBuffer>() as u64;
+                let stack =
+                    match StackRegion::from_loader_buffer(stack_buffer_base, stack_buffer_len) {
+                        Ok(stack) => stack,
+                        Err(error) => {
+                            debugcon_write("AWEOS:UEFI:KERNEL:STACK:REJECTED:");
+                            debugcon_write(error.reason());
+                            debugcon_write("\n");
+                            return EFI_UNSUPPORTED;
+                        }
+                    };
+
                 // Every range that must survive the transition is checked
                 // against loader-owned EFI descriptors and reserved in the
                 // BootInfo built from the exact map accepted by firmware.
+                // The stack buffer is included so coverage proves the
+                // validated stack region survives ExitBootServices.
                 let required = [
                     (state_base, state_len),
                     (image.as_ptr() as usize as u64, image.len() as u64),
                     exit_boot::exit_boot_buffer_range(),
+                    (stack_buffer_base, stack_buffer_len),
                 ];
+
+                // Behind the verifier: the signed payload must also be a
+                // plannable ELF whose entry matches the manifest and
+                // whose physical placement cannot overwrite loader-owned
+                // memory or the initial stack. The plan's reserved set
+                // excludes the stack buffer itself (the stack lives in
+                // it and is checked separately); the EBS required set
+                // above includes it. ExitBootServices is not reached on
+                // any plan failure; no stack switch or jump is claimed.
+                let plan = match plan_verified_transfer(&verified, &required[..3], Some(stack)) {
+                    Ok(plan) => {
+                        debugcon_write_numbered3(
+                            "AWEOS:UEFI:KERNEL:PLAN:PASS segments=",
+                            plan.load_plan().segments().len(),
+                            " entry_physical=",
+                            plan.entry_physical() as usize,
+                            " stack_top=",
+                            plan.stack_top().unwrap_or(0) as usize,
+                            "\n",
+                        );
+                        plan
+                    }
+                    Err(error) => {
+                        debugcon_write("AWEOS:UEFI:KERNEL:PLAN:REJECTED:");
+                        debugcon_write(error.reason());
+                        debugcon_write("\n");
+                        let _ = output_ascii(
+                            table,
+                            "AWEOS: verified kernel image has no safe load plan; boot stopped.\r\n",
+                        );
+                        return EFI_UNSUPPORTED;
+                    }
+                };
+
+                // Destination ranges (copy + BSS) for the final-map gate
+                // inside the ExitBootServices transaction. A checked-add
+                // failure becomes a zero length, which the gate rejects.
+                let (steps, step_count) = match plan.copy_steps(verified.image_size()) {
+                    Ok(derived) => derived,
+                    Err(error) => {
+                        debugcon_write("AWEOS:UEFI:KERNEL:COPY_STEPS:REJECTED:");
+                        debugcon_write(error.reason());
+                        debugcon_write("\n");
+                        return EFI_UNSUPPORTED;
+                    }
+                };
+                let mut destinations = [(0u64, 0u64); MAX_LOADABLE_SEGMENTS];
+                for (slot, step) in destinations.iter_mut().zip(steps[..step_count].iter()) {
+                    *slot = (
+                        step.destination_physical,
+                        step.copy_bytes.checked_add(step.zero_bytes).unwrap_or(0),
+                    );
+                }
+
                 let boot_state = unsafe { &mut *BOOT_STATE.0.get() };
 
-                match exit_boot_transaction(image_handle, boot_services, &required, boot_state) {
+                match exit_boot_transaction(
+                    image_handle,
+                    boot_services,
+                    &required,
+                    &destinations[..step_count],
+                    boot_state,
+                ) {
                     Ok(captured) => {
                         debugcon_write("AWEOS:UEFI:EBS:DONE\n");
                         debugcon_write_numbered3(
