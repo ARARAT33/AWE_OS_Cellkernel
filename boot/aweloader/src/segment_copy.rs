@@ -1,4 +1,3 @@
-
 //! Segment-copy execution over an abstract physical-memory sink.
 //!
 //! `transfer_plan::TransferPlan::copy_steps` derives validated copy+BSS
