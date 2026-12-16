@@ -1,4 +1,3 @@
-
 //! ACPI table validation as pure logic over byte slices.
 //!
 //! Nothing in the loader or kernel parsed ACPI before this module:
