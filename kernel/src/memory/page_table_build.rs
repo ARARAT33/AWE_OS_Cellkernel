@@ -595,9 +595,13 @@ mod tests {
             flags: R.union(PageFlags::WRITABLE),
         };
         let mut builder = UserPageTableBuilder::new(root, &mut memory).unwrap();
+        // W^X is now enforced by the shared valid_user_mapping validator,
+        // so the mapping is rejected as invalid before allocation; the
+        // builder's own WritableExecutable check remains as defense in
+        // depth if that validator ever loosens.
         assert_eq!(
             builder.install_mapping(&mapping).err(),
-            Some(PageBuildError::WritableExecutable)
+            Some(PageBuildError::InvalidMapping)
         );
         assert_eq!(builder.allocated_table_count(), 0);
     }

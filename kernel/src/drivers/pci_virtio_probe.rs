@@ -85,17 +85,30 @@ impl VirtioPciProbe {
         if size == 0 {
             return Err(ProbeError::InvalidBar);
         }
-        let is_io = (raw & 1) != 0;
-        let base = if is_io {
-            (raw & !0x3) as u64
-        } else {
-            (raw & !0xf) as u64
-        };
+        // Modern VirtIO capability structures live in memory BARs.
+        // An I/O BAR, a reserved BAR type, or a 64-bit BAR (whose
+        // upper half occupies the next BAR slot, so the following
+        // raw value is not an independent BAR at all) must fail
+        // closed instead of being decoded as a 32-bit memory window:
+        // prepare() treats bar0/bar1 as two separate windows, which
+        // is only sound for two 32-bit memory BARs.
+        if raw & 1 != 0 {
+            return Err(ProbeError::InvalidBar);
+        }
+        let bar_type = (raw >> 1) & 0x3;
+        if bar_type != 0 {
+            // 2 = 64-bit (consumes next slot), 1/3 = reserved.
+            return Err(ProbeError::InvalidBar);
+        }
+        let base = (raw & !0xf) as u64;
+        if base == 0 {
+            return Err(ProbeError::InvalidBar);
+        }
         let bar = Bar {
             base,
             size,
-            is_io,
-            prefetchable: false,
+            is_io: false,
+            prefetchable: raw & 0x8 != 0,
         };
         match bar.validate() {
             Ok(()) => Ok(bar),
@@ -128,6 +141,8 @@ mod tests {
             class_code: 0x02,
             subclass: 0,
             prog_if: 0,
+            header_type: 0,
+            multifunction: false,
             bar0: 0x1000,
             bar1: 0x2000,
         }
@@ -190,6 +205,46 @@ mod tests {
                 4,
             ),
             Err(ProbeError::InvalidBar)
+        );
+    }
+
+    #[test]
+    fn rejects_io_64bit_and_unassigned_bars() {
+        // I/O BAR (bit 0 set).
+        let mut function = network_function();
+        function.bar0 = 0x1001;
+        assert_eq!(
+            VirtioPciProbe::prepare(function, 0x1000, 0x1000, None, VirtioFeatures::VERSION_1, 4),
+            Err(ProbeError::InvalidBar)
+        );
+        // 64-bit BAR0: bar1 would be its upper half, not notify_cfg.
+        let mut function = network_function();
+        function.bar0 = 0x1004;
+        function.bar1 = 0;
+        assert_eq!(
+            VirtioPciProbe::prepare(function, 0x1000, 0x1000, None, VirtioFeatures::VERSION_1, 4),
+            Err(ProbeError::InvalidBar)
+        );
+        // Reserved BAR type and unassigned (zero) BAR.
+        let mut function = network_function();
+        function.bar1 = 0x2002;
+        assert_eq!(
+            VirtioPciProbe::prepare(function, 0x1000, 0x1000, None, VirtioFeatures::VERSION_1, 4),
+            Err(ProbeError::InvalidBar)
+        );
+        let mut function = network_function();
+        function.bar1 = 0;
+        assert_eq!(
+            VirtioPciProbe::prepare(function, 0x1000, 0x1000, None, VirtioFeatures::VERSION_1, 4),
+            Err(ProbeError::InvalidBar)
+        );
+        // Prefetchable 32-bit memory BARs remain accepted.
+        let mut function = network_function();
+        function.bar0 = 0x1008;
+        function.bar1 = 0x2008;
+        assert!(
+            VirtioPciProbe::prepare(function, 0x1000, 0x1000, None, VirtioFeatures::VERSION_1, 4)
+                .is_ok()
         );
     }
 
