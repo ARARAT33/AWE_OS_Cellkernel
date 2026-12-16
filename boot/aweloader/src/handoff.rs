@@ -1,4 +1,3 @@
-
 //! Fail-closed secure-handoff contract for the AWEOS boot path.
 //!
 //! This module defines the only accepted shape of a verified kernel image

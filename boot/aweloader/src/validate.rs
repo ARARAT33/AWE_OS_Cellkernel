@@ -1,4 +1,3 @@
-
 use crate::security::{Manifest, validate_manifest};
 use awe_boot_protocol::{AWE_BOOT_VERSION, Architecture};
 
