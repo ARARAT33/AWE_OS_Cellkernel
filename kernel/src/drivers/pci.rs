@@ -28,6 +28,12 @@ pub struct PciFunction {
     /// rather than misdecoded as device BARs.
     pub bar0: u32,
     pub bar1: u32,
+    /// All six header-type-0 BAR registers (BAR0..BAR5), zero for
+    /// other header types. `bar0`/`bar1` mirror `bars[0]`/`bars[1]`
+    /// for existing callers; capability-driven drivers must index
+    /// this array by the BAR named in each capability instead of
+    /// assuming a fixed BAR assignment.
+    pub bars: [u32; 6],
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -70,12 +76,25 @@ impl PciConfigAddress {
 pub enum PciError {
     InvalidFunction,
     ConfigReadFailed,
+    ConfigWriteFailed,
     CapacityExceeded,
 }
 
 /// Minimal, testable PCI config-space access contract.
 pub trait ConfigSpace {
     fn read32(&mut self, bus: u8, device: u8, function: u8, offset: u8) -> Result<u32, PciError>;
+
+    /// Write one aligned config-space dword. BAR sizing is the
+    /// intended caller: it must disable decode, write all-ones,
+    /// read the mask back, and restore the original value.
+    fn write32(
+        &mut self,
+        bus: u8,
+        device: u8,
+        function: u8,
+        offset: u8,
+        value: u32,
+    ) -> Result<(), PciError>;
 }
 
 pub struct PortConfigSpace;
@@ -88,6 +107,23 @@ impl ConfigSpace for PortConfigSpace {
             io_out32(CONFIG_ADDRESS_PORT, addr.raw);
             Ok(io_in32(CONFIG_DATA_PORT))
         }
+    }
+
+    fn write32(
+        &mut self,
+        bus: u8,
+        device: u8,
+        function: u8,
+        offset: u8,
+        value: u32,
+    ) -> Result<(), PciError> {
+        let addr = PciConfigAddress::new(bus, device, function, offset)?;
+        unsafe {
+            use crate::arch::x86_64::io_out32;
+            io_out32(CONFIG_ADDRESS_PORT, addr.raw);
+            io_out32(CONFIG_DATA_PORT, value);
+        }
+        Ok(())
     }
 }
 
@@ -127,13 +163,16 @@ impl<C: ConfigSpace> Enumerator<C> {
         let header_byte = (header >> 16) as u8;
         let header_type = header_byte & 0x7f;
         let multifunction = header_byte & 0x80 != 0;
-        let (bar0, bar1) = if header_type == 0 {
-            (
-                self.config.read32(bus, device, function, 0x10)?,
-                self.config.read32(bus, device, function, 0x14)?,
-            )
+        let bars = if header_type == 0 {
+            let mut bars = [0u32; 6];
+            for (index, bar) in bars.iter_mut().enumerate() {
+                *bar = self
+                    .config
+                    .read32(bus, device, function, 0x10 + 4 * index as u8)?;
+            }
+            bars
         } else {
-            (0, 0)
+            [0; 6]
         };
 
         Ok(Some(PciFunction {
@@ -147,8 +186,9 @@ impl<C: ConfigSpace> Enumerator<C> {
             prog_if,
             header_type,
             multifunction,
-            bar0,
-            bar1,
+            bar0: bars[0],
+            bar1: bars[1],
+            bars,
         }))
     }
 
@@ -244,6 +284,7 @@ mod tests {
     struct FakeConfig {
         present: bool,
         reads: usize,
+        writes: usize,
         header_byte: u8,
         vendor_id: u16,
     }
@@ -253,6 +294,7 @@ mod tests {
             Self {
                 present: true,
                 reads: 0,
+                writes: 0,
                 header_byte: 0,
                 vendor_id: 0x1af4,
             }
@@ -277,8 +319,27 @@ mod tests {
                 0x0c => (self.header_byte as u32) << 16,
                 0x10 => 0x0000_1000,
                 0x14 => 0x0000_2000,
+                0x18 => 0x0000_3000,
+                0x1c => 0x0000_4000,
+                0x20 => 0x0000_5000,
+                0x24 => 0x0000_6000,
                 _ => return Err(PciError::ConfigReadFailed),
             })
+        }
+
+        fn write32(
+            &mut self,
+            _bus: u8,
+            _device: u8,
+            _function: u8,
+            offset: u8,
+            _value: u32,
+        ) -> Result<(), PciError> {
+            if offset & 0x03 != 0 {
+                return Err(PciError::InvalidFunction);
+            }
+            self.writes += 1;
+            Ok(())
         }
     }
 
@@ -330,6 +391,7 @@ mod tests {
         assert_eq!(f.class_code, 0x02);
         assert_eq!(f.bar0, 0x1000);
         assert_eq!(f.bar1, 0x2000);
+        assert_eq!(f.bars, [0x1000, 0x2000, 0x3000, 0x4000, 0x5000, 0x6000]);
     }
 
     #[test]
@@ -385,6 +447,7 @@ mod tests {
         assert!(f.multifunction);
         assert_eq!(f.bar0, 0);
         assert_eq!(f.bar1, 0);
+        assert_eq!(f.bars, [0; 6]);
     }
 
     #[test]

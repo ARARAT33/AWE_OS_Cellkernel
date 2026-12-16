@@ -112,6 +112,7 @@ pub use pci::{
 };
 pub use pci_virtio_probe::{
     MAX_VIRTIO_PROBES, ProbeError as VirtioProbeError, VirtioDeviceKind, VirtioPciProbe,
+    VirtioProbeInputs,
 };
 pub use product_gate::{ProductGate, ProductGateError};
 pub use universal::{
@@ -125,5 +126,8 @@ pub use virtio_block::{
     BlockCompletion, BlockError, BlockOp, BlockRequest, MAX_REQUEST_SECTORS, SECTOR_SIZE,
     VirtioBlockConfig, VirtioBlockQueue,
 };
-pub use virtio_pci::{Bar, PciError, VIRTIO_VENDOR_ID, VirtioPciCapabilities, VirtioPciTransport};
+pub use virtio_pci::{
+    Bar, PciError, VIRTIO_VENDOR_ID, VirtioCapRegion, VirtioNotifyRegion, VirtioPciCapRegions,
+    VirtioPciCapabilities, VirtioPciTransport, parse_virtio_pci_capabilities,
+};
 pub use windows::WindowsLayer;
