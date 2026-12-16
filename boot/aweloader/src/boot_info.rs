@@ -1,4 +1,3 @@
-
 //! Assembly of the version-1 AWEOS BootInfo from the validated UEFI
 //! memory-map snapshot.
 //!
