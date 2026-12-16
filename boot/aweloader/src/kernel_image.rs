@@ -425,7 +425,11 @@ mod tests {
 
     fn build_image(entry: u64, specs: &[SegmentSpec], extra_tail: usize) -> Vec<u8> {
         let mut image = Vec::new();
-        image.extend_from_slice(&encode_header(entry, ELF_HEADER_SIZE as u64, specs.len() as u16));
+        image.extend_from_slice(&encode_header(
+            entry,
+            ELF_HEADER_SIZE as u64,
+            specs.len() as u16,
+        ));
         for spec in specs {
             image.extend_from_slice(&encode_segment(spec));
         }
@@ -468,10 +472,7 @@ mod tests {
         bss.memory_size = 0x1000;
         let image = build_image(
             TEST_ENTRY,
-            &[
-                SegmentSpec::text(FIXTURE_OFFSET, 0x1000, TEST_ENTRY),
-                bss,
-            ],
+            &[SegmentSpec::text(FIXTURE_OFFSET, 0x1000, TEST_ENTRY), bss],
             0x1000,
         );
         let plan = plan_kernel_load(&image).unwrap();
@@ -507,7 +508,10 @@ mod tests {
             Err(KernelImageError::NotElf64LittleEndian)
         );
 
-        assert_eq!(plan_kernel_load(&image[..32]), Err(KernelImageError::TooShort));
+        assert_eq!(
+            plan_kernel_load(&image[..32]),
+            Err(KernelImageError::TooShort)
+        );
     }
 
     #[test]
@@ -608,13 +612,13 @@ mod tests {
         empty.memory_size = 0;
         let image = build_image(
             TEST_ENTRY,
-            &[
-                SegmentSpec::text(FIXTURE_OFFSET, 0x1000, TEST_ENTRY),
-                empty,
-            ],
+            &[SegmentSpec::text(FIXTURE_OFFSET, 0x1000, TEST_ENTRY), empty],
             0x1000,
         );
-        assert_eq!(plan_kernel_load(&image), Err(KernelImageError::EmptySegment));
+        assert_eq!(
+            plan_kernel_load(&image),
+            Err(KernelImageError::EmptySegment)
+        );
     }
 
     #[test]
@@ -623,10 +627,7 @@ mod tests {
         wx.flags = PF_R | PF_W | PF_X;
         let image = build_image(
             TEST_ENTRY,
-            &[
-                SegmentSpec::text(FIXTURE_OFFSET, 0x1000, TEST_ENTRY),
-                wx,
-            ],
+            &[SegmentSpec::text(FIXTURE_OFFSET, 0x1000, TEST_ENTRY), wx],
             0x1000,
         );
         assert_eq!(
@@ -634,7 +635,14 @@ mod tests {
             Err(KernelImageError::WritableExecutableSegment)
         );
 
-        let mut no_read = SegmentSpec::text(FIXTURE_OFFSET, 0x1000, TEST_ENTRY);
+        let mut no_read = SegmentSpec::text(
+            (ELF_HEADER_SIZE + PROGRAM_HEADER_SIZE) as u64,
+            0x1000,
+            TEST_ENTRY,
+        );
+        // This one-header fixture starts immediately after its own table.
+        // Alignment is not under test here; keep the entire file range in bounds.
+        no_read.align = 0;
         no_read.flags = PF_X;
         let image = build_image(TEST_ENTRY, &[no_read], 0x1000);
         assert_eq!(
@@ -655,7 +663,10 @@ mod tests {
             ],
             0x1000,
         );
-        assert_eq!(plan_kernel_load(&image), Err(KernelImageError::UnalignedSegment));
+        assert_eq!(
+            plan_kernel_load(&image),
+            Err(KernelImageError::UnalignedSegment)
+        );
 
         let mut sub_page = SegmentSpec::text(FIXTURE_OFFSET, 0x1000, TEST_ENTRY);
         sub_page.align = 256;
@@ -667,7 +678,10 @@ mod tests {
             ],
             0x1000,
         );
-        assert_eq!(plan_kernel_load(&image), Err(KernelImageError::UnalignedSegment));
+        assert_eq!(
+            plan_kernel_load(&image),
+            Err(KernelImageError::UnalignedSegment)
+        );
 
         // A large alignment whose file offset is not congruent with vaddr.
         let entry = TEST_ENTRY + 0x100;
@@ -701,7 +715,10 @@ mod tests {
             ],
             0x1000,
         );
-        assert_eq!(plan_kernel_load(&image), Err(KernelImageError::SegmentOverlap));
+        assert_eq!(
+            plan_kernel_load(&image),
+            Err(KernelImageError::SegmentOverlap)
+        );
     }
 
     #[test]
@@ -739,7 +756,11 @@ mod tests {
     fn segments_beyond_the_bounded_capacity_are_rejected() {
         let mut specs = Vec::new();
         for index in 0..(MAX_LOADABLE_SEGMENTS + 1) {
-            let mut spec = SegmentSpec::text(FIXTURE_OFFSET, 0x10, TEST_ENTRY + (index as u64) * 2 * PAGE_SIZE);
+            let mut spec = SegmentSpec::text(
+                FIXTURE_OFFSET,
+                0x10,
+                TEST_ENTRY + (index as u64) * 2 * PAGE_SIZE,
+            );
             // Unaligned fixtures: the capacity gate, not congruence, must fail.
             spec.align = 0;
             specs.push(spec);
@@ -812,7 +833,7 @@ mod tests {
         let mut ph = [0u8; 56];
         ph[0..4].copy_from_slice(&PT_LOAD.to_le_bytes());
         ph[4..8].copy_from_slice(&(PF_R | PF_X).to_le_bytes());
-        ph[8..16].copy_from_slice(&(ELF_HEADER_SIZE as u64 + PROGRAM_HEADER_SIZE as u64).to_le_bytes());
+        ph[8..16].copy_from_slice(&FIXTURE_OFFSET.to_le_bytes());
         ph[16..24].copy_from_slice(&TEST_ENTRY.to_le_bytes());
         ph[24..32].copy_from_slice(&TEST_ENTRY.to_le_bytes());
         ph[32..40].copy_from_slice(&0x1000u64.to_le_bytes());
