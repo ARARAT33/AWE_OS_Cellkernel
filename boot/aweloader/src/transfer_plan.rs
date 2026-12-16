@@ -1,3 +1,4 @@
+
 //! Transfer-plan validation behind the signed-image verifier.
 //!
 //! `secure_handoff` proves the payload bytes are the signed bytes, and
