@@ -63,6 +63,13 @@ pub enum PciError {
     NotVirtio,
     MissingCommonCapability,
     MissingNotifyCapability,
+    /// The PCI capability list is malformed: bad/cyclic/overlapping
+    /// pointers, truncated vendor capability, or an out-of-range
+    /// BAR/offset/length inside a VirtIO capability.
+    InvalidCapabilityList,
+    /// Two capabilities claim the same VirtIO config type, so which
+    /// region is authoritative is ambiguous.
+    DuplicateCapability,
     UnsupportedTransport,
     InvalidQueueCount,
 }
@@ -154,6 +161,264 @@ impl VirtioPciTransport {
             .driver_ok()
             .map_err(|_| PciError::UnsupportedTransport)
     }
+}
+
+/// PCI vendor-specific capability ID; VirtIO modern config structures
+/// are advertised through these.
+pub const PCI_CAP_ID_VENDOR: u8 = 0x09;
+/// VirtIO capability `cfg_type` values (virtio spec, PCI transport).
+pub const VIRTIO_PCI_CAP_COMMON_CFG: u8 = 1;
+pub const VIRTIO_PCI_CAP_NOTIFY_CFG: u8 = 2;
+pub const VIRTIO_PCI_CAP_ISR_CFG: u8 = 3;
+pub const VIRTIO_PCI_CAP_DEVICE_CFG: u8 = 4;
+pub const VIRTIO_PCI_CAP_PCI_CFG: u8 = 5;
+/// Bounded capability-list walk: a 256-byte config space cannot hold
+/// more distinct dword-aligned capabilities than this.
+pub const MAX_PCI_CAPABILITIES: usize = 48;
+/// Size of `virtio_pci_common_cfg`; a shorter common region cannot
+/// contain the queue fields the driver must program.
+pub const VIRTIO_COMMON_CFG_MIN_LEN: u32 = 56;
+
+/// One validated VirtIO config region inside a BAR. This is a location
+/// only: no BAR base has been resolved and no MMIO is touched here.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct VirtioCapRegion {
+    pub bar: u8,
+    pub offset: u32,
+    pub length: u32,
+}
+
+impl VirtioCapRegion {
+    pub const fn end(self) -> Option<u32> {
+        self.offset.checked_add(self.length)
+    }
+}
+
+/// The notify region plus its per-queue offset multiplier.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct VirtioNotifyRegion {
+    pub region: VirtioCapRegion,
+    pub notify_off_multiplier: u32,
+}
+
+/// VirtIO config regions discovered from the PCI capability list.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct VirtioPciCapRegions {
+    pub common: VirtioCapRegion,
+    pub notify: VirtioNotifyRegion,
+    pub isr: Option<VirtioCapRegion>,
+    pub device: Option<VirtioCapRegion>,
+}
+
+fn read_u16le(config: &[u8], offset: usize) -> u16 {
+    u16::from_le_bytes([config[offset], config[offset + 1]])
+}
+
+fn read_u32le(config: &[u8], offset: usize) -> u32 {
+    u32::from_le_bytes([
+        config[offset],
+        config[offset + 1],
+        config[offset + 2],
+        config[offset + 3],
+    ])
+}
+
+fn validate_region(
+    bar: u8,
+    offset: u32,
+    length: u32,
+    min_length: u32,
+    alignment: u32,
+) -> Result<VirtioCapRegion, PciError> {
+    // Header type 0 has exactly BAR0..BAR5; anything else names a
+    // register that is not a BAR at all.
+    if bar > 5 || length < min_length || !offset.is_multiple_of(alignment) {
+        return Err(PciError::InvalidCapabilityList);
+    }
+    let region = VirtioCapRegion {
+        bar,
+        offset,
+        length,
+    };
+    if region.end().is_none() {
+        return Err(PciError::InvalidCapabilityList);
+    }
+    Ok(region)
+}
+
+/// Parse and harden the VirtIO PCI capability list from a 256-byte
+/// config-space snapshot (the caller owns config reads; this performs
+/// no I/O). Fail-closed on every structural defect a hostile or broken
+/// device could present:
+///
+/// * status register must advertise a capability list, header type 0;
+/// * every capability pointer is dword-aligned, at/after 0x40 (never
+///   into the standard header), inside the snapshot, never revisited
+///   (cycles) and never inside an earlier VirtIO capability;
+/// * the walk is bounded by MAX_PCI_CAPABILITIES;
+/// * each VirtIO vendor capability is at least the 16-byte base
+///   structure (20 for notify, which carries the multiplier) and lies
+///   wholly inside the snapshot;
+/// * BAR index, region alignment, minimum length and offset+length
+///   overflow are checked per config type;
+/// * duplicate common/notify/ISR/device capabilities are rejected
+///   rather than letting a later one silently win;
+/// * regions sharing a BAR must not overlap each other.
+///
+/// Unknown capability IDs and future VirtIO `cfg_type`s are skipped
+/// (after the same pointer validation), so newer devices still parse.
+/// The PCI_CFG access capability (type 5) is recognized but not
+/// returned: this driver does not use config-space BAR access.
+pub fn parse_virtio_pci_capabilities(config: &[u8]) -> Result<VirtioPciCapRegions, PciError> {
+    if config.len() < 256 {
+        return Err(PciError::InvalidCapabilityList);
+    }
+    if read_u16le(config, 0x00) != VIRTIO_VENDOR_ID {
+        return Err(PciError::NotVirtio);
+    }
+    // Header type (0x0e, low 7 bits) must be general device, and the
+    // status register (0x06) capabilities-list bit must be set before
+    // the pointer at 0x34 means anything.
+    if config[0x0e] & 0x7f != 0 || read_u16le(config, 0x06) & (1 << 4) == 0 {
+        return Err(PciError::InvalidCapabilityList);
+    }
+
+    let mut common = None;
+    let mut notify = None;
+    let mut isr = None;
+    let mut device = None;
+    let mut visited = [0u8; MAX_PCI_CAPABILITIES];
+    let mut visited_count = 0usize;
+    // Byte ranges of VirtIO capabilities seen, to reject a later
+    // pointer landing inside one (overlapping interpretations).
+    let mut virtio_ranges = [(0u16, 0u16); MAX_PCI_CAPABILITIES];
+    let mut virtio_range_count = 0usize;
+
+    let mut pointer = config[0x34];
+    while pointer != 0 {
+        // Low two bits are reserved; capabilities live after the
+        // 64-byte standard header and need at least id+next bytes.
+        if pointer & 0x03 != 0 || pointer < 0x40 {
+            return Err(PciError::InvalidCapabilityList);
+        }
+        let at = pointer as usize;
+        if at + 2 > 256 || visited_count >= MAX_PCI_CAPABILITIES {
+            return Err(PciError::InvalidCapabilityList);
+        }
+        if visited[..visited_count].contains(&pointer) {
+            return Err(PciError::InvalidCapabilityList);
+        }
+        if virtio_ranges[..virtio_range_count]
+            .iter()
+            .any(|&(start, end)| (at as u16) >= start && (at as u16) < end)
+        {
+            return Err(PciError::InvalidCapabilityList);
+        }
+        visited[visited_count] = pointer;
+        visited_count += 1;
+
+        let cap_id = config[at];
+        let next = config[at + 1];
+        if cap_id == PCI_CAP_ID_VENDOR {
+            // virtio_pci_cap: id, next, cap_len, cfg_type, bar,
+            // padding[3], offset le32, length le32 = 16 bytes.
+            if at + 16 > 256 {
+                return Err(PciError::InvalidCapabilityList);
+            }
+            let cap_len = config[at + 2] as usize;
+            let cfg_type = config[at + 3];
+            if cap_len < 16 || at + cap_len > 256 {
+                return Err(PciError::InvalidCapabilityList);
+            }
+            if cfg_type == 0 {
+                return Err(PciError::InvalidCapabilityList);
+            }
+            // The claimed extent must not swallow an earlier
+            // capability start either.
+            if visited[..visited_count - 1]
+                .iter()
+                .any(|&seen| (seen as usize) > at && (seen as usize) < at + cap_len)
+            {
+                return Err(PciError::InvalidCapabilityList);
+            }
+            virtio_ranges[virtio_range_count] = (at as u16, (at + cap_len) as u16);
+            virtio_range_count += 1;
+
+            let bar = config[at + 4];
+            let offset = read_u32le(config, at + 8);
+            let length = read_u32le(config, at + 12);
+            match cfg_type {
+                VIRTIO_PCI_CAP_COMMON_CFG => {
+                    if common.is_some() {
+                        return Err(PciError::DuplicateCapability);
+                    }
+                    common = Some(validate_region(
+                        bar,
+                        offset,
+                        length,
+                        VIRTIO_COMMON_CFG_MIN_LEN,
+                        4,
+                    )?);
+                }
+                VIRTIO_PCI_CAP_NOTIFY_CFG => {
+                    if notify.is_some() {
+                        return Err(PciError::DuplicateCapability);
+                    }
+                    // Notify capability appends notify_off_multiplier.
+                    if cap_len < 20 {
+                        return Err(PciError::InvalidCapabilityList);
+                    }
+                    let region = validate_region(bar, offset, length, 2, 2)?;
+                    notify = Some(VirtioNotifyRegion {
+                        region,
+                        notify_off_multiplier: read_u32le(config, at + 16),
+                    });
+                }
+                VIRTIO_PCI_CAP_ISR_CFG => {
+                    if isr.is_some() {
+                        return Err(PciError::DuplicateCapability);
+                    }
+                    isr = Some(validate_region(bar, offset, length, 1, 1)?);
+                }
+                VIRTIO_PCI_CAP_DEVICE_CFG => {
+                    if device.is_some() {
+                        return Err(PciError::DuplicateCapability);
+                    }
+                    device = Some(validate_region(bar, offset, length, 1, 1)?);
+                }
+                // PCI_CFG access and future types: structurally
+                // validated above, not used by this driver.
+                _ => {}
+            }
+        }
+        pointer = next;
+    }
+
+    let common = common.ok_or(PciError::MissingCommonCapability)?;
+    let notify = notify.ok_or(PciError::MissingNotifyCapability)?;
+
+    // Regions in the same BAR must be disjoint; overlapping common /
+    // notify / device windows would let queue programming corrupt
+    // another config structure.
+    let regions = [Some(common), Some(notify.region), isr, device];
+    for (index, first) in regions.iter().enumerate() {
+        for second in &regions[index + 1..] {
+            if let (Some(first), Some(second)) = (first, second)
+                && first.bar == second.bar
+                && first.offset < second.end().unwrap_or(u32::MAX)
+                && second.offset < first.end().unwrap_or(u32::MAX)
+            {
+                return Err(PciError::InvalidCapabilityList);
+            }
+        }
+    }
+
+    Ok(VirtioPciCapRegions {
+        common,
+        notify,
+        isr,
+        device,
+    })
 }
 
 #[cfg(test)]
@@ -258,5 +523,257 @@ mod tests {
             VirtioPciTransport::new(virtio_id(), caps(), VirtioFeatures::VERSION_1, 4).unwrap();
         t.negotiate(VirtioFeatures::VERSION_1).unwrap();
         assert_eq!(t.configure_queue_count(5), Err(PciError::InvalidQueueCount));
+    }
+
+    // --- Capability-list parser fixtures ---
+
+    fn put_virtio_cap(
+        config: &mut [u8; 256],
+        at: usize,
+        next: u8,
+        cap_len: u8,
+        cfg_type: u8,
+        bar: u8,
+        offset: u32,
+        length: u32,
+    ) {
+        config[at] = PCI_CAP_ID_VENDOR;
+        config[at + 1] = next;
+        config[at + 2] = cap_len;
+        config[at + 3] = cfg_type;
+        config[at + 4] = bar;
+        config[at + 8..at + 12].copy_from_slice(&offset.to_le_bytes());
+        config[at + 12..at + 16].copy_from_slice(&length.to_le_bytes());
+    }
+
+    /// Common @0x40 -> notify @0x50 -> device @0x64 -> ISR @0x74.
+    fn valid_config() -> [u8; 256] {
+        let mut config = [0u8; 256];
+        config[0x00..0x02].copy_from_slice(&VIRTIO_VENDOR_ID.to_le_bytes());
+        config[0x02..0x04].copy_from_slice(&0x1041u16.to_le_bytes());
+        config[0x06..0x08].copy_from_slice(&(1u16 << 4).to_le_bytes());
+        config[0x34] = 0x40;
+        put_virtio_cap(
+            &mut config,
+            0x40,
+            0x50,
+            16,
+            VIRTIO_PCI_CAP_COMMON_CFG,
+            0,
+            0,
+            56,
+        );
+        put_virtio_cap(
+            &mut config,
+            0x50,
+            0x64,
+            20,
+            VIRTIO_PCI_CAP_NOTIFY_CFG,
+            0,
+            0x1000,
+            0x100,
+        );
+        config[0x50 + 16..0x50 + 20].copy_from_slice(&4u32.to_le_bytes());
+        put_virtio_cap(
+            &mut config,
+            0x64,
+            0x74,
+            16,
+            VIRTIO_PCI_CAP_DEVICE_CFG,
+            0,
+            0x2000,
+            0x40,
+        );
+        put_virtio_cap(
+            &mut config,
+            0x74,
+            0,
+            16,
+            VIRTIO_PCI_CAP_ISR_CFG,
+            0,
+            0x3000,
+            1,
+        );
+        config
+    }
+
+    #[test]
+    fn parses_valid_capability_list() {
+        let regions = parse_virtio_pci_capabilities(&valid_config()).unwrap();
+        assert_eq!(
+            regions.common,
+            VirtioCapRegion {
+                bar: 0,
+                offset: 0,
+                length: 56
+            }
+        );
+        assert_eq!(regions.notify.region.offset, 0x1000);
+        assert_eq!(regions.notify.notify_off_multiplier, 4);
+        assert_eq!(regions.device.unwrap().offset, 0x2000);
+        assert_eq!(regions.isr.unwrap().length, 1);
+    }
+
+    #[test]
+    fn skips_unknown_capabilities_and_future_cfg_types() {
+        let mut config = valid_config();
+        // Prepend an MSI-X cap (0x11) and a future virtio cfg_type.
+        config[0x34] = 0x84;
+        config[0x84] = 0x11;
+        config[0x85] = 0x88;
+        put_virtio_cap(&mut config, 0x88, 0x40, 16, 0x7f, 0, 0, 16);
+        assert!(parse_virtio_pci_capabilities(&config).is_ok());
+    }
+
+    #[test]
+    fn rejects_cyclic_misaligned_and_header_pointers() {
+        // Cycle: ISR points back to common.
+        let mut config = valid_config();
+        config[0x74 + 1] = 0x40;
+        assert_eq!(
+            parse_virtio_pci_capabilities(&config),
+            Err(PciError::InvalidCapabilityList)
+        );
+        // Misaligned first pointer and pointer into the standard header.
+        for pointer in [0x42u8, 0x10, 0x3c] {
+            let mut config = valid_config();
+            config[0x34] = pointer;
+            assert_eq!(
+                parse_virtio_pci_capabilities(&config),
+                Err(PciError::InvalidCapabilityList),
+                "pointer {pointer:#x}"
+            );
+        }
+        // Next pointer landing inside the common capability.
+        let mut config = valid_config();
+        config[0x40 + 1] = 0x44;
+        assert_eq!(
+            parse_virtio_pci_capabilities(&config),
+            Err(PciError::InvalidCapabilityList)
+        );
+    }
+
+    #[test]
+    fn rejects_truncated_and_undersized_vendor_capabilities() {
+        // cap_len claims past the end of config space.
+        let mut config = valid_config();
+        config[0x74 + 2] = 0xff;
+        assert_eq!(
+            parse_virtio_pci_capabilities(&config),
+            Err(PciError::InvalidCapabilityList)
+        );
+        // cap_len below the 16-byte base structure.
+        let mut config = valid_config();
+        config[0x40 + 2] = 12;
+        assert_eq!(
+            parse_virtio_pci_capabilities(&config),
+            Err(PciError::InvalidCapabilityList)
+        );
+        // Notify without room for the multiplier.
+        let mut config = valid_config();
+        config[0x50 + 2] = 16;
+        assert_eq!(
+            parse_virtio_pci_capabilities(&config),
+            Err(PciError::InvalidCapabilityList)
+        );
+        // Short snapshot.
+        assert_eq!(
+            parse_virtio_pci_capabilities(&valid_config()[..128]),
+            Err(PciError::InvalidCapabilityList)
+        );
+    }
+
+    #[test]
+    fn rejects_duplicate_and_missing_capabilities() {
+        // Device cap becomes a second common cap.
+        let mut config = valid_config();
+        config[0x64 + 3] = VIRTIO_PCI_CAP_COMMON_CFG;
+        assert_eq!(
+            parse_virtio_pci_capabilities(&config),
+            Err(PciError::DuplicateCapability)
+        );
+        // No capabilities advertised in status.
+        let mut config = valid_config();
+        config[0x06] = 0;
+        assert_eq!(
+            parse_virtio_pci_capabilities(&config),
+            Err(PciError::InvalidCapabilityList)
+        );
+        // Empty list: common is missing first.
+        let mut config = valid_config();
+        config[0x34] = 0;
+        assert_eq!(
+            parse_virtio_pci_capabilities(&config),
+            Err(PciError::MissingCommonCapability)
+        );
+        // Common only: notify missing.
+        let mut config = valid_config();
+        config[0x40 + 1] = 0;
+        assert_eq!(
+            parse_virtio_pci_capabilities(&config),
+            Err(PciError::MissingNotifyCapability)
+        );
+        // Non-virtio vendor.
+        let mut config = valid_config();
+        config[0x00..0x02].copy_from_slice(&0x1234u16.to_le_bytes());
+        assert_eq!(
+            parse_virtio_pci_capabilities(&config),
+            Err(PciError::NotVirtio)
+        );
+    }
+
+    #[test]
+    fn rejects_bad_bar_alignment_length_and_overflow() {
+        // BAR index beyond BAR5.
+        let mut config = valid_config();
+        config[0x40 + 4] = 6;
+        assert_eq!(
+            parse_virtio_pci_capabilities(&config),
+            Err(PciError::InvalidCapabilityList)
+        );
+        // Common region shorter than virtio_pci_common_cfg.
+        let mut config = valid_config();
+        config[0x40 + 12..0x40 + 16].copy_from_slice(&32u32.to_le_bytes());
+        assert_eq!(
+            parse_virtio_pci_capabilities(&config),
+            Err(PciError::InvalidCapabilityList)
+        );
+        // Unaligned common offset.
+        let mut config = valid_config();
+        config[0x40 + 8..0x40 + 12].copy_from_slice(&2u32.to_le_bytes());
+        assert_eq!(
+            parse_virtio_pci_capabilities(&config),
+            Err(PciError::InvalidCapabilityList)
+        );
+        // Offset + length wraps u32.
+        let mut config = valid_config();
+        config[0x64 + 8..0x64 + 12].copy_from_slice(&(u32::MAX - 3).to_le_bytes());
+        assert_eq!(
+            parse_virtio_pci_capabilities(&config),
+            Err(PciError::InvalidCapabilityList)
+        );
+        // cfg_type 0 is reserved, not a future extension.
+        let mut config = valid_config();
+        config[0x64 + 3] = 0;
+        assert_eq!(
+            parse_virtio_pci_capabilities(&config),
+            Err(PciError::InvalidCapabilityList)
+        );
+    }
+
+    #[test]
+    fn rejects_overlapping_regions_in_same_bar() {
+        // Notify moved inside the common region (same BAR).
+        let mut config = valid_config();
+        config[0x50 + 8..0x50 + 12].copy_from_slice(&16u32.to_le_bytes());
+        assert_eq!(
+            parse_virtio_pci_capabilities(&config),
+            Err(PciError::InvalidCapabilityList)
+        );
+        // Same offsets in a different BAR are a different window.
+        let mut config = valid_config();
+        config[0x50 + 4] = 2;
+        config[0x50 + 8..0x50 + 12].copy_from_slice(&16u32.to_le_bytes());
+        assert!(parse_virtio_pci_capabilities(&config).is_ok());
     }
 }

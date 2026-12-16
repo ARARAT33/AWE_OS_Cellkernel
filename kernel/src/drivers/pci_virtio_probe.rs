@@ -32,6 +32,8 @@ impl From<PciError> for ProbeError {
             PciError::UnsupportedTransport
             | PciError::MissingCommonCapability
             | PciError::MissingNotifyCapability
+            | PciError::InvalidCapabilityList
+            | PciError::DuplicateCapability
             | PciError::InvalidConfigOffset => Self::UnsupportedTransport,
             PciError::InvalidQueueCount => Self::CapacityExceeded,
         }
