@@ -26,6 +26,7 @@ use aweloader::firmware_load::{
     KERNEL_IMAGE_PATH, KernelLoadError, SequentialImageSource, load_kernel_image, utf16_path,
 };
 use aweloader::handoff::{TrustConfig, secure_handoff};
+use aweloader::kernel_image::{VerifiedKernelPlanError, plan_verified_kernel};
 use aweloader::uefi::{
     EFI_BOOT_SERVICES_SIGNATURE, EFI_DESCRIPTOR_MAX_SIZE, EFI_DESCRIPTOR_MIN_SIZE, EFI_LOADER_DATA,
     EFI_MAX_TABLE_SIZE, EFI_SYSTEM_TABLE_SIGNATURE, NormalizedMemoryMap,
@@ -37,6 +38,7 @@ use aweloader::volume_scan::{
 };
 const EFI_ERROR_BIT: usize = 1usize << (usize::BITS - 1);
 const EFI_INVALID_PARAMETER: usize = EFI_ERROR_BIT | 2;
+const EFI_LOAD_ERROR: usize = EFI_ERROR_BIT | 1;
 const EFI_UNSUPPORTED: usize = EFI_ERROR_BIT | 3;
 const EFI_OUT_OF_RESOURCES: usize = EFI_ERROR_BIT | 9;
 const EFI_SECURITY_VIOLATION: usize = EFI_ERROR_BIT | 26;
@@ -936,6 +938,32 @@ pub unsafe extern "efiapi" fn efi_main(
     if let Some(image) = kernel_image.as_deref() {
         match secure_handoff(image, Architecture::X86_64, &store) {
             Ok(verified) => {
+                let load_plan = match plan_verified_kernel(&verified) {
+                    Ok(plan) => plan,
+                    Err(VerifiedKernelPlanError::PayloadRangeInvalid) => {
+                        debugcon_write("AWEOS:UEFI:KERNEL:ELF_PLAN:PAYLOAD_RANGE_INVALID\\n");
+                        return EFI_SECURITY_VIOLATION;
+                    }
+                    Err(VerifiedKernelPlanError::UnsupportedArchitecture) => {
+                        debugcon_write("AWEOS:UEFI:KERNEL:ELF_PLAN:UNSUPPORTED_ARCH\\n");
+                        return EFI_UNSUPPORTED;
+                    }
+                    Err(VerifiedKernelPlanError::EntryPointMismatch) => {
+                        debugcon_write("AWEOS:UEFI:KERNEL:ELF_PLAN:ENTRY_MISMATCH\\n");
+                        return EFI_SECURITY_VIOLATION;
+                    }
+                    Err(VerifiedKernelPlanError::InvalidImage(_)) => {
+                        debugcon_write("AWEOS:UEFI:KERNEL:ELF_PLAN:REJECTED\\n");
+                        return EFI_LOAD_ERROR;
+                    }
+                };
+                debugcon_write_numbered(
+                    "AWEOS:UEFI:KERNEL:ELF_PLAN:PASS segments=",
+                    load_plan.segments().len(),
+                    " memory_bytes=",
+                    load_plan.total_memory() as usize,
+                    "\\n",
+                );
                 debugcon_write_numbered(
                     "AWEOS:UEFI:KERNEL:VERIFIED payload_bytes=",
                     verified.image_size() as usize,

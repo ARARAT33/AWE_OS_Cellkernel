@@ -1,5 +1,8 @@
 #![no_std]
 
+use crate::handoff::VerifiedImage;
+use awe_boot_protocol::Architecture;
+
 //! Bounded ELF64 PT_LOAD kernel-image planning for the AWEOS boot path.
 //!
 //! This module turns a loaded kernel image into a validated load plan: the
@@ -149,6 +152,16 @@ impl KernelLoadPlan {
     pub const fn total_memory(&self) -> u64 {
         self.total_memory
     }
+}
+
+/// Fail-closed result when an authenticated image is not a valid x86_64 ELF
+/// kernel or its ELF entry point disagrees with the signed manifest.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum VerifiedKernelPlanError {
+    PayloadRangeInvalid,
+    UnsupportedArchitecture,
+    EntryPointMismatch,
+    InvalidImage(KernelImageError),
 }
 
 fn read_u16(image: &[u8], at: usize) -> Option<u16> {
@@ -344,6 +357,25 @@ pub fn plan_kernel_load(image: &[u8]) -> Result<KernelLoadPlan, KernelImageError
         segment_count: count,
         total_memory,
     })
+}
+
+/// Plan only the exact payload whose digest and signature have already been
+/// verified. The signed manifest entry must match the ELF entry; no memory is
+/// written and no page table or control-transfer state is changed.
+pub fn plan_verified_kernel(
+    verified: &VerifiedImage<'_>,
+) -> Result<KernelLoadPlan, VerifiedKernelPlanError> {
+    if verified.architecture() != Architecture::X86_64 {
+        return Err(VerifiedKernelPlanError::UnsupportedArchitecture);
+    }
+    let payload = verified
+        .verified_payload()
+        .ok_or(VerifiedKernelPlanError::PayloadRangeInvalid)?;
+    let plan = plan_kernel_load(payload).map_err(VerifiedKernelPlanError::InvalidImage)?;
+    if plan.entry() != verified.kernel_entry() {
+        return Err(VerifiedKernelPlanError::EntryPointMismatch);
+    }
+    Ok(plan)
 }
 
 #[cfg(test)]
