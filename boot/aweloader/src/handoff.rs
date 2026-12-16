@@ -16,10 +16,11 @@
 //!   whose SHA-256 digest and Ed25519-authenticated manifest are verified
 //!   against the immutable boot trust store before handoff.
 //!
-//! The UEFI boot stage does not yet consume this contract; wiring it into
-//! the UEFI entry with an immutable production trust root and QEMU
-//! unsigned/tampered-image rejection assertions remains explicit future
-//! work. Nothing here claims end-to-end Secure Boot.
+//! The x86_64 UEFI entry now calls this verifier and, on success, passes
+//! the resulting VerifiedImage to the ELF64 load planner. The production
+//! trust root remains empty and the current OVMF image has no KERNEL.EWI, so
+//! the positive path is not yet exercised in firmware. Nothing here claims
+//! end-to-end Secure Boot.
 
 use crate::LoaderState;
 use crate::security::{Manifest, SIGNATURE_BLOCK_SIZE, SignatureBlock, parse_signature_block};

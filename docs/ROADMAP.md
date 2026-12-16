@@ -81,3 +81,7 @@ Compatibility is implemented progressively and tested per API family. “Support
 ## Phase 1 evidence note — 2026-12-15
 
 UEFI volume discovery now scans the available Simple File System handles with explicit file-handle ownership rules, and its seven pure contract tests run in the workspace test harness. This does not complete the boot milestone: the current OVMF path still finds no `KERNEL.EWI`, has no production trust root, and does not reach `ExitBootServices` or the kernel entry point.
+
+## Phase 1 evidence note — 2026-12-16
+
+The UEFI entry now calls plan_verified_kernel() after secure_handoff() succeeds. Three host integration tests cover a correctly signed ELF payload, a signed malformed ELF and a signed-manifest/ELF-entry mismatch. The planner validates the ELF64 ET_EXEC/PT_LOAD layout only; it does not copy segments, create page tables, build a stack or transfer control. OVMF still stops before this path because KERNEL.EWI is absent and the production trust root is empty. Keep the UEFI loader and ELF/AWE loading roadmap items unchecked until a CI-only signed image reaches positive verification and ExitBootServices under OVMF, followed by a separately validated segment loader and kernel entry transfer.
