@@ -1,8 +1,5 @@
 #![no_std]
 
-use crate::handoff::VerifiedImage;
-use awe_boot_protocol::Architecture;
-
 //! Bounded ELF64 PT_LOAD kernel-image planning for the AWEOS boot path.
 //!
 //! This module turns a loaded kernel image into a validated load plan: the
@@ -15,6 +12,9 @@ use awe_boot_protocol::Architecture;
 //! with a typed error, and no partial plan is ever returned. Relocations are
 //! intentionally unsupported: only ET_EXEC images are accepted, so the plan
 //! is exact and no loader relocation policy can silently move the kernel.
+
+use crate::handoff::VerifiedImage;
+use awe_boot_protocol::Architecture;
 
 /// Page size assumed by the placement contract.
 pub const PAGE_SIZE: u64 = 0x1000;
