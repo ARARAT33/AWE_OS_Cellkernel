@@ -16,7 +16,7 @@ concurrency:
 jobs:
   build-and-smoke-test-image:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@v7
 
@@ -167,7 +167,36 @@ jobs:
           kill $qemu_pid 2>/dev/null || true
           exit 1
 
+      - name: Run extended BIOS/ISO/UEFI/Ring 3/RAMFS/shell/VirtIO smoke
+        if: always()
+        run: bash scripts/qemu-boot-smoke.sh dist/qemu-smoke
+
+      - name: Test ephemeral KERNEL.EWI signing helper
+        if: always()
+        run: python3 -m unittest discover -s tests -p 'test_sign_kernel_ewi.py' -v
+
+      - name: Run signed UEFI handoff and tamper-rejection smoke
+        if: always()
+        run: bash scripts/qemu-uefi-test-boot.sh "$RUNNER_TEMP/aweos-uefi-test"
+
+      - name: Upload signed UEFI handoff evidence
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: uefi-signed-handoff-evidence-${{ github.run_id }}
+          path: |
+            ${{ runner.temp }}/aweos-uefi-test/uefi-test-debug.log
+            ${{ runner.temp }}/aweos-uefi-test/uefi-test-serial.log
+            ${{ runner.temp }}/aweos-uefi-test/uefi-tampered-debug.log
+            ${{ runner.temp }}/aweos-uefi-test/uefi-tampered-serial.log
+            ${{ runner.temp }}/aweos-uefi-test/aweos-uefi-test.img
+            ${{ runner.temp }}/aweos-uefi-test/aweos-uefi-test-tampered.img
+            ${{ runner.temp }}/aweos-uefi-test/KERNEL.EWI
+            ${{ runner.temp }}/aweos-uefi-test/test-public-key.hex
+          if-no-files-found: warn
+
       - name: Upload Bootable Images
+        if: always()
         uses: actions/upload-artifact@v7
         with:
           name: aweos-bootable-images
