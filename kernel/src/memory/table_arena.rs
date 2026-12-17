@@ -239,6 +239,7 @@ mod live_probe {
             RootValidationError::WritableExecutableLeaf { .. } => "writable-executable-leaf",
             RootValidationError::WritableTextLeaf { .. } => "writable-text-leaf",
             RootValidationError::LeafOutsidePlannedRegion { .. } => "leaf-outside-planned-region",
+            RootValidationError::InvalidMmioLeaf { .. } => "invalid-mmio-leaf",
         }
     }
 
