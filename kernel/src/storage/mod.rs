@@ -7,6 +7,8 @@
 pub mod gpt;
 pub mod journal;
 pub mod ramdisk;
+pub mod sector_block;
+pub mod sector_device;
 pub mod vfs;
 
 pub use gpt::{
@@ -15,6 +17,8 @@ pub use gpt::{
 };
 pub use journal::{JournalError, JournalState, JournalTxn, RecoveryDecision, decide_recovery};
 pub use ramdisk::{RAMDISK_BLOCKS, RAMDISK_BYTES, RamBlockDevice};
+pub use sector_block::{AdapterStats, SECTORS_PER_BLOCK, SectorBlockAdapter};
+pub use sector_device::{validate_sector_range, SECTOR_SIZE, SectorDevice};
 pub use vfs::{
     AweFs, DataIntegrity, FileName, FsError, Inode, JournalRecord, NodeKind, RecoveryAction, Vfs,
 };
