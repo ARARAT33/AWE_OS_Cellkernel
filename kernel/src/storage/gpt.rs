@@ -11,6 +11,10 @@ pub const GPT_REVISION_1_0: u32 = 0x0001_0000;
 pub const GPT_HEADER_MIN_SIZE: usize = 92;
 pub const GPT_MAX_PARTITIONS: usize = 128;
 pub const GPT_PARTITION_ENTRY_MIN_SIZE: usize = 128;
+/// Largest accepted partition-entry size. UEFI requires the entry size
+/// to be 128 * 2^n; 4 KiB is far beyond any real table and bounds the
+/// array extent arithmetic below.
+pub const GPT_PARTITION_ENTRY_MAX_SIZE: usize = 4096;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum GptError {
@@ -24,6 +28,10 @@ pub enum GptError {
     InvalidPartitionRange,
     HeaderCrcMismatch,
     PartitionArrayCrcMismatch,
+    ZeroDiskGuid,
+    ZeroUniqueGuid,
+    OverlappingPartitions,
+    DuplicateUniqueGuid,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -58,7 +66,10 @@ pub fn parse_header(sector: &[u8], disk_last_lba: u64) -> Result<GptHeader, GptE
     }
 
     let revision = le_u32(sector, 8);
-    if revision < GPT_REVISION_1_0 {
+    // Revision is major<<16 | minor; an unknown major version may
+    // change field meanings, so only major 1 is accepted (a future
+    // minor within major 1 stays compatible).
+    if revision < GPT_REVISION_1_0 || revision >> 16 != 1 {
         return Err(GptError::UnsupportedRevision);
     }
     let header_size = le_u32(sector, 12) as usize;
@@ -84,11 +95,12 @@ pub fn parse_header(sector: &[u8], disk_last_lba: u64) -> Result<GptHeader, GptE
     {
         return Err(GptError::InvalidLbaRange);
     }
-    if partition_count == 0
-        || partition_count as usize > GPT_MAX_PARTITIONS
-        || partition_entry_size < GPT_PARTITION_ENTRY_MIN_SIZE
-        || !partition_entry_size.is_multiple_of(8)
-    {
+    // UEFI: entry size is 128 * 2^n. Anything else (136, 1 GiB, ...)
+    // is corrupt and would make the array extent unbounded.
+    let entry_size_valid = (GPT_PARTITION_ENTRY_MIN_SIZE..=GPT_PARTITION_ENTRY_MAX_SIZE)
+        .contains(&partition_entry_size)
+        && partition_entry_size.is_power_of_two();
+    if partition_count == 0 || partition_count as usize > GPT_MAX_PARTITIONS || !entry_size_valid {
         return Err(if partition_count as usize > GPT_MAX_PARTITIONS {
             GptError::TooManyPartitions
         } else {
@@ -96,6 +108,37 @@ pub fn parse_header(sector: &[u8], disk_last_lba: u64) -> Result<GptHeader, GptE
         });
     }
 
+    // The partition array must lie entirely on disk, outside the
+    // usable LBA range (before it for the primary table, after it for
+    // the backup), and must not cover either GPT header. Otherwise a
+    // crafted header points the array over partition data or past the
+    // end of the disk and the CRC check alone cannot stop a caller
+    // from reading/writing there.
+    let array_bytes = (partition_count as u64)
+        .checked_mul(partition_entry_size as u64)
+        .ok_or(GptError::InvalidLbaRange)?;
+    let array_sectors = array_bytes.div_ceil(GPT_SECTOR_SIZE as u64);
+    let array_last_lba = partition_entry_lba
+        .checked_add(array_sectors - 1)
+        .ok_or(GptError::InvalidLbaRange)?;
+    let array_outside_usable =
+        array_last_lba < first_usable_lba || partition_entry_lba > last_usable_lba;
+    let covers_header = |lba: u64| partition_entry_lba <= lba && lba <= array_last_lba;
+    if array_last_lba > disk_last_lba
+        || !array_outside_usable
+        || covers_header(current_lba)
+        || covers_header(backup_lba)
+        || (first_usable_lba <= current_lba && current_lba <= last_usable_lba)
+        || (first_usable_lba <= backup_lba && backup_lba <= last_usable_lba)
+    {
+        return Err(GptError::InvalidLbaRange);
+    }
+
+    // UEFI: the disk GUID identifies this disk; an all-zero GUID is
+    // the unset value and must not be trusted as an identity.
+    if sector[56..72].iter().all(|&byte| byte == 0) {
+        return Err(GptError::ZeroDiskGuid);
+    }
     let stored_crc = le_u32(sector, 16);
     let mut header_copy = [0u8; GPT_SECTOR_SIZE];
     header_copy.copy_from_slice(&sector[..GPT_SECTOR_SIZE]);
@@ -143,6 +186,12 @@ pub fn parse_partition(
         return Err(GptError::InvalidPartitionRange);
     }
 
+    // A present partition (non-zero type GUID) with an all-zero
+    // unique GUID has no identity; duplicate/zero GUIDs would make
+    // partitions indistinguishable to identity-based lookup.
+    if unique_guid.iter().all(|&byte| byte == 0) {
+        return Err(GptError::ZeroUniqueGuid);
+    }
     Ok(Some(GptPartition {
         type_guid,
         unique_guid,
@@ -150,6 +199,26 @@ pub fn parse_partition(
         last_lba,
         attributes: le_u64(entry, 48),
     }))
+}
+
+/// Cross-partition validation a single-entry parser cannot do:
+/// present partitions must not overlap in LBA space (two filesystems
+/// claiming the same sectors) and must not share a unique GUID.
+pub fn validate_partition_set(partitions: &[GptPartition]) -> Result<(), GptError> {
+    for (i, a) in partitions.iter().enumerate() {
+        if a.unique_guid.iter().all(|&byte| byte == 0) {
+            return Err(GptError::ZeroUniqueGuid);
+        }
+        for b in &partitions[i + 1..] {
+            if a.unique_guid == b.unique_guid {
+                return Err(GptError::DuplicateUniqueGuid);
+            }
+            if a.first_lba <= b.last_lba && b.first_lba <= a.last_lba {
+                return Err(GptError::OverlappingPartitions);
+            }
+        }
+    }
+    Ok(())
 }
 
 pub fn validate_partition_array_crc(array: &[u8], expected: u32) -> Result<(), GptError> {
@@ -206,6 +275,7 @@ mod tests {
         sector[24..32].copy_from_slice(&1u64.to_le_bytes());
         sector[32..40].copy_from_slice(&999u64.to_le_bytes());
         sector[40..48].copy_from_slice(&34u64.to_le_bytes());
+        sector[56] = 0xA5; // non-zero disk GUID
         sector[48..56].copy_from_slice(&900u64.to_le_bytes());
         sector[72..80].copy_from_slice(&2u64.to_le_bytes());
         sector[80..84].copy_from_slice(&1u32.to_le_bytes());
@@ -233,6 +303,46 @@ mod tests {
         assert!(partition.is_some());
     }
 
+    fn reseal(sector: &mut [u8; GPT_SECTOR_SIZE]) {
+        sector[16..20].fill(0);
+        let crc = crc32(&sector[..GPT_HEADER_MIN_SIZE]);
+        sector[16..20].copy_from_slice(&crc.to_le_bytes());
+    }
+
+    #[test]
+    fn rejects_bad_entry_size_revision_and_array_extent() {
+        // Entry size not of the form 128 * 2^n, and an unbounded one.
+        for size in [136u32, 1 << 20] {
+            let mut sector = header_sector();
+            sector[84..88].copy_from_slice(&size.to_le_bytes());
+            reseal(&mut sector);
+            assert_eq!(parse_header(&sector, 999), Err(GptError::InvalidEntrySize));
+        }
+        // Unknown major revision, even with a valid CRC.
+        let mut sector = header_sector();
+        sector[8..12].copy_from_slice(&0x0002_0000u32.to_le_bytes());
+        reseal(&mut sector);
+        assert_eq!(
+            parse_header(&sector, 999),
+            Err(GptError::UnsupportedRevision)
+        );
+        // Array placed inside the usable range (over partition data).
+        let mut sector = header_sector();
+        sector[72..80].copy_from_slice(&100u64.to_le_bytes());
+        reseal(&mut sector);
+        assert_eq!(parse_header(&sector, 999), Err(GptError::InvalidLbaRange));
+        // Array running past the end of the disk.
+        let mut sector = header_sector();
+        sector[72..80].copy_from_slice(&999u64.to_le_bytes());
+        reseal(&mut sector);
+        assert_eq!(parse_header(&sector, 999), Err(GptError::InvalidLbaRange));
+        // Usable range covering the backup header.
+        let mut sector = header_sector();
+        sector[48..56].copy_from_slice(&999u64.to_le_bytes());
+        reseal(&mut sector);
+        assert_eq!(parse_header(&sector, 999), Err(GptError::InvalidLbaRange));
+    }
+
     #[test]
     fn rejects_tampered_header() {
         let mut sector = header_sector();
@@ -246,11 +356,50 @@ mod tests {
         let header = parse_header(&sector, 999).expect("valid GPT header");
         let mut entry = [0u8; GPT_PARTITION_ENTRY_MIN_SIZE];
         entry[0] = 1;
+        entry[16] = 2;
         entry[32..40].copy_from_slice(&33u64.to_le_bytes());
         entry[40..48].copy_from_slice(&901u64.to_le_bytes());
         assert_eq!(
             parse_partition(&entry, &header, 999),
             Err(GptError::InvalidPartitionRange)
+        );
+    }
+
+    #[test]
+    fn rejects_zero_guids_overlap_and_duplicates() {
+        // Zero disk GUID, valid CRC.
+        let mut sector = header_sector();
+        sector[56] = 0;
+        reseal(&mut sector);
+        assert_eq!(parse_header(&sector, 999), Err(GptError::ZeroDiskGuid));
+        // Present partition with zero unique GUID.
+        let header = parse_header(&header_sector(), 999).expect("valid GPT header");
+        let mut entry = [0u8; GPT_PARTITION_ENTRY_MIN_SIZE];
+        entry[0] = 1;
+        entry[32..40].copy_from_slice(&34u64.to_le_bytes());
+        entry[40..48].copy_from_slice(&100u64.to_le_bytes());
+        assert_eq!(
+            parse_partition(&entry, &header, 999),
+            Err(GptError::ZeroUniqueGuid)
+        );
+        let part = |guid: u8, first: u64, last: u64| GptPartition {
+            type_guid: [1; 16],
+            unique_guid: [guid; 16],
+            first_lba: first,
+            last_lba: last,
+            attributes: 0,
+        };
+        assert_eq!(
+            validate_partition_set(&[part(1, 34, 100), part(2, 101, 200)]),
+            Ok(())
+        );
+        assert_eq!(
+            validate_partition_set(&[part(1, 34, 100), part(2, 100, 200)]),
+            Err(GptError::OverlappingPartitions)
+        );
+        assert_eq!(
+            validate_partition_set(&[part(1, 34, 100), part(1, 101, 200)]),
+            Err(GptError::DuplicateUniqueGuid)
         );
     }
 }

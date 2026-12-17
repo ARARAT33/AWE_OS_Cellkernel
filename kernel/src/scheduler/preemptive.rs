@@ -5,9 +5,17 @@
 //! Scope and honesty contract:
 //!
 //! - This schedules ring-0 kernel threads that share the kernel address
-//!   space. It is **not** process scheduling: there are no per-thread address
-//!   spaces and no ring-3 execution yet. Those remain separate readiness
-//!   gates (see `PRODUCT_READINESS.md`, Gate B).
+//!   space. Two of those threads additionally enter Ring 3
+//!   (`crate::ring3_cell`): the bootstrap cell / spawn parent under
+//!   process slot 0's CR3 and the `Spawn`-created child under slot
+//!   1's CR3. Each thread records the CR3 it runs under (bootstrap
+//!   root for kernel threads, a process root for a cell) and the
+//!   timer switch reloads CR3 when it changes, so preempting a CPL3
+//!   process runs heartbeat/console under the bootstrap root and the
+//!   other process under its own root. That is two-process scheduling
+//!   through the same round-robin; general multi-process scheduling
+//!   (slot allocation, blocked states, wait/reap queues) remains a
+//!   separate readiness gate (see `PRODUCT_READINESS.md`).
 //! - The switch is performed inside the IRQ0 handler by rewriting the live
 //!   [`InterruptFrame`]: the outgoing thread's frame is stored in its slot
 //!   and the incoming thread's saved frame is written over the live one, so
@@ -74,6 +82,10 @@ struct KernelThread {
     state: ThreadState,
     frame: InterruptFrame,
     dispatch_count: u64,
+    /// CR3 this thread runs under (bootstrap root for kernel threads,
+    /// per-process root for the Ring 3 cell thread). 0 = unset, never
+    /// loaded; spawn/register always set the bootstrap root.
+    cr3: u64,
     stack: ThreadStack,
 }
 
@@ -84,6 +96,7 @@ impl KernelThread {
             state: ThreadState::Empty,
             frame: InterruptFrame::empty(),
             dispatch_count: 0,
+            cr3: 0,
             stack: ThreadStack([0; THREAD_STACK_SIZE]),
         }
     }
@@ -144,18 +157,48 @@ impl Preemptive {
         }
         // Save the outgoing thread's full resume state, then overwrite the
         // live frame so the ISR epilogue resumes the incoming thread.
+        let outgoing_cr3 = self.threads[self.current].cr3;
+        let incoming_cr3 = self.threads[next].cr3;
         self.threads[self.current].frame = *frame;
         *frame = self.threads[next].frame;
         self.threads[next].dispatch_count = self.threads[next].dispatch_count.saturating_add(1);
         self.current = next;
         self.switches = self.switches.saturating_add(1);
+        // Address-space switch: both roots identity-map the kernel
+        // branch supervisor-only, so the ISR epilogue, kernel stacks
+        // and IDT/GDT stay reachable across the CR3 reload. Only the
+        // Ring 3 cell thread carries a non-bootstrap CR3 today.
+        #[cfg(all(target_arch = "x86_64", target_os = "none"))]
+        if incoming_cr3 != 0 && incoming_cr3 != outgoing_cr3 {
+            // SAFETY: incoming_cr3 was validated by set_current_cr3 /
+            // spawn (a known root); IF=0 in the IRQ handler.
+            unsafe {
+                core::arch::asm!(
+                    "mov cr3, {}",
+                    in(reg) incoming_cr3,
+                    options(nostack, preserves_flags)
+                );
+            }
+        }
+        #[cfg(not(all(target_arch = "x86_64", target_os = "none")))]
+        let _ = (outgoing_cr3, incoming_cr3);
     }
 
     fn spawn(&mut self, entry: extern "C" fn() -> !) -> Option<usize> {
+        // Reuse an exited thread's slot (never the boot slot): an
+        // exited thread is never dispatched again and the caller is
+        // by construction a different, running thread, so its saved
+        // frame/stack can be overwritten. This is what lets a
+        // process slot freed by `Wait` spawn a new incarnation
+        // without consuming a fresh thread slot every time.
         let index = self
             .threads
             .iter()
-            .position(|thread| thread.state == ThreadState::Empty)?;
+            .enumerate()
+            .position(|(index, thread)| {
+                index != BOOT_THREAD_INDEX
+                    && matches!(thread.state, ThreadState::Empty | ThreadState::Exited)
+            })?;
         let stack_base = self.threads[index].stack.0.as_ptr() as u64;
         let stack_top = stack_base.checked_add(THREAD_STACK_SIZE as u64)?;
         let rip = entry as usize as u64;
@@ -173,7 +216,11 @@ impl Preemptive {
         frame.rflags = THREAD_INITIAL_RFLAGS;
         frame.rsp = rsp;
         self.threads[index].frame = frame;
+        self.threads[index].dispatch_count = 0;
         self.threads[index].state = ThreadState::Runnable;
+        // Kernel threads run under the bootstrap root until a thread
+        // (the Ring 3 cell) registers its per-process root.
+        self.threads[index].cr3 = crate::memory::x86_64::bootstrap_cr3();
         Some(index)
     }
 }
@@ -242,12 +289,14 @@ pub fn register_boot_context() {
     with_scheduler(|scheduler| {
         scheduler.threads[BOOT_THREAD_INDEX].state = ThreadState::Runnable;
         scheduler.threads[BOOT_THREAD_INDEX].dispatch_count = 1;
+        scheduler.threads[BOOT_THREAD_INDEX].cr3 = crate::memory::x86_64::bootstrap_cr3();
         scheduler.current = BOOT_THREAD_INDEX;
     });
 }
 
 /// Allocates a kernel thread that starts executing `entry` on its own
-/// dedicated stack. Returns the thread index, or `None` when the fixed-size
+/// dedicated stack, reusing an exited thread's slot when one exists.
+/// Returns the thread index, or `None` when the fixed-size
 /// table is full or the synthesized entry frame would be non-canonical.
 #[cfg(target_arch = "x86_64")]
 pub fn spawn(entry: extern "C" fn() -> !) -> Option<usize> {
@@ -319,10 +368,47 @@ pub fn dispatch_count(index: usize) -> Option<u64> {
     })
 }
 
+/// Number of registered (non-empty) kernel threads, including the boot
+/// context. This is the real scheduler table occupancy, not a process
+/// count: kernel threads share ring 0 and the kernel address space.
+#[cfg(target_arch = "x86_64")]
+pub fn thread_count() -> usize {
+    with_scheduler(|scheduler| {
+        scheduler
+            .threads
+            .iter()
+            .filter(|thread| thread.state != ThreadState::Empty)
+            .count()
+    })
+}
+
 /// Index of the thread currently running on this CPU.
 #[cfg(target_arch = "x86_64")]
 pub fn current_thread() -> usize {
     with_scheduler(|scheduler| scheduler.current)
+}
+
+/// CR3 recorded for the current thread (0 if unset).
+#[cfg(target_arch = "x86_64")]
+pub fn current_cr3() -> u64 {
+    with_scheduler(|scheduler| scheduler.threads[scheduler.current].cr3)
+}
+
+/// Record the CR3 the current thread runs under, so timer switches
+/// away from and back to it reload the right root. Only the known
+/// roots (bootstrap / a process slot) are accepted; anything else is
+/// refused and the previous value kept. The caller loads CR3 itself,
+/// atomically with this registration (interrupts masked), so the
+/// recorded value never diverges from the loaded one.
+#[cfg(target_arch = "x86_64")]
+pub fn set_current_cr3(cr3: u64) -> bool {
+    if !crate::memory::x86_64::is_known_cr3(cr3) {
+        return false;
+    }
+    with_scheduler(|scheduler| {
+        scheduler.threads[scheduler.current].cr3 = cr3;
+    });
+    true
 }
 
 /// Busy-waits for at least `ticks_to_wait` scheduler ticks. The CPU stays
@@ -496,6 +582,64 @@ mod tests {
             assert_eq!(spawn(dummy_a), Some(expected));
         }
         assert_eq!(spawn(dummy_a), None);
+    }
+
+    #[test]
+    fn per_thread_cr3_is_recorded_and_validated() {
+        let _guard = TEST_MUTEX.lock().unwrap();
+        reset();
+        register_boot_context();
+        let a = spawn(dummy_a).expect("spawn A");
+        // Kernel threads default to the bootstrap root.
+        assert_eq!(current_cr3(), crate::memory::x86_64::bootstrap_cr3());
+        start(1);
+        let mut frame = InterruptFrame::empty();
+        tick_n(&mut frame, 1); // -> A
+        assert_eq!(current_thread(), a);
+        assert_eq!(current_cr3(), crate::memory::x86_64::bootstrap_cr3());
+        // Only the known roots may be registered for a thread: both
+        // process slots (parent slot 0, spawned child slot 1) count.
+        assert!(set_current_cr3(crate::memory::x86_64::process_cr3_slot(1)));
+        assert_eq!(current_cr3(), crate::memory::x86_64::process_cr3_slot(1));
+        assert!(set_current_cr3(crate::memory::x86_64::process_cr3()));
+        assert_eq!(current_cr3(), crate::memory::x86_64::process_cr3());
+        assert!(!set_current_cr3(0));
+        assert!(!set_current_cr3(0xdead_0000));
+        assert_eq!(current_cr3(), crate::memory::x86_64::process_cr3());
+        // Switching away and back keeps each thread's recorded root.
+        tick_n(&mut frame, 1); // -> boot
+        assert_eq!(current_cr3(), crate::memory::x86_64::bootstrap_cr3());
+        tick_n(&mut frame, 1); // -> A again
+        assert_eq!(current_cr3(), crate::memory::x86_64::process_cr3());
+    }
+
+    #[test]
+    fn exited_thread_slot_is_reused_by_spawn() {
+        let _guard = TEST_MUTEX.lock().unwrap();
+        reset();
+        register_boot_context();
+        let a = spawn(dummy_a).expect("spawn A");
+        let b = spawn(dummy_b).expect("spawn B");
+        start(1);
+        let mut frame = InterruptFrame::empty();
+        tick_n(&mut frame, 1); // -> A
+        assert_eq!(current_thread(), a);
+        assert_eq!(dispatch_count(a), Some(1));
+        tick_n(&mut frame, 1); // -> B
+        assert_eq!(current_thread(), b);
+        tick_n(&mut frame, 1); // -> boot
+        assert_eq!(current_thread(), BOOT_THREAD_INDEX);
+        // A exits (it is not the current thread, as in the real
+        // Wait-then-Spawn flow); the next spawn reuses A's slot
+        // (not a fresh one) with a reset dispatch count and the
+        // new entry frame.
+        with_scheduler(|scheduler| scheduler.threads[a].state = ThreadState::Exited);
+        let c = spawn(dummy_b).expect("spawn C reuses exited slot");
+        assert_eq!(c, a);
+        assert_eq!(dispatch_count(c), Some(0));
+        tick_n(&mut frame, 1); // -> C in the reused slot
+        assert_eq!(current_thread(), c);
+        assert_eq!(frame.rip, dummy_b as *const () as usize as u64);
     }
 
     #[test]

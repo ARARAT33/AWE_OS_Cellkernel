@@ -182,6 +182,12 @@ impl<const N: usize> Scheduler<N> {
         self.reschedule_pending
     }
     pub fn enqueue(&mut self, id: ProcessId) -> bool {
+        // The current process is already selected; queueing it again
+        // would duplicate it across current+queue and corrupt rotation
+        // and removal accounting.
+        if self.current == Some(id) {
+            return false;
+        }
         self.queue.push(id)
     }
 
@@ -210,11 +216,17 @@ impl<const N: usize> Scheduler<N> {
             return DispatchAction::KeepCurrent;
         }
         self.reschedule_pending = false;
-        if let Some(current) = self.current {
-            let _ = self.queue.push(current);
-        }
+        // Pop the next process before requeueing current: pushing first
+        // silently drops current when the queue is full, losing a
+        // runnable process from the scheduler entirely. Popping first
+        // frees exactly the slot current needs and preserves FIFO
+        // rotation order. An empty queue keeps current selected.
         match self.queue.pop() {
             Some(next) => {
+                if let Some(current) = self.current {
+                    let requeued = self.queue.push(current);
+                    debug_assert!(requeued);
+                }
                 self.current = Some(next);
                 DispatchAction::SwitchTo(next)
             }
@@ -310,6 +322,49 @@ mod tests {
             scheduler.schedule_boundary(),
             DispatchAction::SwitchTo(ProcessId(2))
         );
+    }
+    #[test]
+    fn full_queue_rotation_never_loses_current() {
+        // Regression: pushing current before popping dropped it when
+        // the queue was full, losing a runnable process entirely.
+        let mut scheduler: Scheduler<2> = Scheduler::new();
+        assert!(scheduler.enqueue(ProcessId(1)));
+        scheduler.request_reschedule();
+        assert_eq!(
+            scheduler.schedule_boundary(),
+            DispatchAction::SwitchTo(ProcessId(1))
+        );
+        assert!(scheduler.enqueue(ProcessId(2)));
+        assert!(scheduler.enqueue(ProcessId(3)));
+        // Queue is now full ([2, 3]) with 1 current.
+        scheduler.request_reschedule();
+        assert_eq!(
+            scheduler.schedule_boundary(),
+            DispatchAction::SwitchTo(ProcessId(2))
+        );
+        assert!(scheduler.contains(ProcessId(1)));
+        scheduler.request_reschedule();
+        assert_eq!(
+            scheduler.schedule_boundary(),
+            DispatchAction::SwitchTo(ProcessId(3))
+        );
+        scheduler.request_reschedule();
+        assert_eq!(
+            scheduler.schedule_boundary(),
+            DispatchAction::SwitchTo(ProcessId(1))
+        );
+    }
+    #[test]
+    fn enqueue_rejects_current_process() {
+        let mut scheduler: Scheduler<2> = Scheduler::new();
+        assert!(scheduler.enqueue(ProcessId(1)));
+        scheduler.request_reschedule();
+        assert_eq!(
+            scheduler.schedule_boundary(),
+            DispatchAction::SwitchTo(ProcessId(1))
+        );
+        assert!(!scheduler.enqueue(ProcessId(1)));
+        assert!(scheduler.enqueue(ProcessId(2)));
     }
     #[test]
     fn zero_quantum_fails_safe() {

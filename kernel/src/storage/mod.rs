@@ -41,7 +41,11 @@ impl From<GptError> for StorageError {
             | GptError::HeaderCrcMismatch
             | GptError::PartitionArrayCrcMismatch
             | GptError::BadSignature
-            | GptError::UnsupportedRevision => Self::InvalidMetadata,
+            | GptError::UnsupportedRevision
+            | GptError::ZeroDiskGuid
+            | GptError::ZeroUniqueGuid
+            | GptError::OverlappingPartitions
+            | GptError::DuplicateUniqueGuid => Self::InvalidMetadata,
         }
     }
 }
@@ -126,14 +130,33 @@ pub fn scan_gpt<D: BlockDevice>(device: &mut D) -> Result<GptScanSummary, Storag
             .copy_from_slice(&block[source_start..source_start + copy_len]);
     }
     gpt::validate_partition_array_crc(&entries[..entry_bytes], header.partition_array_crc32)?;
-    let mut partitions = 0u16;
+    // Collect present partitions (count is bounded by
+    // GPT_MAX_PARTITIONS in parse_header) so cross-partition checks
+    // (LBA overlap, duplicate unique GUID) run before the scan is
+    // reported as valid.
+    let mut found = [None; gpt::GPT_MAX_PARTITIONS];
+    let mut partitions = 0usize;
     for index in 0..header.partition_count as usize {
         let start = index * header.partition_entry_size as usize;
         let end = start + header.partition_entry_size as usize;
-        if gpt::parse_partition(&entries[start..end], &header, disk_last_lba)?.is_some() {
-            partitions = partitions.saturating_add(1);
+        if let Some(partition) = gpt::parse_partition(&entries[start..end], &header, disk_last_lba)?
+        {
+            found[partitions] = Some(partition);
+            partitions += 1;
         }
     }
+    let mut present = [gpt::GptPartition {
+        type_guid: [0; 16],
+        unique_guid: [0; 16],
+        first_lba: 0,
+        last_lba: 0,
+        attributes: 0,
+    }; gpt::GPT_MAX_PARTITIONS];
+    for (slot, partition) in present.iter_mut().zip(found.iter().flatten()) {
+        *slot = *partition;
+    }
+    gpt::validate_partition_set(&present[..partitions])?;
+    let partitions = partitions as u16;
     Ok(GptScanSummary { header, partitions })
 }
 
@@ -166,6 +189,7 @@ mod tests {
         block[header_offset + 24..header_offset + 32].copy_from_slice(&1u64.to_le_bytes());
         block[header_offset + 32..header_offset + 40].copy_from_slice(&511u64.to_le_bytes());
         block[header_offset + 40..header_offset + 48].copy_from_slice(&34u64.to_le_bytes());
+        block[header_offset + 56] = 0xA5; // non-zero disk GUID
         block[header_offset + 48..header_offset + 56].copy_from_slice(&480u64.to_le_bytes());
         block[header_offset + 72..header_offset + 80].copy_from_slice(&2u64.to_le_bytes());
         block[header_offset + 80..header_offset + 84].copy_from_slice(&1u32.to_le_bytes());

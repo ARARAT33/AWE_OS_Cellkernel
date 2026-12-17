@@ -20,18 +20,39 @@ from pathlib import Path
 SECTOR_SIZE_ISO = 2048
 SECTOR_SIZE_DISK = 512
 
+# Assembled boot/x86/bios/stage1.s (438 bytes), used only when
+# as/ld/objcopy are unavailable. Regenerate whenever stage1.s
+# changes, including the dap_sectors/dap_lba offsets returned by
+# assemble_stage1's fallback path; a unit test fails on drift.
 STAGE1_FALLBACK = (
-    b'\xea\x05|\x00\x00\xfa1\xc0\x8e\xd8\x8e\xc0\x8e\xd0\xbc\x00|\xfb'
-    b'\x88\x16\x94|\xbe\x95|\xac\x08\xc0t\t\xb4\x0e\xbb\x07\x00\xcd\x10'
-    b'\xeb\xf2\xbe\xa8|\x8a\x16\x94|\xb4B\xcd\x13s\t\xb8E\x0e\xcd\x10'
-    b'\xfa\xf4\xeb\xfc\xe4\x92\x0c\x02\xe6\x92\x0f\x01\x16\xd0|\x0f \xc0'
-    b'f\x83\xc8\x01\x0f"\xc0\xeaW|\x08\x00f\xb8\x10\x00\x8e\xd8\x8e\xc0'
-    b'\x8e\xe0\x8e\xe8\x8e\xd0\xbc\x00\x00\t\x00\xbe\x00\x00\x01\x00\xbf'
-    b'\x00\x00\x10\x00\x0f\xb6\r\xaa|\x00\x00\xc1\xe1\t\xc1\xe9\x02\xf3'
-    b'\xa5\xb8\x89b\xd761\xdb\xb9\x00\x10\x10\x00\xff\xe1\x8dv\x00\x00'
-    b'Booting AWEOS...\r\n\x00\x10\x00\x00\x02\x00\x00\x00\x10\x10\x00'
-    b'\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\xff\xff\x00'
-    b'\x00\x00\x9a\xcf\x00\xff\xff\x00\x00\x00\x92\xcf\x00\17\x00\xb8|\x00\x00'
+    b'\xea\x05|\x00\x00\xfa1\xc0\x8e\xd8\x8e\xc0\x8e\xd0\xbc\x00'
+    b'|\xfb\x88\x16\\}\x80\xfa\xe0r\x0b\xc6\x06\x94}\x07'
+    b'\xc7\x06\x92}\x10\x00\xb6\x03\xbep}\xb9\x05\x00\xac\x88'
+    b'\xc2\xac\xee\xe2\xf9\xbe]}\xe8K\x00\xa1\x8c}\xa3\x8e'
+    b'}\x83>\x8e}\x00tl\xa1\x8e};\x06\x92}v'
+    b'\x03\xa1\x92}\xa3~}\xa3\x90}\xbe|}\x8a\x16\\'
+    b'}\xb4B\xcd\x13s1\xb0E\xe8\t\x00\xb8E\x0e\xcd'
+    b'\x10\xfa\xf4\xeb\xfcRP\xba\xfd\x03\xec\xa8 t\xf8X'
+    b'\xba\xf8\x03\xeeZ\xc3\xac\x08\xc0t\x0c\xe8\xe7\xff\xb4\x0e'
+    b'\xbb\x07\x00\xcd\x10\xeb\xef\xc3\xa1\x90})\x06\x8e}\x01'
+    b'\x06\x84}\x83\x16\x86}\x00\x8a\x0e\x94}\xd3\xe0\x01\x06'
+    b'\x82}\xeb\x8d\xb0L\xe8\xbc\xff\xfa\xe4\x92$\xfe\x0c\x02'
+    b'\xe6\x92\x0f\x01\x16\xb0}\x0f \xc0f\x83\xc8\x01\x0f"'
+    b'\xc0\xea\xd6|\x08\x00f\xb8\x10\x00\x8e\xd8\x8e\xc0\x8e\xe0'
+    b'\x8e\xe8\x8e\xd0\xbc\x00|\x00\x00\xfc\xbd\x00\x80\x00\x00\x81'
+    b'}\x00\x7fELFuF\x8b] \x01\xeb\x0f\xb7U'
+    b'6\x0f\xb7M8\x85\xc9t%QS\x83;\x01u\x17'
+    b'\x8bs\x08\x01\xee\x8b{\x18\x8bK \xf3\xa4\x8bK('
+    b'+K 1\xc0\xf3\xaa[Y\x01\xd3I\xeb\xd7\xb0J'
+    b'\xe8\x14\x00\x00\x001\xc01\xdb\x8bM\x18\xff\xe1\xb0!'
+    b'\xe8\x04\x00\x00\x00\xfa\xf4\xeb\xf5RPf\xba\xfd\x03\xec'
+    b'\xa8 t\xf7Xf\xba\xf8\x03\xeeZ\xc3\x00Boo'
+    b'ting AWEOS...\r\n\x00'
+    b'\xf9\x00\xfb\x80\xf8\x03\xf9\x00\xfb\x03\x90\x90\x10\x00\x00\x00'
+    b'\x00\x00\x00\x08\x10\x00\x00\x00\x00\x00\x00\x00\x00\x02\x00\x00'
+    b'\x00\x00@\x00\x05\x90f\x90\x00\x00\x00\x00\x00\x00\x00\x00'
+    b'\xff\xff\x00\x00\x00\x9a\xcf\x00\xff\xff\x00\x00\x00\x92\xcf\x00'
+    b'\x17\x00\x98}\x00\x00'
 )
 
 def assemble_stage1():
@@ -68,10 +89,23 @@ def assemble_stage1():
         except Exception:
             pass
 
-    return STAGE1_FALLBACK, 170, 176
+    return STAGE1_FALLBACK, 396, 388
+
+# Stage1 shares its sector with the MBR partition table at offset
+# 446 in the GPT disk images, so code+data must end before it;
+# growing past it would silently corrupt the GDT/strings there
+# (the ISO boot sector alone would still work). Fail the build.
+STAGE1_MAX_BYTES = 446
+
 
 def make_stage1_bootsector(start_lba: int, sector_count: int) -> bytearray:
     code_bytes, sec_off, lba_off = assemble_stage1()
+    if len(code_bytes) > STAGE1_MAX_BYTES:
+        raise ValueError(
+            f'BIOS stage1 is {len(code_bytes)} bytes, over the '
+            f'{STAGE1_MAX_BYTES}-byte MBR code area before the '
+            'partition table at offset 446'
+        )
     code = bytearray(code_bytes)
     if len(code) < 512:
         code.extend(b'\x00' * (512 - len(code)))
@@ -99,6 +133,54 @@ def validate_kernel_elf(data: bytes):
     machine = struct.unpack_from('<H', data, 18)[0]
     if machine != 0x3E:
         raise ValueError(f'kernel ELF machine must be x86_64 (0x3e), got 0x{machine:04x}')
+
+
+# BIOS stage1 stages the kernel ELF at 0x8000 in conventional
+# memory (boot/x86/bios/stage1.s): above the boot sector/stack at
+# 0x7C00, below the VGA aperture at 0xA0000 which does not store
+# bytes. 0x9F000 leaves the usual EBDA reserve untouched. Stage1
+# only needs the PT_LOAD span (symtab/strtab are never staged),
+# so the image builder patches dap_sectors for that span and
+# refuses to build an image whose span no longer fits: kernel
+# growth past the window must fail here, loudly, instead of
+# silently staging the .data tail into VGA memory and crashing
+# BIOS/ISO boot (observed 2026-12-17 when the span crossed the
+# old 0x10000 staging window).
+STAGE1_STAGING_BASE = 0x8000
+STAGE1_STAGING_LIMIT = 0x9F000
+
+
+def kernel_load_span(data: bytes) -> int:
+    """Bytes of the kernel ELF stage1 must stage: the end of the
+    last PT_LOAD segment's file contents. Fail closed on a
+    malformed program-header table or a span that does not fit
+    the stage1 staging window."""
+    validate_kernel_elf(data)
+    phoff = struct.unpack_from('<Q', data, 0x20)[0]
+    phentsize = struct.unpack_from('<H', data, 0x36)[0]
+    phnum = struct.unpack_from('<H', data, 0x38)[0]
+    if phnum == 0 or phentsize < 56 or phoff + phnum * phentsize > len(data):
+        raise ValueError('kernel ELF program-header table is missing or truncated')
+    span = 0
+    for index in range(phnum):
+        header = phoff + index * phentsize
+        p_type = struct.unpack_from('<I', data, header)[0]
+        if p_type != 1:  # PT_LOAD
+            continue
+        p_offset = struct.unpack_from('<Q', data, header + 8)[0]
+        p_filesz = struct.unpack_from('<Q', data, header + 32)[0]
+        if p_offset + p_filesz > len(data):
+            raise ValueError('kernel PT_LOAD segment extends past the ELF file')
+        span = max(span, p_offset + p_filesz)
+    if span == 0:
+        raise ValueError('kernel ELF has no PT_LOAD segment to stage')
+    if STAGE1_STAGING_BASE + span > STAGE1_STAGING_LIMIT:
+        raise ValueError(
+            f'kernel PT_LOAD span {span} bytes does not fit the BIOS stage1 '
+            f'staging window {STAGE1_STAGING_BASE:#x}..{STAGE1_STAGING_LIMIT:#x}; '
+            'stage1 needs a chunked loader before the kernel grows further'
+        )
+    return span
 
 
 def validate_efi_application(data: bytes):
@@ -133,9 +215,17 @@ def _fat16_dir_entry(short_name: bytes, attributes: int, cluster: int, size: int
     return bytes(entry)
 
 
-def populate_fat16_esp(fat_bytes: bytearray, efi_loader_bytes: bytes):
-    """Populate a FAT16 ESP with EFI/BOOT/BOOTX64.EFI and a root README."""
+def populate_fat16_esp(fat_bytes: bytearray, efi_loader_bytes: bytes,
+                       kernel_ewi_bytes: bytes = None):
+    """Populate a FAT16 ESP with EFI/BOOT/BOOTX64.EFI and a root README.
+
+    When kernel_ewi_bytes is given, also place it at the loader's reserved
+    path EFI/AWEOS/KERNEL.EWI. The default (None) preserves the production
+    image, which ships no kernel image and boots fail-closed.
+    """
     validate_efi_application(efi_loader_bytes)
+    if kernel_ewi_bytes is not None and len(kernel_ewi_bytes) == 0:
+        raise ValueError('KERNEL.EWI must not be empty')
 
     bytes_per_sector = 512
     sectors_per_cluster = 4
@@ -150,11 +240,22 @@ def populate_fat16_esp(fat_bytes: bytearray, efi_loader_bytes: bytes):
     efi_cluster_count = (len(efi_loader_bytes) + cluster_size - 1) // cluster_size
     first_efi_cluster = 5
     last_efi_cluster = first_efi_cluster + efi_cluster_count - 1
+    # Optional EFI/AWEOS directory (one cluster) plus the KERNEL.EWI chain,
+    # allocated after the loader chain so the production layout is unchanged.
+    aweos_dir_cluster = None
+    first_ewi_cluster = None
+    ewi_cluster_count = 0
+    last_cluster = last_efi_cluster
+    if kernel_ewi_bytes is not None:
+        aweos_dir_cluster = last_efi_cluster + 1
+        ewi_cluster_count = (len(kernel_ewi_bytes) + cluster_size - 1) // cluster_size
+        first_ewi_cluster = aweos_dir_cluster + 1
+        last_cluster = first_ewi_cluster + ewi_cluster_count - 1
     fat_capacity = (fat_sectors * bytes_per_sector) // 2
-    if last_efi_cluster >= min(fat_capacity, 0xFFF0):
-        raise ValueError('UEFI loader is too large for the configured FAT16 volume')
-    if data_area_offset + (last_efi_cluster - 1) * cluster_size > len(fat_bytes):
-        raise ValueError('UEFI loader does not fit in the FAT16 ESP data area')
+    if last_cluster >= min(fat_capacity, 0xFFF0):
+        raise ValueError('UEFI loader/KERNEL.EWI is too large for the FAT16 volume')
+    if data_area_offset + (last_cluster - 1) * cluster_size > len(fat_bytes):
+        raise ValueError('UEFI loader/KERNEL.EWI does not fit in the ESP data area')
 
     fat = bytearray(fat_sectors * bytes_per_sector)
 
@@ -170,6 +271,12 @@ def populate_fat16_esp(fat_bytes: bytearray, efi_loader_bytes: bytes):
         cluster = first_efi_cluster + index
         next_cluster = cluster + 1 if index + 1 < efi_cluster_count else 0xFFFF
         set_fat_entry(cluster, next_cluster)
+    if kernel_ewi_bytes is not None:
+        set_fat_entry(aweos_dir_cluster, 0xFFFF)  # EFI/AWEOS directory
+        for index in range(ewi_cluster_count):
+            cluster = first_ewi_cluster + index
+            next_cluster = cluster + 1 if index + 1 < ewi_cluster_count else 0xFFFF
+            set_fat_entry(cluster, next_cluster)
 
     fat_bytes[bytes_per_sector:bytes_per_sector + len(fat)] = fat
     second_fat = bytes_per_sector + len(fat)
@@ -187,6 +294,8 @@ def populate_fat16_esp(fat_bytes: bytearray, efi_loader_bytes: bytes):
     efi_dir[0:32] = _fat16_dir_entry(b'.          ', 0x10, 2)
     efi_dir[32:64] = _fat16_dir_entry(b'..         ', 0x10, 0)
     efi_dir[64:96] = _fat16_dir_entry(b'BOOT       ', 0x10, 3)
+    if kernel_ewi_bytes is not None:
+        efi_dir[96:128] = _fat16_dir_entry(b'AWEOS      ', 0x10, aweos_dir_cluster)
     fat_bytes[data_area_offset:data_area_offset + cluster_size] = efi_dir
 
     boot_dir = bytearray(cluster_size)
@@ -209,6 +318,24 @@ def populate_fat16_esp(fat_bytes: bytearray, efi_loader_bytes: bytes):
         fat_bytes[target_offset:target_offset + source_end - source_start] = (
             efi_loader_bytes[source_start:source_end]
         )
+
+    if kernel_ewi_bytes is not None:
+        aweos_dir = bytearray(cluster_size)
+        aweos_dir[0:32] = _fat16_dir_entry(b'.          ', 0x10, aweos_dir_cluster)
+        aweos_dir[32:64] = _fat16_dir_entry(b'..         ', 0x10, 2)
+        aweos_dir[64:96] = _fat16_dir_entry(
+            b'KERNEL  EWI', 0x20, first_ewi_cluster, len(kernel_ewi_bytes)
+        )
+        aweos_dir_offset = data_area_offset + (aweos_dir_cluster - 2) * cluster_size
+        fat_bytes[aweos_dir_offset:aweos_dir_offset + cluster_size] = aweos_dir
+        for index in range(ewi_cluster_count):
+            cluster = first_ewi_cluster + index
+            source_start = index * cluster_size
+            source_end = min(source_start + cluster_size, len(kernel_ewi_bytes))
+            target_offset = data_area_offset + (cluster - 2) * cluster_size
+            fat_bytes[target_offset:target_offset + source_end - source_start] = (
+                kernel_ewi_bytes[source_start:source_end]
+            )
 
 def u32_both(val: int) -> bytes:
     return struct.pack('<I', val) + struct.pack('>I', val)
@@ -345,9 +472,12 @@ def build_iso(kernel_bytes: bytes, efi_loader_bytes: bytes, grub_cfg_bytes: byte
     pad_to_sector(efi_dir_data, SECTOR_SIZE_ISO)
 
     # Sector 23: Stage1 Boot sector (El Torito No-Emulation)
-    # LBA in DAP for ISO = kernel_sector * 4 (512-byte sectors)
-    kernel_disk_lba = kernel_sector * 4
-    stage1_boot = make_stage1_bootsector(kernel_disk_lba, kernel_disk_sectors)
+    # CD INT 13h extended reads address 2048-byte sectors, so patch
+    # the DAP LBA/count in ISO sector units (stage1 detects the CD
+    # boot drive and advances its buffer by 2048 bytes per sector).
+    # Stage1 stages only the PT_LOAD span, not the whole ELF file.
+    kernel_cd_sectors = (kernel_load_span(kernel_bytes) + SECTOR_SIZE_ISO - 1) // SECTOR_SIZE_ISO
+    stage1_boot = make_stage1_bootsector(kernel_sector, kernel_cd_sectors)
     pad_to_sector(stage1_boot, SECTOR_SIZE_ISO)
 
     # Assembly of ISO image
@@ -376,14 +506,16 @@ def build_iso(kernel_bytes: bytes, efi_loader_bytes: bytes, grub_cfg_bytes: byte
         f.write(iso)
     print(f"Created ISO image: {out_path} ({len(iso)} bytes)")
 
-def build_gpt_fat_img(kernel_bytes: bytes, efi_loader_bytes: bytes, grub_cfg_bytes: bytes, out_path: str):
+def build_gpt_fat_img(kernel_bytes: bytes, efi_loader_bytes: bytes, grub_cfg_bytes: bytes, out_path: str,
+                      kernel_ewi_bytes: bytes = None):
     validate_kernel_elf(kernel_bytes)
     validate_efi_application(efi_loader_bytes)
     total_sectors = 65536
     image = bytearray(total_sectors * SECTOR_SIZE_DISK)
 
     kernel_len = len(kernel_bytes)
-    kernel_disk_sectors = (kernel_len + SECTOR_SIZE_DISK - 1) // SECTOR_SIZE_DISK
+    # Stage1 stages only the PT_LOAD span, not the whole ELF file.
+    kernel_disk_sectors = (kernel_load_span(kernel_bytes) + SECTOR_SIZE_DISK - 1) // SECTOR_SIZE_DISK
     kernel_lba = 64
 
     # Sector 0: MBR + Stage1 Boot Sector
@@ -483,7 +615,7 @@ def build_gpt_fat_img(kernel_bytes: bytes, efi_loader_bytes: bytes, grub_cfg_byt
     bpb[510:512] = b'\x55\xAA'
     fat_bytes[0:512] = bpb
 
-    populate_fat16_esp(fat_bytes, efi_loader_bytes)
+    populate_fat16_esp(fat_bytes, efi_loader_bytes, kernel_ewi_bytes)
 
     image[fat_offset:fat_offset + len(fat_bytes)] = fat_bytes
 

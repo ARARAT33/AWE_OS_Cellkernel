@@ -7,8 +7,11 @@ use crate::process::ProcessDescriptor;
 ///
 /// This type is retained as an internal integration seam, but it is not a
 /// trusted syscall context: it contains neither an authoritative current-task
-/// token nor a validated user address space. Consequently, dispatch accepts
-/// no general syscall yet and must fail closed for every known operation.
+/// token nor a validated user address space. Consequently, this context
+/// accepts no general syscall yet and must fail closed for every known
+/// operation. The live CPL3 entry path is `syscall::cell_dispatch`, which
+/// implements the public ABI only for the cell processes under its
+/// per-process CR3 with a window-validated user buffer.
 pub struct SyscallContext<'a> {
     pub process: &'a mut ProcessDescriptor,
 }
@@ -29,6 +32,19 @@ impl<'a> SyscallContext<'a> {
             value if value == Syscall::Unmap as u64 => {}
             value if value == Syscall::Read as u64 => {}
             value if value == Syscall::Write as u64 => {}
+            value if value == Syscall::Wait as u64 => {}
+            value if value == Syscall::Open as u64 => {}
+            value if value == Syscall::Close as u64 => {}
+            value if value == Syscall::SpawnPath as u64 => {}
+            value if value == Syscall::Stat as u64 => {}
+            value if value == Syscall::ReadDir as u64 => {}
+            value if value == Syscall::Create as u64 => {}
+            value if value == Syscall::Unlink as u64 => {}
+            value if value == Syscall::Truncate as u64 => {}
+            value if value == Syscall::Seek as u64 => {}
+            value if value == Syscall::Mkdir as u64 => {}
+            value if value == Syscall::Rmdir as u64 => {}
+            value if value == Syscall::Rename as u64 => {}
             _ => return err(ERR_INVALID_ARGUMENT),
         }
 
@@ -90,6 +106,19 @@ mod tests {
             Syscall::Unmap,
             Syscall::Read,
             Syscall::Write,
+            Syscall::Wait,
+            Syscall::Open,
+            Syscall::Close,
+            Syscall::SpawnPath,
+            Syscall::Stat,
+            Syscall::ReadDir,
+            Syscall::Create,
+            Syscall::Unlink,
+            Syscall::Truncate,
+            Syscall::Seek,
+            Syscall::Mkdir,
+            Syscall::Rmdir,
+            Syscall::Rename,
         ];
 
         for call in calls {
