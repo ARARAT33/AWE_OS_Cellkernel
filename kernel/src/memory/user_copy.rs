@@ -169,7 +169,8 @@ mod tests {
     use super::*;
 
     const R: PageFlags = PageFlags::PRESENT.union(PageFlags::USER);
-    const RW: PageFlags = R.union(PageFlags::WRITABLE);
+    // Writable user data pages are non-executable (W^X).
+    const RW: PageFlags = R.union(PageFlags::WRITABLE).union(PageFlags::NO_EXECUTE);
 
     /// Address space with two RW pages at 0x1000 and one RO page at 0x3000;
     /// its physical frames sit inside 0x9000..0xc000 so every translated byte

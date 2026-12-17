@@ -40,6 +40,7 @@ pub enum VirtioError {
     InvalidQueueAlignment,
     DescriptorIndexOutOfBounds,
     DescriptorLengthZero,
+    InvalidDescriptorFlags,
     QueueNotReady,
     DescriptorCycle,
     QueueFull,
@@ -227,6 +228,14 @@ impl VirtioDescriptor {
         if self.len == 0 {
             return Err(VirtioError::DescriptorLengthZero);
         }
+        // Fail closed on reserved flag bits, and on DESC_INDIRECT: indirect
+        // descriptor tables are not implemented anywhere in this driver and
+        // RING_INDIRECT_DESC is never negotiated, so accepting the flag
+        // would let a device reinterpret this buffer as a descriptor table
+        // the driver never validated.
+        if self.flags & !(DESC_NEXT | DESC_WRITE) != 0 {
+            return Err(VirtioError::InvalidDescriptorFlags);
+        }
         if self.next >= queue_size {
             return Err(VirtioError::DescriptorIndexOutOfBounds);
         }
@@ -386,12 +395,33 @@ impl<const N: usize> Default for VirtioSplitQueue<N> {
 
 pub type VirtioDevice = VirtioMmioRegisters;
 pub fn validate_chain<const N: usize>(queue: &VirtioSplitQueue<N>) -> Result<(), VirtioError> {
-    let mut i = 0usize;
-    while i < N {
-        if let Some(d) = queue.descriptors[i] {
-            d.validate(N as u16)?;
+    // Validate every descriptor, then actually walk each NEXT chain: a
+    // cycle would make the device loop over the same buffers forever, and
+    // a NEXT pointing at an empty slot is a dangling chain the device
+    // would follow into a descriptor the driver never submitted.
+    let mut head = 0usize;
+    while head < N {
+        if queue.descriptors[head].is_some() {
+            let mut visited = [false; N];
+            let mut index = head;
+            loop {
+                if visited[index] {
+                    return Err(VirtioError::DescriptorCycle);
+                }
+                visited[index] = true;
+                let descriptor =
+                    queue.descriptors[index].ok_or(VirtioError::DescriptorIndexOutOfBounds)?;
+                descriptor.validate(N as u16)?;
+                if descriptor.flags & DESC_NEXT == 0 {
+                    break;
+                }
+                index = descriptor.next as usize;
+                if index >= N {
+                    return Err(VirtioError::DescriptorIndexOutOfBounds);
+                }
+            }
         }
-        i += 1;
+        head += 1;
     }
     Ok(())
 }
@@ -427,6 +457,65 @@ mod tests {
             .is_ok()
         )
     }
+    fn descriptor(flags: u16, next: u16) -> VirtioDescriptor {
+        VirtioDescriptor {
+            addr: 0x1000,
+            len: 64,
+            flags,
+            next,
+        }
+    }
+
+    #[test]
+    fn descriptor_validate_rejects_unknown_and_indirect_flags() {
+        assert!(descriptor(0, 0).validate(2).is_ok());
+        assert!(descriptor(DESC_WRITE, 0).validate(2).is_ok());
+        assert!(descriptor(DESC_NEXT, 1).validate(2).is_ok());
+        // Reserved/unknown flag bits must fail closed.
+        assert_eq!(
+            descriptor(0x8000, 0).validate(2),
+            Err(VirtioError::InvalidDescriptorFlags)
+        );
+        assert_eq!(
+            descriptor(DESC_WRITE | 0x0008, 0).validate(2),
+            Err(VirtioError::InvalidDescriptorFlags)
+        );
+        // Indirect descriptor tables are not implemented and the feature is
+        // never negotiated, so the flag must not be accepted silently.
+        assert_eq!(
+            descriptor(DESC_INDIRECT, 0).validate(2),
+            Err(VirtioError::InvalidDescriptorFlags)
+        );
+    }
+
+    #[test]
+    fn validate_chain_detects_cycles_and_dangling_next() {
+        // Well-formed chain 0 -> 1.
+        let mut q: VirtioSplitQueue<2> = VirtioSplitQueue::new();
+        q.enqueue(0, descriptor(DESC_NEXT, 1)).unwrap();
+        q.enqueue(1, descriptor(0, 0)).unwrap();
+        assert_eq!(validate_chain(&q), Ok(()));
+
+        // Self-loop.
+        let mut q: VirtioSplitQueue<1> = VirtioSplitQueue::new();
+        q.enqueue(0, descriptor(DESC_NEXT, 0)).unwrap();
+        assert_eq!(validate_chain(&q), Err(VirtioError::DescriptorCycle));
+
+        // Two-descriptor cycle 0 -> 1 -> 0.
+        let mut q: VirtioSplitQueue<2> = VirtioSplitQueue::new();
+        q.enqueue(0, descriptor(DESC_NEXT, 1)).unwrap();
+        q.enqueue(1, descriptor(DESC_NEXT, 0)).unwrap();
+        assert_eq!(validate_chain(&q), Err(VirtioError::DescriptorCycle));
+
+        // NEXT pointing at a slot holding no descriptor.
+        let mut q: VirtioSplitQueue<2> = VirtioSplitQueue::new();
+        q.enqueue(0, descriptor(DESC_NEXT, 1)).unwrap();
+        assert_eq!(
+            validate_chain(&q),
+            Err(VirtioError::DescriptorIndexOutOfBounds)
+        );
+    }
+
     #[test]
     fn checked_submit_reaches_notify() {
         let mut t = VirtioTransportState::new(VirtioFeatures::VERSION_1);

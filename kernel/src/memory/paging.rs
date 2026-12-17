@@ -106,19 +106,44 @@ pub const fn valid_virtual_address(virtual_address: u64) -> bool {
     is_canonical_x86_64_48(virtual_address)
 }
 
-/// A physical address must be page aligned and representable without truncation.
+/// A physical address must be page aligned, representable without
+/// truncation, and nonzero. Frame 0 is never a legitimate mapping target
+/// in this contract: it holds the legacy interrupt-vector/BIOS data area,
+/// and a present entry pointing at it is indistinguishable from the
+/// zero-filled "no frame" sentinel every caller otherwise has to reject
+/// separately (root, table-frame and child-table checks all did). Folding
+/// the rule into the shared validator keeps registration, installation
+/// and root validation in agreement instead of relying on each call site
+/// remembering its own `frame == 0` guard.
 pub const fn valid_mapping(physical: u64, flags: PageFlags) -> bool {
-    (physical & 0xfff) == 0
+    physical != 0
+        && (physical & 0xfff) == 0
         && (physical & !PageTableEntry::ADDRESS_MASK) == 0
         && (flags.0 & PageTableEntry::ADDRESS_MASK) == 0
 }
 
-/// User mappings must explicitly carry USER and never be writable without PRESENT.
+/// User mappings must explicitly carry USER and PRESENT, and must obey the
+/// same leaf policy the user page-table builder enforces at install time:
+///
+/// - W^X: a writable user page must carry NO_EXECUTE, so registering a
+///   mapping can never create a writable-and-executable user page that the
+///   builder would only reject later (or that checked user copies would
+///   treat as writable executable memory).
+/// - No HUGE: this contract describes 4 KiB leaves only; at intermediate
+///   levels the bit would instead mean a 2 MiB/1 GiB page.
+/// - No GLOBAL: a global user translation survives CR3 switches, which
+///   would leak one process's mapping into every other address space.
+///
+/// Enforcing the policy here, in the shared validator, keeps
+/// `AddressSpace::map_user` registration and page-table installation in
+/// agreement instead of failing only at install time.
 pub const fn valid_user_mapping(physical: u64, flags: PageFlags) -> bool {
     valid_mapping(physical, flags)
         && flags.contains(PageFlags::USER)
         && flags.contains(PageFlags::PRESENT)
-        && (!flags.contains(PageFlags::WRITABLE) || flags.contains(PageFlags::PRESENT))
+        && (!flags.contains(PageFlags::WRITABLE) || flags.contains(PageFlags::NO_EXECUTE))
+        && !flags.contains(PageFlags::HUGE)
+        && !flags.contains(PageFlags::GLOBAL)
 }
 
 #[cfg(test)]
@@ -131,6 +156,23 @@ mod tests {
         assert!(entry.is_present());
         assert_eq!(entry.address(), 0x1234_5000);
         assert!(entry.flags().contains(PageFlags::WRITABLE));
+    }
+    #[test]
+    fn frame_zero_is_never_a_valid_mapping_target() {
+        // Present entry at frame 0 (legacy IVT/BDA, and the "no frame"
+        // sentinel) must fail the shared validator, for supervisor and
+        // user mappings alike, without each caller adding its own guard.
+        assert!(!valid_mapping(0, PageFlags::PRESENT));
+        assert!(!valid_mapping(
+            0,
+            PageFlags::PRESENT.union(PageFlags::WRITABLE)
+        ));
+        assert!(!valid_user_mapping(
+            0,
+            PageFlags::PRESENT.union(PageFlags::USER)
+        ));
+        // The first real frame above it remains valid.
+        assert!(valid_mapping(0x1000, PageFlags::PRESENT));
     }
     #[test]
     fn invalid_unaligned_or_truncated_mapping_is_rejected() {
@@ -158,6 +200,37 @@ mod tests {
         ));
         assert!(!valid_user_mapping(0x2000, PageFlags::PRESENT));
         assert!(!valid_user_mapping(0x2000, PageFlags::USER));
+    }
+    #[test]
+    fn user_mapping_enforces_write_xor_execute() {
+        let read_execute = PageFlags::PRESENT.union(PageFlags::USER);
+        let read_write = read_execute
+            .union(PageFlags::WRITABLE)
+            .union(PageFlags::NO_EXECUTE);
+        // Executable read-only (code) and writable non-executable (data)
+        // user pages remain valid.
+        assert!(valid_user_mapping(0x2000, read_execute));
+        assert!(valid_user_mapping(0x2000, read_write));
+        // Writable-and-executable user pages are rejected at validation
+        // time, matching the page-table builder's install-time policy.
+        assert!(!valid_user_mapping(
+            0x2000,
+            read_execute.union(PageFlags::WRITABLE)
+        ));
+    }
+    #[test]
+    fn user_mapping_rejects_huge_and_global_bits() {
+        let read_execute = PageFlags::PRESENT.union(PageFlags::USER);
+        assert!(!valid_user_mapping(
+            0x2000,
+            read_execute.union(PageFlags::HUGE)
+        ));
+        // GLOBAL would keep the translation across CR3 switches, leaking
+        // the mapping into other address spaces.
+        assert!(!valid_user_mapping(
+            0x2000,
+            read_execute.union(PageFlags::GLOBAL)
+        ));
     }
     #[test]
     fn virtual_address_is_split_into_four_levels() {

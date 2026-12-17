@@ -1,7 +1,8 @@
 #![no_std]
 
 use super::virtio::{
-    VirtioDescriptor, VirtioError, VirtioMmioRegisters, VirtioSplitQueue, VirtioTransportState,
+    DESC_WRITE, VirtioDescriptor, VirtioError, VirtioMmioRegisters, VirtioSplitQueue,
+    VirtioTransportState,
 };
 
 pub const SECTOR_SIZE: u64 = 512;
@@ -125,6 +126,7 @@ impl<const N: usize> VirtioBlockQueue<N> {
     pub fn submit<const DMA_BITS: u8>(
         &mut self,
         request_id: u16,
+        request: BlockRequest,
         descriptor: VirtioDescriptor,
         config: VirtioBlockConfig,
         transport: &mut VirtioTransportState,
@@ -133,11 +135,33 @@ impl<const N: usize> VirtioBlockQueue<N> {
         if request_id as usize >= N {
             return Err(BlockError::Queue(VirtioError::InvalidQueueIndex));
         }
-        config.validate()?;
-        if descriptor.len < VIRTIO_BLK_HEADER_BYTES
-            || descriptor.len as u64
-                > MAX_REQUEST_BYTES.saturating_add(VIRTIO_BLK_HEADER_BYTES as u64)
-        {
+        // Tie enqueue to a validated request, fail-closed before anything
+        // reaches the ring: config sanity, nonzero/bounded sector count,
+        // and the sector range (checked arithmetic) against the known
+        // capacity. Previously submit took no request at all, so an
+        // out-of-range sector or an unaligned/oversized payload could be
+        // handed to the device unchecked.
+        let payload_bytes = config.validate_request(request)?;
+        // The single descriptor must cover exactly header + the validated
+        // payload. A shorter buffer truncates the transfer, a longer or
+        // unaligned one lets the device DMA beyond the sectors the
+        // request accounts for, and a header-only buffer is a zero-length
+        // transfer masquerading as a sector request.
+        if descriptor.len as u64 != VIRTIO_BLK_HEADER_BYTES as u64 + payload_bytes {
+            return Err(BlockError::InvalidDescriptor);
+        }
+        // This queue accounts exactly one descriptor per request.
+        // DESC_NEXT would let the device DMA into chained descriptors
+        // beyond that accounting, possibly another request's buffer;
+        // DESC_INDIRECT and reserved bits are not implemented/negotiated.
+        // DESC_WRITE must also match the transfer direction: read data is
+        // device-writable, while a write/flush buffer must not be, or the
+        // device could overwrite the source data it is meant to persist.
+        let expected_flags = match request.op {
+            BlockOp::Read => DESC_WRITE,
+            BlockOp::Write | BlockOp::Flush => 0,
+        };
+        if descriptor.flags != expected_flags {
             return Err(BlockError::InvalidDescriptor);
         }
         if self.pending_status[request_id as usize].is_some()
@@ -154,8 +178,11 @@ impl<const N: usize> VirtioBlockQueue<N> {
             mmio,
         )?;
         self.pending_status[request_id as usize] = None;
-        self.pending_bytes[request_id as usize] =
-            Some(descriptor.len.saturating_sub(VIRTIO_BLK_HEADER_BYTES));
+        // Account the validated request payload, not a length re-derived
+        // from the descriptor, so completion checks measure against what
+        // was actually requested. payload_bytes <= MAX_REQUEST_BYTES by
+        // validate_request, so the cast cannot truncate.
+        self.pending_bytes[request_id as usize] = Some(payload_bytes as u32);
         Ok(())
     }
 
@@ -170,6 +197,14 @@ impl<const N: usize> VirtioBlockQueue<N> {
             return Err(BlockError::Queue(VirtioError::InvalidQueueIndex));
         }
         let index = request_id as usize;
+        // Fail closed on a duplicate completion: once a status is recorded
+        // for a request, the device must not complete it again before the
+        // driver polls it. Without this gate a second completion would
+        // overwrite the recorded status (e.g. flip an I/O error to success)
+        // and enqueue a phantom used-ring entry for the same request.
+        if self.pending_status[index].is_some() {
+            return Err(BlockError::InvalidCompletion);
+        }
         let submitted = self.pending_bytes[index].ok_or(BlockError::InvalidCompletion)?;
         if bytes as u64 > MAX_REQUEST_BYTES || bytes > submitted {
             return Err(BlockError::InvalidCompletion);
@@ -178,6 +213,14 @@ impl<const N: usize> VirtioBlockQueue<N> {
             status,
             VIRTIO_BLK_S_OK | VIRTIO_BLK_S_IOERR | VIRTIO_BLK_S_UNSUPP
         ) {
+            return Err(BlockError::InvalidCompletion);
+        }
+        // Reject a short success: VIRTIO_BLK_S_OK with fewer bytes than the
+        // submitted payload would let the caller treat the untransferred
+        // tail of its buffer as valid read data, or believe a write fully
+        // persisted. Error statuses may still report a partial transfer.
+        // The request stays pending, so a correct completion can follow.
+        if status == VIRTIO_BLK_S_OK && bytes != submitted {
             return Err(BlockError::InvalidCompletion);
         }
         self.queue.complete(request_id, bytes, mmio)?;
@@ -266,6 +309,7 @@ mod tests {
         assert_eq!(
             queue.submit::<32>(
                 0,
+                WRITE_ONE_SECTOR,
                 VirtioDescriptor {
                     addr: 0x1000,
                     len: 0,
@@ -320,6 +364,7 @@ mod tests {
         queue
             .submit::<32>(
                 0,
+                WRITE_ONE_SECTOR,
                 VirtioDescriptor {
                     addr: 0x1000,
                     len: 528,
@@ -355,6 +400,7 @@ mod tests {
         queue
             .submit::<32>(
                 0,
+                WRITE_ONE_SECTOR,
                 VirtioDescriptor {
                     addr: 0x1000,
                     len: 528,
@@ -390,6 +436,7 @@ mod tests {
         queue
             .submit::<32>(
                 0,
+                WRITE_ONE_SECTOR,
                 VirtioDescriptor {
                     addr: 0x1000,
                     len: 528,
@@ -411,5 +458,484 @@ mod tests {
                 bytes: 512
             })
         );
+    }
+
+    fn ready<const N: usize>(
+        queue_count: u16,
+    ) -> (
+        VirtioTransportState,
+        VirtioMmioRegisters,
+        VirtioBlockQueue<N>,
+    ) {
+        let mut transport = VirtioTransportState::new(VirtioFeatures::VERSION_1);
+        let mut mmio = VirtioMmioRegisters::new(2, 1, VirtioFeatures::VERSION_1);
+        transport.acknowledge().unwrap();
+        transport.set_driver().unwrap();
+        transport.negotiate(VirtioFeatures::VERSION_1).unwrap();
+        transport.configure_queues(queue_count).unwrap();
+        transport.driver_ok().unwrap();
+        (transport, mmio, VirtioBlockQueue::new())
+    }
+
+    fn one_sector_descriptor() -> VirtioDescriptor {
+        VirtioDescriptor {
+            addr: 0x1000,
+            len: 528,
+            flags: 0,
+            next: 0,
+        }
+    }
+
+    #[test]
+    fn duplicate_completion_cannot_overwrite_error_status() {
+        let (mut transport, mut mmio, mut queue) = ready::<1>(1);
+        queue
+            .submit::<32>(
+                0,
+                WRITE_ONE_SECTOR,
+                one_sector_descriptor(),
+                CFG,
+                &mut transport,
+                &mut mmio,
+            )
+            .unwrap();
+        queue.complete(0, 0, VIRTIO_BLK_S_IOERR, &mut mmio).unwrap();
+        // A second completion for the same request must be rejected, not
+        // allowed to flip the recorded error into a success.
+        assert_eq!(
+            queue.complete(0, 512, VIRTIO_BLK_S_OK, &mut mmio),
+            Err(BlockError::InvalidCompletion)
+        );
+        assert_eq!(
+            queue.poll_completion().unwrap(),
+            Some(BlockCompletion {
+                request_id: 0,
+                status: VIRTIO_BLK_S_IOERR,
+                bytes: 0
+            })
+        );
+        // No phantom second used-ring entry was enqueued.
+        assert_eq!(queue.poll_completion().unwrap(), None);
+        // The slot is reusable after the real completion is polled.
+        queue
+            .submit::<32>(
+                0,
+                WRITE_ONE_SECTOR,
+                one_sector_descriptor(),
+                CFG,
+                &mut transport,
+                &mut mmio,
+            )
+            .unwrap();
+        queue.complete(0, 512, VIRTIO_BLK_S_OK, &mut mmio).unwrap();
+        assert_eq!(
+            queue.poll_completion().unwrap(),
+            Some(BlockCompletion {
+                request_id: 0,
+                status: VIRTIO_BLK_S_OK,
+                bytes: 512
+            })
+        );
+    }
+
+    #[test]
+    fn short_ok_completion_is_rejected_and_slot_survives() {
+        let (mut transport, mut mmio, mut queue) = ready::<1>(1);
+        queue
+            .submit::<32>(
+                0,
+                WRITE_ONE_SECTOR,
+                one_sector_descriptor(),
+                CFG,
+                &mut transport,
+                &mut mmio,
+            )
+            .unwrap();
+        // Success with fewer bytes than the submitted 512-byte payload must
+        // not be accepted: the caller would treat the untransferred tail of
+        // its buffer as valid data (read) or as persisted (write).
+        assert_eq!(
+            queue.complete(0, 511, VIRTIO_BLK_S_OK, &mut mmio),
+            Err(BlockError::InvalidCompletion)
+        );
+        assert_eq!(
+            queue.complete(0, 0, VIRTIO_BLK_S_OK, &mut mmio),
+            Err(BlockError::InvalidCompletion)
+        );
+        // The rejected completions consumed nothing: no used-ring entry and
+        // the request is still completable at its full length.
+        assert_eq!(queue.poll_completion().unwrap(), None);
+        queue.complete(0, 512, VIRTIO_BLK_S_OK, &mut mmio).unwrap();
+        assert_eq!(
+            queue.poll_completion().unwrap(),
+            Some(BlockCompletion {
+                request_id: 0,
+                status: VIRTIO_BLK_S_OK,
+                bytes: 512
+            })
+        );
+    }
+
+    #[test]
+    fn short_error_completion_is_still_accepted() {
+        let (mut transport, mut mmio, mut queue) = ready::<1>(1);
+        queue
+            .submit::<32>(
+                0,
+                WRITE_ONE_SECTOR,
+                one_sector_descriptor(),
+                CFG,
+                &mut transport,
+                &mut mmio,
+            )
+            .unwrap();
+        // A device may legitimately report a partial transfer on error; only
+        // a success status must account for the whole payload.
+        queue
+            .complete(0, 128, VIRTIO_BLK_S_IOERR, &mut mmio)
+            .unwrap();
+        let completion = queue.poll_completion().unwrap().unwrap();
+        assert_eq!(completion.bytes, 128);
+        assert_eq!(completion.result(), Err(BlockError::DeviceIoError));
+    }
+
+    #[test]
+    fn submit_rejects_chained_indirect_and_unknown_descriptor_flags() {
+        use crate::drivers::virtio::{DESC_INDIRECT, DESC_NEXT, DESC_WRITE};
+        let (mut transport, mut mmio, mut queue) = ready::<2>(2);
+        // This queue accounts exactly one descriptor per request. A NEXT
+        // chain would let the device DMA into further descriptors (possibly
+        // another request's buffer) beyond the accounted payload; indirect
+        // tables are not implemented or negotiated; unknown bits are
+        // reserved. All must fail closed at submit.
+        for flags in [DESC_NEXT, DESC_INDIRECT, DESC_WRITE | DESC_NEXT, 0x8000] {
+            let mut descriptor = one_sector_descriptor();
+            descriptor.flags = flags;
+            descriptor.next = 1;
+            assert_eq!(
+                queue.submit::<32>(
+                    0,
+                    READ_ONE_SECTOR,
+                    descriptor,
+                    CFG,
+                    &mut transport,
+                    &mut mmio
+                ),
+                Err(BlockError::InvalidDescriptor),
+                "flags {flags:#x} must be rejected"
+            );
+        }
+        // Rejected submissions left the slot untouched, and a plain
+        // device-writable (read data) descriptor is still accepted.
+        let mut descriptor = one_sector_descriptor();
+        descriptor.flags = DESC_WRITE;
+        queue
+            .submit::<32>(
+                0,
+                READ_ONE_SECTOR,
+                descriptor,
+                CFG,
+                &mut transport,
+                &mut mmio,
+            )
+            .unwrap();
+        queue.complete(0, 512, VIRTIO_BLK_S_OK, &mut mmio).unwrap();
+        assert_eq!(
+            queue.poll_completion().unwrap(),
+            Some(BlockCompletion {
+                request_id: 0,
+                status: VIRTIO_BLK_S_OK,
+                bytes: 512
+            })
+        );
+    }
+
+    #[test]
+    fn duplicate_completion_gate_is_per_request() {
+        let (mut transport, mut mmio, mut queue) = ready::<2>(2);
+        queue
+            .submit::<32>(
+                0,
+                WRITE_ONE_SECTOR,
+                one_sector_descriptor(),
+                CFG,
+                &mut transport,
+                &mut mmio,
+            )
+            .unwrap();
+        queue
+            .submit::<32>(
+                1,
+                WRITE_ONE_SECTOR,
+                one_sector_descriptor(),
+                CFG,
+                &mut transport,
+                &mut mmio,
+            )
+            .unwrap();
+        queue.complete(0, 512, VIRTIO_BLK_S_OK, &mut mmio).unwrap();
+        assert_eq!(
+            queue.complete(0, 0, VIRTIO_BLK_S_IOERR, &mut mmio),
+            Err(BlockError::InvalidCompletion)
+        );
+        // The other in-flight request still completes normally.
+        queue.complete(1, 512, VIRTIO_BLK_S_OK, &mut mmio).unwrap();
+        assert_eq!(
+            queue.poll_completion().unwrap(),
+            Some(BlockCompletion {
+                request_id: 0,
+                status: VIRTIO_BLK_S_OK,
+                bytes: 512
+            })
+        );
+        assert_eq!(
+            queue.poll_completion().unwrap(),
+            Some(BlockCompletion {
+                request_id: 1,
+                status: VIRTIO_BLK_S_OK,
+                bytes: 512
+            })
+        );
+        assert_eq!(queue.poll_completion().unwrap(), None);
+    }
+
+    const WRITE_ONE_SECTOR: BlockRequest = BlockRequest {
+        op: BlockOp::Write,
+        sector: 0,
+        sectors: 1,
+    };
+    const READ_ONE_SECTOR: BlockRequest = BlockRequest {
+        op: BlockOp::Read,
+        sector: 0,
+        sectors: 1,
+    };
+
+    #[test]
+    fn submit_rejects_request_beyond_capacity_and_slot_survives() {
+        let (mut transport, mut mmio, mut queue) = ready::<1>(1);
+        // Sector range is checked against the known capacity at enqueue,
+        // not left to the device: an out-of-range or overflowing request
+        // must never reach the ring.
+        for (request, expected) in [
+            (
+                BlockRequest {
+                    op: BlockOp::Read,
+                    sector: 4096,
+                    sectors: 1,
+                },
+                BlockError::OutOfRange,
+            ),
+            (
+                BlockRequest {
+                    op: BlockOp::Write,
+                    sector: 4095,
+                    sectors: 2,
+                },
+                BlockError::OutOfRange,
+            ),
+            (
+                BlockRequest {
+                    op: BlockOp::Read,
+                    sector: u64::MAX,
+                    sectors: 1,
+                },
+                BlockError::ArithmeticOverflow,
+            ),
+        ] {
+            let mut descriptor = one_sector_descriptor();
+            descriptor.flags = DESC_WRITE;
+            // Two-sector case also has a short buffer; the request error
+            // must win because request validation runs first.
+            assert_eq!(
+                queue.submit::<32>(0, request, descriptor, CFG, &mut transport, &mut mmio),
+                Err(expected)
+            );
+        }
+        // Rejected submissions enqueued nothing and left the slot usable;
+        // the last in-range sector is accepted.
+        assert_eq!(queue.poll_completion().unwrap(), None);
+        let mut descriptor = one_sector_descriptor();
+        descriptor.flags = DESC_WRITE;
+        queue
+            .submit::<32>(
+                0,
+                BlockRequest {
+                    op: BlockOp::Read,
+                    sector: 4095,
+                    sectors: 1,
+                },
+                descriptor,
+                CFG,
+                &mut transport,
+                &mut mmio,
+            )
+            .unwrap();
+        queue.complete(0, 512, VIRTIO_BLK_S_OK, &mut mmio).unwrap();
+        assert_eq!(
+            queue.poll_completion().unwrap(),
+            Some(BlockCompletion {
+                request_id: 0,
+                status: VIRTIO_BLK_S_OK,
+                bytes: 512
+            })
+        );
+    }
+
+    #[test]
+    fn submit_rejects_zero_oversized_and_malformed_flush_requests() {
+        let (mut transport, mut mmio, mut queue) = ready::<1>(1);
+        for (request, expected) in [
+            (
+                BlockRequest {
+                    op: BlockOp::Write,
+                    sector: 0,
+                    sectors: 0,
+                },
+                BlockError::ZeroLength,
+            ),
+            (
+                BlockRequest {
+                    op: BlockOp::Write,
+                    sector: 0,
+                    sectors: MAX_REQUEST_SECTORS + 1,
+                },
+                BlockError::TooLarge,
+            ),
+            (
+                BlockRequest {
+                    op: BlockOp::Flush,
+                    sector: 0,
+                    sectors: 2,
+                },
+                BlockError::InvalidCompletion,
+            ),
+        ] {
+            assert_eq!(
+                queue.submit::<32>(
+                    0,
+                    request,
+                    one_sector_descriptor(),
+                    CFG,
+                    &mut transport,
+                    &mut mmio
+                ),
+                Err(expected)
+            );
+        }
+        assert_eq!(queue.poll_completion().unwrap(), None);
+        queue
+            .submit::<32>(
+                0,
+                WRITE_ONE_SECTOR,
+                one_sector_descriptor(),
+                CFG,
+                &mut transport,
+                &mut mmio,
+            )
+            .unwrap();
+    }
+
+    #[test]
+    fn submit_rejects_buffer_length_mismatched_to_request() {
+        let (mut transport, mut mmio, mut queue) = ready::<1>(1);
+        let two_sectors = BlockRequest {
+            op: BlockOp::Write,
+            sector: 0,
+            sectors: 2,
+        };
+        // The single descriptor must cover exactly header + requested
+        // payload: header-only, short, unaligned, and oversized buffers
+        // would let the device transfer a different amount than the
+        // validated request accounts for.
+        for len in [0, VIRTIO_BLK_HEADER_BYTES, 528, 1041, 1040 + 512] {
+            let descriptor = VirtioDescriptor {
+                addr: 0x1000,
+                len,
+                flags: 0,
+                next: 0,
+            };
+            assert_eq!(
+                queue.submit::<32>(0, two_sectors, descriptor, CFG, &mut transport, &mut mmio),
+                Err(BlockError::InvalidDescriptor),
+                "len {len} must be rejected for a two-sector request"
+            );
+        }
+        assert_eq!(queue.poll_completion().unwrap(), None);
+        let descriptor = VirtioDescriptor {
+            addr: 0x1000,
+            len: VIRTIO_BLK_HEADER_BYTES + 1024,
+            flags: 0,
+            next: 0,
+        };
+        queue
+            .submit::<32>(0, two_sectors, descriptor, CFG, &mut transport, &mut mmio)
+            .unwrap();
+        queue.complete(0, 1024, VIRTIO_BLK_S_OK, &mut mmio).unwrap();
+        assert_eq!(
+            queue.poll_completion().unwrap(),
+            Some(BlockCompletion {
+                request_id: 0,
+                status: VIRTIO_BLK_S_OK,
+                bytes: 1024
+            })
+        );
+    }
+
+    #[test]
+    fn submit_rejects_direction_write_flag_mismatch() {
+        let (mut transport, mut mmio, mut queue) = ready::<1>(1);
+        // Read data must be device-writable (DESC_WRITE); a write/flush
+        // buffer must not be, or the device could overwrite the source
+        // data it is supposed to persist (or a buffer it has no business
+        // writing at all).
+        for (request, flags) in [
+            (READ_ONE_SECTOR, 0),
+            (WRITE_ONE_SECTOR, DESC_WRITE),
+            (
+                BlockRequest {
+                    op: BlockOp::Flush,
+                    sector: 0,
+                    sectors: 1,
+                },
+                DESC_WRITE,
+            ),
+        ] {
+            let mut descriptor = one_sector_descriptor();
+            descriptor.flags = flags;
+            assert_eq!(
+                queue.submit::<32>(0, request, descriptor, CFG, &mut transport, &mut mmio),
+                Err(BlockError::InvalidDescriptor),
+                "{request:?} with flags {flags:#x} must be rejected"
+            );
+        }
+        assert_eq!(queue.poll_completion().unwrap(), None);
+        // Each direction with its correct flag is accepted in turn.
+        for (request, flags) in [
+            (READ_ONE_SECTOR, DESC_WRITE),
+            (WRITE_ONE_SECTOR, 0),
+            (
+                BlockRequest {
+                    op: BlockOp::Flush,
+                    sector: 0,
+                    sectors: 1,
+                },
+                0,
+            ),
+        ] {
+            let mut descriptor = one_sector_descriptor();
+            descriptor.flags = flags;
+            queue
+                .submit::<32>(0, request, descriptor, CFG, &mut transport, &mut mmio)
+                .unwrap();
+            queue.complete(0, 512, VIRTIO_BLK_S_OK, &mut mmio).unwrap();
+            assert_eq!(
+                queue.poll_completion().unwrap(),
+                Some(BlockCompletion {
+                    request_id: 0,
+                    status: VIRTIO_BLK_S_OK,
+                    bytes: 512
+                })
+            );
+        }
     }
 }

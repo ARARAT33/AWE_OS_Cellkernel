@@ -10,6 +10,7 @@ pub mod frame;
 pub mod kernel_map;
 pub mod kernel_page_table_build;
 pub mod mapper;
+pub mod mmio_map;
 pub mod page_table_build;
 pub mod paging;
 pub mod physical;
@@ -38,8 +39,9 @@ pub use frame::{
     PhysicalFrameAllocator, checked_frame_end, frame_at, frame_end,
 };
 pub use kernel_map::{
-    KernelRegion, KernelRegionKind, LayoutError, direct_map_address, is_kernel_half,
-    kernel_region_of, pml4_index, validate_layout, validate_region,
+    KERNEL_MMIO_BASE, KERNEL_MMIO_SIZE, KernelRegion, KernelRegionKind, LayoutError,
+    direct_map_address, is_kernel_half, kernel_region_of, pml4_index, validate_layout,
+    validate_region,
 };
 pub use kernel_page_table_build::{
     DIRECT_MAP_WINDOW_END, DirectMapFitError, KERNEL_PAGE_SIZE, KernelMapping,
@@ -47,6 +49,7 @@ pub use kernel_page_table_build::{
     validate_ram_ranges,
 };
 pub use mapper::{MapError, PageMapper};
+pub use mmio_map::{MMIO_LEAF_FLAGS, MmioMappingPlan, MmioPlanError};
 pub use page_table_build::{PageBuildError, TableMemory, UserPageTableBuilder};
 pub use paging::{
     PageFlags, PageTable, PageTableEntry, indices as page_indices, page_offset, valid_mapping,

@@ -129,21 +129,49 @@ pub fn kernel_entry(info: &BootInfo) -> KernelBootStatus {
         serial_write_u64(_reserved_range_count as u64);
         serial_write_str("\r\n");
 
-        static mut KERNEL_STACK: [u8; 65536] = [0; 65536];
+        #[repr(align(16))]
+        struct KernelStack([u8; 65536]);
+        static mut KERNEL_STACK: KernelStack = KernelStack([0; 65536]);
 
-        let stack_top = core::ptr::addr_of_mut!(KERNEL_STACK) as u64 + 65536;
+        // 16-byte aligned top: TSS rsp0 and the syscall entry stub both
+        // load this value straight into RSP and validate alignment.
+        let stack_top = (core::ptr::addr_of_mut!(KERNEL_STACK) as u64 + 65536) & !0xF;
 
-        use crate::arch::x86_64::gdt::{KERNEL_CODE_SELECTOR, USER_CODE_SELECTOR};
+        use crate::arch::x86_64::gdt::{
+            KERNEL_CODE_SELECTOR, USER_CODE_SELECTOR, USER_DATA_SELECTOR,
+        };
         use crate::arch::x86_64::idt::IDT;
         use crate::arch::x86_64::isr_stubs::init_idt_stubs;
-        use crate::syscall::{entry_address, init_msr_syscall, set_kernel_stack_top};
+        use crate::syscall::{entry_address, init_msr_syscall, install_syscall_stacks};
 
-        init_gdt(stack_top);
+        // Fail closed like the IDT/IST setup below: booting with an
+        // unloaded GDT/TSS or unprogrammed syscall MSRs would fault or
+        // jump to LSTAR=0 on the first Ring 3 transition.
+        if !init_gdt(stack_top) {
+            serial_write_str("AWEOS: FATAL: GDT/TSS setup failed\r\n");
+            unsafe { crate::arch::x86_64::boot::halt() }
+        }
         serial_write_str("AWEOS: GDT & TSS initialized\r\n");
 
-        set_kernel_stack_top(stack_top);
-        unsafe {
-            init_msr_syscall(entry_address(), KERNEL_CODE_SELECTOR, USER_CODE_SELECTOR);
+        // Per-slot syscall stacks, deliberately distinct from the
+        // boot/TSS-rsp0 stack above: Yield parks a process inside its
+        // syscall handler, and a CPL3 timer IRQ frame at rsp0 must
+        // not overwrite that parked frame.
+        if install_syscall_stacks().is_err() {
+            serial_write_str("AWEOS: FATAL: syscall kernel stack invalid\r\n");
+            unsafe { crate::arch::x86_64::boot::halt() }
+        }
+        let msr_config = unsafe {
+            init_msr_syscall(
+                entry_address(),
+                KERNEL_CODE_SELECTOR,
+                USER_CODE_SELECTOR,
+                USER_DATA_SELECTOR,
+            )
+        };
+        if msr_config.is_err() {
+            serial_write_str("AWEOS: FATAL: SYSCALL/SYSRET MSR setup failed\r\n");
+            unsafe { crate::arch::x86_64::boot::halt() }
         }
         serial_write_str("AWEOS: SYSCALL/SYSRET MSRs initialized\r\n");
 
@@ -195,24 +223,42 @@ pub fn kernel_entry(info: &BootInfo) -> KernelBootStatus {
         preemptive::register_boot_context();
         let heartbeat = preemptive::spawn(heartbeat_service_thread);
         let diagnostics = preemptive::spawn(diagnostics_service_thread);
+        let console = preemptive::spawn(serial_console_thread);
+        let ring3_cell = preemptive::spawn(crate::ring3_cell::ring3_cell_thread);
         if heartbeat.is_some() && diagnostics.is_some() {
             preemptive::start(preemptive::DEFAULT_QUANTUM_TICKS);
-            serial_write_str(
-                "AWEOS: preemptive scheduler armed: 3 kernel threads, quantum 50ms\r\n",
-            );
+            serial_write_str("AWEOS: preemptive scheduler armed: ");
+            serial_write_u64(preemptive::thread_count() as u64);
+            serial_write_str(" kernel threads, quantum 50ms\r\n");
+            if console.is_some() {
+                serial_write_str(
+                    "AWEOS: serial console thread spawned (COM1 poll, shell with run)\r\n",
+                );
+            } else {
+                serial_write_str("AWEOS: WARN: serial console not spawned: thread table full\r\n");
+            }
         } else {
             serial_write_str("AWEOS: WARN: scheduler not armed: thread table full\r\n");
         }
         serial_write_str("AWEOS: boot protocol validated\r\n");
         serial_write_str("AWEOS: kernel state = RUNNING\r\n");
         serial_write_str("AWEOS: kernel is alive\r\n");
-        // The bootstrap identity map is supervisor-only. Ring 3 must remain
-        // disabled until a per-process address space maps only the intended
-        // user code/data/stack with USER permissions and keeps kernel pages
-        // supervisor-only.
-        serial_write_str(
-            "AWEOS: Ring 3 deferred: isolated user address spaces are not installed\r\n",
-        );
+        // Ring 3 user cell: its thread builds per-process address
+        // spaces (own page tables; kernel branch supervisor-only,
+        // user window W^X), loads the CR3, and iretqs to CPL3 for
+        // the public-ABI, isolation-probe, ELF64, and spawn-parent
+        // incarnations; the last spawns a second process in slot 1
+        // under its own CR3/thread. Two process slots, not general
+        // multi-process scheduling.
+        if ring3_cell.is_some() {
+            serial_write_str(
+                "AWEOS: [ring3] user cell thread spawned (per-process CR3, public yield/exit/spawn/write)\r\n",
+            );
+        } else {
+            serial_write_str(
+                "AWEOS: Ring 3 deferred: cell thread not spawned (thread table full)\r\n",
+            );
+        }
 
         // QEMU exception-injection validation (cargo feature
         // "kernel-selftest"): deliberately inject #DE/#UD/#PF/#DF and wait
@@ -263,18 +309,566 @@ extern "C" fn diagnostics_service_thread() -> ! {
         preemptive::interrupt_free(|| {
             serial_write_str("AWEOS: [cell:diagnostics] switches=");
             serial_write_u64(preemptive::switch_count());
-            serial_write_str(" dispatches(boot/heartbeat/diagnostics)=");
-            serial_write_u64(preemptive::dispatch_count(0).unwrap_or(0));
-            serial_write_str("/");
-            serial_write_u64(preemptive::dispatch_count(1).unwrap_or(0));
-            serial_write_str("/");
-            serial_write_u64(preemptive::dispatch_count(2).unwrap_or(0));
+            serial_write_str(" dispatches(boot/heartbeat/diagnostics/console/cell/child)=");
+            for index in 0..6 {
+                if index > 0 {
+                    serial_write_str("/");
+                }
+                serial_write_u64(preemptive::dispatch_count(index).unwrap_or(0));
+            }
             serial_write_str("\r\n");
         });
     }
 }
 
-/// Enter a user-mode bootstrap context.
+/// Serial console kernel service thread: the user-facing shell surface.
+///
+/// Polls COM1 RX (no IRQ path yet) and feeds bytes to the line-editing
+/// console over the shell dispatcher. Each submitted command runs
+/// against a fresh snapshot of real scheduler state (PIT ticks and
+/// registered kernel-thread count) plus the live ramfs view (embedded
+/// base + writable `/tmp` overlay) for `ls`/`cat`/`stat`/`run`. No
+/// process/cell manager is instantiated at boot yet, so `ps`/`cells`
+/// honestly report an empty snapshot instead of inventing entries.
+/// `touch <path>` creates an empty file in the live overlay here
+/// (never truncating an existing one), `rm <path>` removes a file
+/// from it, `mkdir <path>` creates a directory in it,
+/// `rmdir <path>` removes an empty `Mkdir` directory from it,
+/// `mv <src> <dst>` renames a file/directory within it, and
+/// `cp <src> <dst>` copies a base/overlay file into it without
+/// ever overwriting (the
+/// shell/console only request them; the shell holds the
+/// filesystem-write capability, checked before acting) and reports
+/// the real outcome or refusal before the next prompt.
+/// `exit`/Ctrl-D only requests leaving; there is no process to exit
+/// to, so the console reopens and says so. `run <path> [args]` spawns
+/// the ramfs ELF program via `ring3_cell::run_shell_program` (enabled
+/// only after the boot cell sequence), waits for it with interrupts
+/// enabled, and reports its real exit status before the next prompt.
+/// Command output is written with interrupts masked so it cannot
+/// interleave inside heartbeat/diagnostics lines.
+#[cfg(all(target_arch = "x86_64", target_os = "none"))]
+extern "C" fn serial_console_thread() -> ! {
+    use crate::arch::x86_64::{serial_try_read_byte, serial_write_str, serial_write_u64};
+    use crate::console::{ConsoleEvent, SerialSink, ShellConsole};
+    use crate::scheduler::preemptive;
+    use crate::shell::ShellSnapshot;
+
+    let mut console = ShellConsole::new(SerialSink);
+    preemptive::interrupt_free(|| {
+        let _ = console.start();
+    });
+    loop {
+        match serial_try_read_byte() {
+            Some(byte) => {
+                let snapshot = ShellSnapshot {
+                    scheduler_ticks: preemptive::ticks(),
+                    kernel_threads: preemptive::thread_count(),
+                    // Live ramfs (base + writable /tmp overlay);
+                    // only read inside the interrupt-masked feed
+                    // below, per the global overlay contract.
+                    ramfs: crate::ramfs::global_view(),
+                    ..ShellSnapshot::empty()
+                };
+                let event = preemptive::interrupt_free(|| console.feed_byte(byte, &snapshot));
+                match event {
+                    Ok(ConsoleEvent::RunRequested(request)) => {
+                        // Spawn + wait with interrupts enabled (the
+                        // feed above already restored them); the
+                        // program's own console writes interleave
+                        // with heartbeat lines like any process.
+                        match crate::ring3_cell::run_shell_program(&request) {
+                            crate::ring3_cell::ShellRunOutcome::Exited { pid, status } => {
+                                preemptive::interrupt_free(|| {
+                                    serial_write_str("run: ");
+                                    // SAFETY: shell-validated ASCII path.
+                                    serial_write_str(unsafe {
+                                        core::str::from_utf8_unchecked(request.path())
+                                    });
+                                    serial_write_str(" pid=");
+                                    serial_write_u64(pid);
+                                    serial_write_str(" exited status=");
+                                    serial_write_u64(status);
+                                    serial_write_str("\r\n");
+                                });
+                            }
+                            crate::ring3_cell::ShellRunOutcome::Refused(reason) => {
+                                preemptive::interrupt_free(|| {
+                                    serial_write_str("run: refused: ");
+                                    serial_write_str(reason);
+                                    serial_write_str("\r\n");
+                                });
+                            }
+                        }
+                        preemptive::interrupt_free(|| {
+                            let _ = console.prompt();
+                        });
+                    }
+                    Ok(ConsoleEvent::TouchRequested(request)) => {
+                        // Perform + report with interrupts masked,
+                        // per the global overlay contract. Same
+                        // refusals as the Create syscall, except an
+                        // existing file is refused, never truncated
+                        // (overlay create_new); the shell's FS_WRITE
+                        // capability is checked first, fail-closed.
+                        preemptive::interrupt_free(|| {
+                            use crate::ramfs::{RamFsError, with_global_writable};
+                            use crate::syscall::ProcessCaps;
+                            // SAFETY: shell-validated ASCII path.
+                            let path = unsafe { core::str::from_utf8_unchecked(request.path()) };
+                            if !crate::cap_policy::granted_caps(b"shell", ProcessCaps::SHELL)
+                                .contains(ProcessCaps::FS_WRITE)
+                            {
+                                serial_write_str(
+                                    "touch: refused: shell lacks filesystem-write capability path=",
+                                );
+                                serial_write_str(path);
+                                serial_write_str("\r\n");
+                            } else {
+                                match with_global_writable(|overlay| {
+                                    overlay.create_new(request.path())
+                                }) {
+                                    Ok(()) => {
+                                        serial_write_str("touch: created ");
+                                        serial_write_str(path);
+                                        serial_write_str("\r\n");
+                                    }
+                                    Err(error) => {
+                                        serial_write_str("touch: refused: ");
+                                        serial_write_str(match error {
+                                            RamFsError::AlreadyExists => {
+                                                "already exists (left unchanged)"
+                                            }
+                                            RamFsError::ReadOnly => "protected (only under /tmp)",
+                                            RamFsError::Full => "file table full",
+                                            _ => "invalid path",
+                                        });
+                                        serial_write_str(" path=");
+                                        serial_write_str(path);
+                                        serial_write_str("\r\n");
+                                    }
+                                }
+                            }
+                            let _ = console.prompt();
+                        });
+                    }
+                    Ok(ConsoleEvent::RmRequested(request)) => {
+                        // Perform + report with interrupts masked,
+                        // per the global overlay contract. Same
+                        // operation (and refusals) as the Unlink
+                        // syscall; the shell's FS_WRITE capability
+                        // is checked first, fail-closed.
+                        preemptive::interrupt_free(|| {
+                            use crate::ramfs::{RamFsError, with_global_writable};
+                            use crate::syscall::ProcessCaps;
+                            // SAFETY: shell-validated ASCII path.
+                            let path = unsafe { core::str::from_utf8_unchecked(request.path()) };
+                            if !crate::cap_policy::granted_caps(b"shell", ProcessCaps::SHELL)
+                                .contains(ProcessCaps::FS_WRITE)
+                            {
+                                serial_write_str(
+                                    "rm: refused: shell lacks filesystem-write capability path=",
+                                );
+                                serial_write_str(path);
+                                serial_write_str("\r\n");
+                            } else {
+                                // A Mkdir directory is not a file:
+                                // say so instead of a bare not-found.
+                                let outcome = with_global_writable(|overlay| {
+                                    if overlay.is_dir(request.path()) {
+                                        Err("is a directory (use rmdir)")
+                                    } else {
+                                        overlay.unlink(request.path()).map_err(
+                                            |error| match error {
+                                                RamFsError::NotFound => "no such file",
+                                                RamFsError::ReadOnly => {
+                                                    "protected (only under /tmp)"
+                                                }
+                                                _ => "invalid path",
+                                            },
+                                        )
+                                    }
+                                });
+                                match outcome {
+                                    Ok(()) => {
+                                        serial_write_str("rm: removed ");
+                                        serial_write_str(path);
+                                        serial_write_str("\r\n");
+                                    }
+                                    Err(reason) => {
+                                        serial_write_str("rm: refused: ");
+                                        serial_write_str(reason);
+                                        serial_write_str(" path=");
+                                        serial_write_str(path);
+                                        serial_write_str("\r\n");
+                                    }
+                                }
+                            }
+                            let _ = console.prompt();
+                        });
+                    }
+                    Ok(ConsoleEvent::MkdirRequested(request)) => {
+                        // Perform + report with interrupts masked,
+                        // per the global overlay contract. Same
+                        // operation (and refusals) as the Mkdir
+                        // syscall; the shell's FS_WRITE capability
+                        // is checked first, fail-closed.
+                        preemptive::interrupt_free(|| {
+                            use crate::ramfs::{RamFsError, with_global_writable};
+                            use crate::syscall::ProcessCaps;
+                            // SAFETY: shell-validated ASCII path.
+                            let path = unsafe { core::str::from_utf8_unchecked(request.path()) };
+                            if !crate::cap_policy::granted_caps(b"shell", ProcessCaps::SHELL)
+                                .contains(ProcessCaps::FS_WRITE)
+                            {
+                                serial_write_str(
+                                    "mkdir: refused: shell lacks filesystem-write capability path=",
+                                );
+                                serial_write_str(path);
+                                serial_write_str("\r\n");
+                            } else {
+                                match with_global_writable(|overlay| overlay.mkdir(request.path()))
+                                {
+                                    Ok(()) => {
+                                        serial_write_str("mkdir: created ");
+                                        serial_write_str(path);
+                                        serial_write_str("\r\n");
+                                    }
+                                    Err(error) => {
+                                        serial_write_str("mkdir: refused: ");
+                                        serial_write_str(match error {
+                                            RamFsError::AlreadyExists => "already exists",
+                                            RamFsError::NotFound => "parent directory not found",
+                                            RamFsError::NotDirectory => "parent is not a directory",
+                                            RamFsError::ReadOnly => "protected (only under /tmp)",
+                                            RamFsError::Full => "directory table full",
+                                            _ => "invalid path",
+                                        });
+                                        serial_write_str(" path=");
+                                        serial_write_str(path);
+                                        serial_write_str("\r\n");
+                                    }
+                                }
+                            }
+                            let _ = console.prompt();
+                        });
+                    }
+                    Ok(ConsoleEvent::RmdirRequested(request)) => {
+                        // Perform + report with interrupts masked,
+                        // per the global overlay contract. Same
+                        // operation (and refusals) as the Rmdir
+                        // syscall; the shell's FS_WRITE capability
+                        // is checked first, fail-closed (this arm
+                        // previously skipped the check its sibling
+                        // mkdir/mv arms perform).
+                        preemptive::interrupt_free(|| {
+                            use crate::ramfs::{RamFsError, with_global_writable};
+                            use crate::syscall::ProcessCaps;
+                            // SAFETY: shell-validated ASCII path.
+                            let path = unsafe { core::str::from_utf8_unchecked(request.path()) };
+                            if !crate::cap_policy::granted_caps(b"shell", ProcessCaps::SHELL)
+                                .contains(ProcessCaps::FS_WRITE)
+                            {
+                                serial_write_str(
+                                    "rmdir: refused: shell lacks filesystem-write capability path=",
+                                );
+                                serial_write_str(path);
+                                serial_write_str("\r\n");
+                            } else {
+                                match with_global_writable(|overlay| overlay.rmdir(request.path()))
+                                {
+                                    Ok(()) => {
+                                        serial_write_str("rmdir: removed ");
+                                        serial_write_str(path);
+                                        serial_write_str("\r\n");
+                                    }
+                                    Err(error) => {
+                                        serial_write_str("rmdir: refused: ");
+                                        serial_write_str(match error {
+                                            RamFsError::NotEmpty => "directory not empty",
+                                            RamFsError::NotDirectory => "not a directory",
+                                            RamFsError::NotFound => "no such directory",
+                                            RamFsError::ReadOnly => {
+                                                "protected (only empty /tmp Mkdir directories)"
+                                            }
+                                            _ => "invalid path",
+                                        });
+                                        serial_write_str(" path=");
+                                        serial_write_str(path);
+                                        serial_write_str("\r\n");
+                                    }
+                                }
+                            }
+                            let _ = console.prompt();
+                        });
+                    }
+                    Ok(ConsoleEvent::RenameRequested(request)) => {
+                        // Perform + report with interrupts masked,
+                        // per the global overlay contract. Same
+                        // operation (and refusals) as the Rename
+                        // syscall; the shell's FS_WRITE capability
+                        // is checked first, fail-closed.
+                        preemptive::interrupt_free(|| {
+                            use crate::ramfs::{RamFsError, with_global_writable};
+                            use crate::syscall::ProcessCaps;
+                            // SAFETY: shell-validated ASCII paths.
+                            let src = unsafe { core::str::from_utf8_unchecked(request.src()) };
+                            let dst = unsafe { core::str::from_utf8_unchecked(request.dst()) };
+                            if !crate::cap_policy::granted_caps(b"shell", ProcessCaps::SHELL)
+                                .contains(ProcessCaps::FS_WRITE)
+                            {
+                                serial_write_str(
+                                    "mv: refused: shell lacks filesystem-write capability src=",
+                                );
+                                serial_write_str(src);
+                                serial_write_str(" dst=");
+                                serial_write_str(dst);
+                                serial_write_str("\r\n");
+                            } else {
+                                match with_global_writable(|overlay| {
+                                    overlay.rename(request.src(), request.dst())
+                                }) {
+                                    Ok(()) => {
+                                        serial_write_str("mv: moved ");
+                                        serial_write_str(src);
+                                        serial_write_str(" -> ");
+                                        serial_write_str(dst);
+                                        serial_write_str("\r\n");
+                                    }
+                                    Err(error) => {
+                                        serial_write_str("mv: refused: ");
+                                        serial_write_str(match error {
+                                            RamFsError::AlreadyExists => "destination exists",
+                                            RamFsError::NotFound => {
+                                                "no such source or destination parent"
+                                            }
+                                            RamFsError::NotDirectory => {
+                                                "destination parent is not a directory"
+                                            }
+                                            RamFsError::ReadOnly => "protected (only within /tmp)",
+                                            _ => "invalid path",
+                                        });
+                                        serial_write_str(" src=");
+                                        serial_write_str(src);
+                                        serial_write_str(" dst=");
+                                        serial_write_str(dst);
+                                        serial_write_str("\r\n");
+                                    }
+                                }
+                            }
+                            let _ = console.prompt();
+                        });
+                    }
+                    Ok(ConsoleEvent::CopyRequested(request)) => {
+                        // Perform + report with interrupts masked,
+                        // per the global overlay contract. The
+                        // overlay copy operation refuses whole
+                        // (missing/directory source, existing or
+                        // protected destination, oversized source);
+                        // the shell's FS_WRITE capability is
+                        // checked first, fail-closed, like the
+                        // sibling touch/rm/mkdir/rmdir/mv arms.
+                        preemptive::interrupt_free(|| {
+                            use crate::ramfs::{
+                                BOOT_RAMFS, MAX_WRITABLE_FILE_BYTES, RamFsError,
+                                with_global_writable,
+                            };
+                            use crate::syscall::ProcessCaps;
+                            // SAFETY: shell-validated ASCII paths.
+                            let src = unsafe { core::str::from_utf8_unchecked(request.src()) };
+                            let dst = unsafe { core::str::from_utf8_unchecked(request.dst()) };
+                            if !crate::cap_policy::granted_caps(b"shell", ProcessCaps::SHELL)
+                                .contains(ProcessCaps::FS_WRITE)
+                            {
+                                serial_write_str(
+                                    "cp: refused: shell lacks filesystem-write capability src=",
+                                );
+                                serial_write_str(src);
+                                serial_write_str(" dst=");
+                                serial_write_str(dst);
+                                serial_write_str("\r\n");
+                            } else {
+                                match with_global_writable(|overlay| {
+                                    overlay.copy(BOOT_RAMFS, request.src(), request.dst())
+                                }) {
+                                    Ok(bytes) => {
+                                        serial_write_str("cp: copied ");
+                                        serial_write_str(src);
+                                        serial_write_str(" -> ");
+                                        serial_write_str(dst);
+                                        serial_write_str(" bytes=");
+                                        serial_write_u64(bytes as u64);
+                                        serial_write_str("\r\n");
+                                    }
+                                    Err(error) => {
+                                        serial_write_str("cp: refused: ");
+                                        match error {
+                                            RamFsError::TooLarge => {
+                                                serial_write_str("source too large for /tmp (max ");
+                                                serial_write_u64(MAX_WRITABLE_FILE_BYTES as u64);
+                                                serial_write_str(" bytes)");
+                                            }
+                                            RamFsError::AlreadyExists => serial_write_str(
+                                                "destination exists (left unchanged)",
+                                            ),
+                                            RamFsError::NotFound => serial_write_str(
+                                                "no such source or destination parent",
+                                            ),
+                                            RamFsError::NotDirectory => serial_write_str(
+                                                "source is a directory, or destination parent is not a directory",
+                                            ),
+                                            RamFsError::ReadOnly => serial_write_str(
+                                                "protected (destination only under /tmp)",
+                                            ),
+                                            RamFsError::Full => serial_write_str("file table full"),
+                                            _ => serial_write_str("invalid path"),
+                                        }
+                                        serial_write_str(" src=");
+                                        serial_write_str(src);
+                                        serial_write_str(" dst=");
+                                        serial_write_str(dst);
+                                        serial_write_str("\r\n");
+                                    }
+                                }
+                            }
+                            let _ = console.prompt();
+                        });
+                    }
+                    Ok(ConsoleEvent::WriteRequested(request)) => {
+                        // Perform + report with interrupts masked,
+                        // per the global overlay contract. The
+                        // overlay write-file (`>`) / append-file
+                        // (`>>`) operations refuse whole
+                        // (protected path, directory, missing
+                        // parent, oversized, full) and never
+                        // truncate or partially append on a
+                        // refusal; the shell's FS_WRITE
+                        // capability is checked first,
+                        // fail-closed, like the sibling
+                        // touch/rm/mkdir/rmdir/mv/cp arms.
+                        preemptive::interrupt_free(|| {
+                            use crate::ramfs::{RamFsError, with_global_writable};
+                            use crate::syscall::ProcessCaps;
+                            // SAFETY: shell-validated ASCII path.
+                            let path = unsafe { core::str::from_utf8_unchecked(request.path()) };
+                            if !crate::cap_policy::granted_caps(b"shell", ProcessCaps::SHELL)
+                                .contains(ProcessCaps::FS_WRITE)
+                            {
+                                serial_write_str(
+                                    "echo: refused: shell lacks filesystem-write capability path=",
+                                );
+                                serial_write_str(path);
+                                serial_write_str("\r\n");
+                            } else {
+                                // `>>` also reports the resulting
+                                // total size, so an append (vs a
+                                // truncating write) is provable
+                                // from the report alone.
+                                let outcome = with_global_writable(|overlay| {
+                                    if request.append() {
+                                        overlay
+                                            .append_file(request.path(), request.content())
+                                            .map(|(bytes, size)| (bytes, Some(size)))
+                                    } else {
+                                        overlay
+                                            .write_file(request.path(), request.content())
+                                            .map(|bytes| (bytes, None))
+                                    }
+                                });
+                                match outcome {
+                                    Ok((bytes, size)) => {
+                                        serial_write_str(if request.append() {
+                                            "echo: appended "
+                                        } else {
+                                            "echo: wrote "
+                                        });
+                                        serial_write_str(path);
+                                        serial_write_str(" bytes=");
+                                        serial_write_u64(bytes as u64);
+                                        if let Some(size) = size {
+                                            serial_write_str(" size=");
+                                            serial_write_u64(size as u64);
+                                        }
+                                        serial_write_str("\r\n");
+                                    }
+                                    Err(error) => {
+                                        serial_write_str("echo: refused: ");
+                                        serial_write_str(match error {
+                                            RamFsError::AlreadyExists => "is a directory",
+                                            RamFsError::NotFound => "parent directory not found",
+                                            RamFsError::NotDirectory => "parent is not a directory",
+                                            RamFsError::ReadOnly => "protected (only under /tmp)",
+                                            RamFsError::TooLarge if request.append() => {
+                                                "append would exceed /tmp file size cap"
+                                            }
+                                            RamFsError::TooLarge => "content too large for /tmp",
+                                            RamFsError::Full => "file table full",
+                                            _ => "invalid path",
+                                        });
+                                        serial_write_str(" path=");
+                                        serial_write_str(path);
+                                        serial_write_str("\r\n");
+                                    }
+                                }
+                            }
+                            let _ = console.prompt();
+                        });
+                    }
+                    Ok(ConsoleEvent::ExitRequested) => {
+                        preemptive::interrupt_free(|| {
+                            serial_write_str(
+                                "AWEOS: console exit requested; no process to exit to, reopening\r\n",
+                            );
+                            let _ = console.reset();
+                        });
+                    }
+                    Err(_) => {
+                        // Sink failure faulted the console; reset is the
+                        // only way back. SerialSink writes cannot fail
+                        // today, so this is a fail-closed guard, and the
+                        // pause keeps a persistent fault from spinning.
+                        preemptive::interrupt_free(|| {
+                            let _ = console.reset();
+                        });
+                        preemptive::sleep_ticks(100);
+                    }
+                    Ok(_) => {}
+                }
+            }
+            None => preemptive::sleep_ticks(5),
+        }
+    }
+}
+
+/// Validate a Ring 3 entry point/stack pair before `iretq`.
+///
+/// Both addresses must be canonical lower-half (user) addresses: entering
+/// Ring 3 at a kernel-half RIP/RSP would fault immediately or, worse,
+/// run user code against supervisor mappings if page tables were wrong.
+/// RSP must be non-zero and 16-byte aligned (SysV entry convention).
+/// This checks address shape only; the caller still owns the page-table
+/// contract in [`enter_userspace`].
+pub fn validate_user_entry(user_rip: u64, user_rsp: u64) -> Result<(), &'static str> {
+    use crate::memory::address::is_canonical_x86_64_48;
+    // Lower canonical half: bit 47 clear (and canonical per the helper).
+    let is_user_address =
+        |addr: u64| addr != 0 && addr & (1u64 << 47) == 0 && is_canonical_x86_64_48(addr);
+    if !is_user_address(user_rip) {
+        return Err("user RIP must be a non-zero canonical user address");
+    }
+    if !is_user_address(user_rsp) {
+        return Err("user RSP must be a non-zero canonical user address");
+    }
+    if user_rsp & 0xF != 0 {
+        return Err("user RSP must be 16-byte aligned");
+    }
+    Ok(())
+}
+
+/// Enter a user-mode bootstrap context via `iretq` to Ring 3.
+///
+/// Returns the validation error without changing privilege when
+/// [`validate_user_entry`] refuses the pair; on success it never returns.
 ///
 /// # Safety
 /// The active page tables must map user_rip and the stack containing
@@ -283,9 +877,12 @@ extern "C" fn diagnostics_service_thread() -> ! {
 /// entry and kernel stack. The current boot path deliberately does not call
 /// this helper until a per-process address-space builder exists.
 #[cfg(all(target_arch = "x86_64", target_os = "none"))]
-pub unsafe fn enter_userspace(user_rip: u64, user_rsp: u64) {
+pub unsafe fn enter_userspace(user_rip: u64, user_rsp: u64) -> &'static str {
     use crate::arch::x86_64::gdt::{USER_CODE_SELECTOR, USER_DATA_SELECTOR};
 
+    if let Err(error) = validate_user_entry(user_rip, user_rsp) {
+        return error;
+    }
     let user_cs = USER_CODE_SELECTOR as u64;
     let user_ss = USER_DATA_SELECTOR as u64;
     // IF=1, IOPL=0. Ring 3 must use syscalls/IPC for privileged operations.
@@ -341,6 +938,19 @@ mod tests {
             kernel_size: 0,
         };
         assert_eq!(kernel_entry(&info), KernelBootStatus::Ready);
+    }
+
+    #[test]
+    fn user_entry_validation_fails_closed() {
+        assert!(validate_user_entry(0x0000_0000_0040_0000, 0x0000_7fff_ffff_f000).is_ok());
+        // Null, kernel-half, and non-canonical RIP/RSP are refused.
+        assert!(validate_user_entry(0, 0x0000_7fff_ffff_f000).is_err());
+        assert!(validate_user_entry(0xffff_8000_0010_0000, 0x0000_7fff_ffff_f000).is_err());
+        assert!(validate_user_entry(0x0000_8000_0000_0000, 0x0000_7fff_ffff_f000).is_err());
+        assert!(validate_user_entry(0x40_0000, 0).is_err());
+        assert!(validate_user_entry(0x40_0000, 0xffff_8000_0010_0000).is_err());
+        // Misaligned user stack is refused.
+        assert!(validate_user_entry(0x40_0000, 0x0000_7fff_ffff_f001).is_err());
     }
 
     #[test]

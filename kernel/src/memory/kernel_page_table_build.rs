@@ -59,6 +59,10 @@ pub enum KernelPageBuildError {
     WritableExecutable,
     /// A writable mapping was planned inside the kernel text region.
     WritableTextRegion,
+    /// A mapping inside the device-MMIO region did not carry exactly the
+    /// device leaf policy (present, writable, no-execute, cache-disable;
+    /// no write-through, no global).
+    InvalidMmioFlags,
     /// The virtual start address is not inside any planned kernel region.
     OutsidePlannedRegion,
     /// The mapping would cross the half-open boundary of its planned region.
@@ -200,6 +204,25 @@ fn check_region_policy(
     // mapping inside the text region can never be part of a safe plan.
     if region == KernelRegionKind::KernelText && flags.contains(PageFlags::WRITABLE) {
         return Err(KernelPageBuildError::WritableTextRegion);
+    }
+    // Device MMIO must be uncacheable and non-executable with no
+    // translation surviving a CR3 switch: CACHE_DISABLE (PCD) set,
+    // WRITE_THROUGH (PWT) clear pins the UC- memory type under the
+    // default PAT, NO_EXECUTE keeps W^X, and GLOBAL is forbidden so a
+    // device window can never leak across address spaces (cr3_contract
+    // requires PGE/invlpg management for global entries, which this
+    // builder does not perform). PRESENT is required: a non-present
+    // device leaf would fault on first register access instead of
+    // failing here, at plan time.
+    if region == KernelRegionKind::KernelMmio
+        && (!flags.contains(PageFlags::PRESENT)
+            || !flags.contains(PageFlags::WRITABLE)
+            || !flags.contains(PageFlags::NO_EXECUTE)
+            || !flags.contains(PageFlags::CACHE_DISABLE)
+            || flags.contains(PageFlags::WRITE_THROUGH)
+            || flags.contains(PageFlags::GLOBAL))
+    {
+        return Err(KernelPageBuildError::InvalidMmioFlags);
     }
     Ok(())
 }
@@ -541,7 +564,7 @@ impl<'m, M: TableMemory> KernelPageTableBuilder<'m, M> {
 mod tests {
     use super::*;
     use crate::memory::kernel_map::{
-        KERNEL_HEAP_BASE, KERNEL_PERCPU_BASE, KERNEL_TEXT_BASE, KERNEL_TEXT_SIZE,
+        KERNEL_HEAP_BASE, KERNEL_MMIO_BASE, KERNEL_PERCPU_BASE, KERNEL_TEXT_BASE, KERNEL_TEXT_SIZE,
     };
     use crate::memory::paging::PageTable;
 
@@ -726,6 +749,63 @@ mod tests {
             validate_kernel_mapping(&mapping),
             Err(KernelPageBuildError::WritableExecutable)
         );
+    }
+
+    /// The one legal device-MMIO leaf policy.
+    const MMIO: PageFlags = PageFlags::PRESENT
+        .union(PageFlags::WRITABLE)
+        .union(PageFlags::NO_EXECUTE)
+        .union(PageFlags::CACHE_DISABLE);
+
+    #[test]
+    fn mmio_region_requires_device_leaf_policy() {
+        let good = vm(KERNEL_MMIO_BASE, 0xfe00_0000, 1, MMIO);
+        assert_eq!(validate_kernel_mapping(&good), Ok(()));
+        // Cacheable device mapping (the direct-map WNX policy) is the
+        // exact failure this region exists to prevent.
+        for flags in [
+            WNX,
+            MMIO.without(PageFlags::CACHE_DISABLE),
+            MMIO.without(PageFlags::PRESENT),
+            MMIO.without(PageFlags::WRITABLE),
+            MMIO.union(PageFlags::WRITE_THROUGH),
+            MMIO.union(PageFlags::GLOBAL),
+        ] {
+            let mapping = vm(KERNEL_MMIO_BASE, 0xfe00_0000, 1, flags);
+            assert_eq!(
+                validate_kernel_mapping(&mapping),
+                Err(KernelPageBuildError::InvalidMmioFlags),
+                "flags {flags:?} must not validate in the MMIO region"
+            );
+        }
+        // Dropping NO_EXECUTE is caught even earlier, by the generic
+        // W^X rule that precedes the region policy.
+        let executable = vm(
+            KERNEL_MMIO_BASE,
+            0xfe00_0000,
+            1,
+            MMIO.without(PageFlags::NO_EXECUTE),
+        );
+        assert_eq!(
+            validate_kernel_mapping(&executable),
+            Err(KernelPageBuildError::WritableExecutable)
+        );
+    }
+
+    #[test]
+    fn mmio_mapping_installs_and_reads_back() {
+        let mut memory = FakeMemory::new();
+        let root = memory.alloc_table().expect("root frame");
+        let mut builder = KernelPageTableBuilder::new(root, &mut memory).unwrap();
+        let mapping = vm(KERNEL_MMIO_BASE, 0xfe00_0000, 2, MMIO);
+        assert_eq!(builder.install_all(&[mapping]), Ok(()));
+        assert!(builder.user_half_is_untouched());
+        let leaf = builder.leaf_entry(KERNEL_MMIO_BASE).unwrap();
+        assert_eq!(leaf.address(), 0xfe00_0000);
+        assert!(leaf.flags().contains(PageFlags::CACHE_DISABLE));
+        assert!(leaf.flags().contains(PageFlags::NO_EXECUTE));
+        assert!(!leaf.flags().contains(PageFlags::USER));
+        assert!(!leaf.flags().contains(PageFlags::GLOBAL));
     }
 
     #[test]

@@ -1,0 +1,1033 @@
+#![no_std]
+
+//! Real virtio-blk device path (modern virtio 1.x PCI transport).
+//!
+//! Unlike the planning layers in `virtio_pci`/`pci_virtio_probe`
+//! (capability parsing, BAR/MSI-X plans over fake backends), this
+//! module touches real hardware: it scans PCI bus 0 through the
+//! 0xCF8/0xCFC config mechanism, resolves the common/notify/device
+//! config regions from the device's own vendor capabilities,
+//! identity-maps their BAR windows into the bootstrap tables
+//! (supervisor-only, cache-disabled, NX — see
+//! `memory::x86_64::map_bootstrap_mmio`), negotiates
+//! `VIRTIO_F_VERSION_1`, programs split virtqueue 0 over a static
+//! DMA page (identity-mapped kernel memory, so VA == PA), issues a
+//! real `VIRTIO_BLK_T_IN` read of sector 0, polls the used ring
+//! (no IRQ/MSI-X path yet), and reports the bytes the device
+//! actually returned on serial. On top of that read path sits
+//! the minimal block layer (`super::block_layer`): every request
+//! below is admitted through its bounded FIFO queue with
+//! capacity bounds checking, then the driver proves the write
+//! path end to end — read the last sector (scratch), write a
+//! known pattern there (`VIRTIO_BLK_T_OUT`), flush
+//! (`VIRTIO_BLK_T_FLUSH`) when the device offered
+//! `VIRTIO_BLK_F_FLUSH`, read back and verify byte-for-byte,
+//! then restore the original sector contents, flush again, and
+//! verify the restore, so the exercise is net non-destructive.
+//!
+//! Fail-closed: every stage that cannot be proven from device
+//! readback aborts with the FAILED status bit set and a serial
+//! `FAILED stage=...` line; success is printed only after the used
+//! ring, the request status byte, and the transferred length all
+//! check out. Absence of a virtio-blk device is not an error: it
+//! prints one `skipped` line and boot continues, so diskless boots
+//! (BIOS/ISO/UEFI smoke paths) are unaffected.
+//!
+//! Limits, honestly: bus 0 function 0 only, one queue, one
+//! outstanding request at a time (the block-layer queue admits
+//! more than the driver drains), polling completion, bootstrap
+//! CR3 only (the MMIO mapping is not inherited by per-process
+//! roots), one sector per request, boot-time exercise only (no
+//! filesystem, no runtime block service yet). A crash between
+//! the pattern write and the restore would leave the last
+//! sector holding the pattern.
+
+use super::pci::{ConfigSpace, Enumerator, PortConfigSpace};
+use super::virtio::{DESC_NEXT, DESC_WRITE, VirtioDescriptor};
+use super::virtio_pci::{VIRTIO_VENDOR_ID, VirtioPciCapabilityPlan};
+
+/// Transitional virtio-blk device id (modern caps still advertised).
+pub const VIRTIO_BLK_TRANSITIONAL_ID: u16 = 0x1001;
+/// Modern-only virtio-blk device id (0x1040 + virtio device type 2).
+pub const VIRTIO_BLK_MODERN_ID: u16 = 0x1042;
+
+/// Descriptors in our static split queue (queue_size is clamped to
+/// this; the device-reported size is a power of two).
+pub const QUEUE_DESCRIPTORS: u16 = 16;
+pub const SECTOR_BYTES: usize = 512;
+
+// virtio_pci_common_cfg field offsets (virtio spec 4.1.4.3).
+const COMMON_DEVICE_FEATURE_SELECT: u64 = 0;
+const COMMON_DEVICE_FEATURE: u64 = 4;
+const COMMON_DRIVER_FEATURE_SELECT: u64 = 8;
+const COMMON_DRIVER_FEATURE: u64 = 12;
+const COMMON_NUM_QUEUES: u64 = 18;
+const COMMON_DEVICE_STATUS: u64 = 20;
+const COMMON_QUEUE_SELECT: u64 = 22;
+const COMMON_QUEUE_SIZE: u64 = 24;
+const COMMON_QUEUE_MSIX_VECTOR: u64 = 26;
+const COMMON_QUEUE_ENABLE: u64 = 28;
+const COMMON_QUEUE_NOTIFY_OFF: u64 = 30;
+const COMMON_QUEUE_DESC: u64 = 32;
+const COMMON_QUEUE_DRIVER: u64 = 40;
+const COMMON_QUEUE_DEVICE: u64 = 48;
+
+// Device status bits (virtio spec 2.1).
+const STATUS_ACKNOWLEDGE: u8 = 1;
+const STATUS_DRIVER: u8 = 2;
+const STATUS_DRIVER_OK: u8 = 4;
+const STATUS_FEATURES_OK: u8 = 8;
+const STATUS_FAILED: u8 = 0x80;
+
+/// VIRTIO_F_VERSION_1 is feature bit 32 (high feature word bit 0).
+const FEATURE_VERSION_1_HI: u32 = 1;
+/// VIRTIO_BLK_T_IN (read).
+const BLK_T_IN: u32 = 0;
+/// VIRTIO_BLK_T_OUT (write).
+const BLK_T_OUT: u32 = 1;
+/// VIRTIO_BLK_T_FLUSH.
+const BLK_T_FLUSH: u32 = 4;
+/// VIRTIO_BLK_F_RO is feature bit 5 (low feature word).
+const FEATURE_RO_LO: u32 = 1 << 5;
+/// VIRTIO_BLK_F_FLUSH is feature bit 9 (low feature word).
+const FEATURE_FLUSH_LO: u32 = 1 << 9;
+/// Bounded polling: generous for TCG, finite so a wedged device
+/// fails closed instead of hanging boot forever.
+const POLL_LIMIT: u32 = 20_000_000;
+
+/// Resolve the base address of memory BAR `index` from the raw BAR
+/// registers. Returns `None` for an I/O BAR, a reserved type, an
+/// unassigned (zero) BAR, or a 64-bit BAR whose upper half is the
+/// last register. Pure: host-tested.
+pub const fn memory_bar_base(bars: &[u32; 6], index: u8) -> Option<u64> {
+    if index >= 6 {
+        return None;
+    }
+    let bar = bars[index as usize];
+    if bar & 0x1 != 0 {
+        return None; // I/O BAR: virtio config regions are MMIO.
+    }
+    let base_low = (bar & !0xf) as u64;
+    match (bar >> 1) & 0x3 {
+        0 => {
+            if base_low == 0 {
+                None
+            } else {
+                Some(base_low)
+            }
+        }
+        2 => {
+            if index >= 5 {
+                return None;
+            }
+            let base = base_low | ((bars[index as usize + 1] as u64) << 32);
+            if base == 0 { None } else { Some(base) }
+        }
+        _ => None,
+    }
+}
+
+/// Queue size to program: the device-reported size clamped to our
+/// static ring, never below the 3 descriptors one blk request
+/// needs. `None` if the device reports no usable queue.
+pub const fn choose_queue_size(device_size: u16) -> Option<u16> {
+    if device_size < 3 || !device_size.is_power_of_two() {
+        return None;
+    }
+    Some(if device_size > QUEUE_DESCRIPTORS {
+        QUEUE_DESCRIPTORS
+    } else {
+        device_size
+    })
+}
+
+/// Low driver-feature word to negotiate: `VIRTIO_BLK_F_FLUSH`
+/// when the device offers it, nothing else. In particular the
+/// read-only bit is a device statement, never driver-selected.
+/// Pure: host-tested.
+pub const fn driver_features_lo(device_features_lo: u32) -> u32 {
+    device_features_lo & FEATURE_FLUSH_LO
+}
+
+/// `used_len` a correct completion must report: the device
+/// writes the data sector plus the status byte on a read, and
+/// only the status byte on a write or flush. Pure: host-tested.
+pub const fn expected_used_len(op: super::block_layer::BlockOp) -> u32 {
+    match op {
+        super::block_layer::BlockOp::Read => SECTOR_BYTES as u32 + 1,
+        super::block_layer::BlockOp::Write | super::block_layer::BlockOp::Flush => 1,
+    }
+}
+
+/// Encode the 16-byte virtio_blk_outhdr for request type `ty`
+/// at `sector` (sector ignored by the device for flush).
+pub const fn blk_header(ty: u32, sector: u64) -> [u8; 16] {
+    let mut header = [0u8; 16];
+    let ty = ty.to_le_bytes();
+    let sec = sector.to_le_bytes();
+    let mut i = 0;
+    while i < 4 {
+        header[i] = ty[i];
+        i += 1;
+    }
+    // header[4..8] = ioprio = 0
+    let mut i = 0;
+    while i < 8 {
+        header[8 + i] = sec[i];
+        i += 1;
+    }
+    header
+}
+
+/// Encode the 16-byte virtio_blk_outhdr for a read of `sector`.
+pub const fn blk_read_header(sector: u64) -> [u8; 16] {
+    blk_header(BLK_T_IN, sector)
+}
+
+/// Byte-sum checksum reported on serial so the smoke script can
+/// pin the exact sector content the device returned.
+pub fn sector_checksum(data: &[u8]) -> u64 {
+    data.iter().map(|&b| b as u64).sum()
+}
+
+#[cfg(all(target_arch = "x86_64", target_os = "none"))]
+mod hw {
+    use super::*;
+    use crate::arch::x86_64::{serial_write_str, serial_write_u64};
+    use crate::drivers::block_layer::{BlockLayer, BlockOp, write_test_pattern};
+    use crate::memory::x86_64::{MmioMapError, map_bootstrap_mmio};
+    use core::sync::atomic::{Ordering, fence};
+
+    /// Static DMA page: descriptor table, avail ring, used ring,
+    /// request header, sector buffer, status byte. Identity-mapped
+    /// kernel BSS below 1 GiB, so every VA here is its PA — the
+    /// addresses programmed into the device. One page, page-aligned
+    /// so the descriptor table meets its 16-byte alignment with
+    /// room to spare.
+    #[repr(C, align(4096))]
+    struct DmaPage {
+        desc: [VirtioDescriptor; QUEUE_DESCRIPTORS as usize],
+        avail_flags: u16,
+        avail_idx: u16,
+        avail_ring: [u16; QUEUE_DESCRIPTORS as usize],
+        avail_used_event: u16,
+        // 66, not 64: the used ring must be 4-byte aligned
+        // (virtio spec); at offset 358 QEMU writes the used
+        // element 2 bytes before where this struct reads it
+        // (observed used_id=0x02010000, 2026-12-17).
+        _pad0: [u8; 66],
+        used_flags: u16,
+        used_idx: u16,
+        used_ring: [(u32, u32); QUEUE_DESCRIPTORS as usize],
+        used_avail_event: u16,
+        _pad1: [u8; 64],
+        header: [u8; 16],
+        data: [u8; SECTOR_BYTES],
+        status: u8,
+    }
+
+    // Split-ring alignment contract (virtio spec 2.6): desc 16,
+    // avail 2, used 4. Compile-time, so a layout edit cannot
+    // silently reintroduce a misaligned ring.
+    const _: () = assert!(core::mem::offset_of!(DmaPage, desc) % 16 == 0);
+    const _: () = assert!(core::mem::offset_of!(DmaPage, avail_flags) % 2 == 0);
+    const _: () = assert!(core::mem::offset_of!(DmaPage, used_flags) % 4 == 0);
+
+    static mut DMA: DmaPage = DmaPage {
+        desc: [VirtioDescriptor {
+            addr: 0,
+            len: 0,
+            flags: 0,
+            next: 0,
+        }; QUEUE_DESCRIPTORS as usize],
+        avail_flags: 0,
+        avail_idx: 0,
+        avail_ring: [0; QUEUE_DESCRIPTORS as usize],
+        avail_used_event: 0,
+        _pad0: [0; 66],
+        used_flags: 0,
+        used_idx: 0,
+        used_ring: [(0, 0); QUEUE_DESCRIPTORS as usize],
+        used_avail_event: 0,
+        _pad1: [0; 64],
+        header: [0; 16],
+        data: [0; SECTOR_BYTES],
+        status: 0xff,
+    };
+
+    fn write_hex(value: u64) {
+        serial_write_str("0x");
+        let mut shift = 60i32;
+        let mut started = false;
+        while shift >= 0 {
+            let digit = ((value >> shift) & 0xf) as u8;
+            if digit != 0 || started || shift == 0 {
+                started = true;
+                let c = if digit < 10 {
+                    b'0' + digit
+                } else {
+                    b'a' + digit - 10
+                };
+                crate::arch::x86_64::serial_write_byte(c);
+            }
+            shift -= 4;
+        }
+    }
+
+    unsafe fn mmio_read8(addr: u64) -> u8 {
+        unsafe { core::ptr::read_volatile(addr as *const u8) }
+    }
+    unsafe fn mmio_read16(addr: u64) -> u16 {
+        unsafe { core::ptr::read_volatile(addr as *const u16) }
+    }
+    unsafe fn mmio_read32(addr: u64) -> u32 {
+        unsafe { core::ptr::read_volatile(addr as *const u32) }
+    }
+    unsafe fn mmio_write8(addr: u64, value: u8) {
+        unsafe { core::ptr::write_volatile(addr as *mut u8, value) }
+    }
+    unsafe fn mmio_write16(addr: u64, value: u16) {
+        unsafe { core::ptr::write_volatile(addr as *mut u16, value) }
+    }
+    unsafe fn mmio_write32(addr: u64, value: u32) {
+        unsafe { core::ptr::write_volatile(addr as *mut u32, value) }
+    }
+    unsafe fn mmio_write64(addr: u64, value: u64) {
+        // Two 32-bit writes: the common-cfg queue address fields are
+        // defined as pairs of 32-bit registers on the PCI transport.
+        unsafe {
+            mmio_write32(addr, value as u32);
+            mmio_write32(addr + 4, (value >> 32) as u32);
+        }
+    }
+
+    fn fail(common: u64, stage: &str) {
+        if common != 0 {
+            unsafe { mmio_write8(common + COMMON_DEVICE_STATUS, STATUS_FAILED) };
+        }
+        serial_write_str("AWEOS: [virtio-blk] FAILED stage=");
+        serial_write_str(stage);
+        serial_write_str(" (fail-closed, boot continues)\r\n");
+    }
+
+    /// Copy the DMA data sector out byte-wise volatile: DMA-written
+    /// memory must not be read through a plain reference.
+    #[inline(never)]
+    unsafe fn copy_out_data(dma: *mut DmaPage) -> [u8; SECTOR_BYTES] {
+        let mut data = [0u8; SECTOR_BYTES];
+        for (index, byte) in data.iter_mut().enumerate() {
+            *byte = unsafe {
+                core::ptr::read_volatile((core::ptr::addr_of!((*dma).data) as *const u8).add(index))
+            };
+        }
+        data
+    }
+
+    #[inline(never)]
+    unsafe fn copy_in_data(dma: *mut DmaPage, data: &[u8; SECTOR_BYTES]) {
+        for (index, &byte) in data.iter().enumerate() {
+            unsafe {
+                core::ptr::write_volatile(
+                    (core::ptr::addr_of_mut!((*dma).data) as *mut u8).add(index),
+                    byte,
+                );
+            }
+        }
+    }
+
+    /// Admit one request through the block layer, run it on queue 0
+    /// (header -> [data] -> status byte; data device-writable only
+    /// on read, absent on flush), poll for its used-ring completion,
+    /// and verify used_id/used_len/status_byte exactly. Returns the
+    /// verified `used_len`, or the fail-closed stage name.
+    #[allow(clippy::too_many_arguments)]
+    #[inline(never)]
+    unsafe fn run_request(
+        layer: &mut BlockLayer,
+        dma: *mut DmaPage,
+        notify_addr: u64,
+        queue_size: u16,
+        avail_idx: &mut u16,
+        op: BlockOp,
+        sector: u64,
+    ) -> Result<u32, &'static str> {
+        let len_sectors = if op == BlockOp::Flush { 0 } else { 1 };
+        if layer.submit(op, sector, len_sectors).is_err() {
+            return Err("block-submit");
+        }
+        let Some(request) = layer.dequeue() else {
+            layer.complete(false);
+            return Err("block-dequeue");
+        };
+        if request.op != op || (op != BlockOp::Flush && request.sector != sector) {
+            layer.complete(false);
+            return Err("block-dequeue-mismatch");
+        }
+        let ty = match op {
+            BlockOp::Read => BLK_T_IN,
+            BlockOp::Write => BLK_T_OUT,
+            BlockOp::Flush => BLK_T_FLUSH,
+        };
+        unsafe {
+            (*dma).header = blk_header(ty, sector);
+            (*dma).status = 0xff;
+            (*dma).desc[0] = VirtioDescriptor {
+                addr: core::ptr::addr_of!((*dma).header) as u64,
+                len: 16,
+                flags: DESC_NEXT,
+                next: 1,
+            };
+            if op == BlockOp::Flush {
+                (*dma).desc[1] = VirtioDescriptor {
+                    addr: core::ptr::addr_of!((*dma).status) as u64,
+                    len: 1,
+                    flags: DESC_WRITE,
+                    next: 0,
+                };
+            } else {
+                (*dma).desc[1] = VirtioDescriptor {
+                    addr: core::ptr::addr_of!((*dma).data) as u64,
+                    len: SECTOR_BYTES as u32,
+                    flags: DESC_NEXT | if op == BlockOp::Read { DESC_WRITE } else { 0 },
+                    next: 2,
+                };
+                (*dma).desc[2] = VirtioDescriptor {
+                    addr: core::ptr::addr_of!((*dma).status) as u64,
+                    len: 1,
+                    flags: DESC_WRITE,
+                    next: 0,
+                };
+            }
+            fence(Ordering::SeqCst);
+            (*dma).avail_ring[(*avail_idx % queue_size) as usize] = 0;
+            fence(Ordering::SeqCst);
+            let expected_used = avail_idx.wrapping_add(1);
+            core::ptr::write_volatile(core::ptr::addr_of_mut!((*dma).avail_idx), expected_used);
+            *avail_idx = expected_used;
+            fence(Ordering::SeqCst);
+            mmio_write16(notify_addr, 0);
+
+            let mut spins = 0u32;
+            loop {
+                let used_idx = core::ptr::read_volatile(core::ptr::addr_of!((*dma).used_idx));
+                if used_idx == expected_used {
+                    break;
+                }
+                spins += 1;
+                if spins > POLL_LIMIT {
+                    layer.complete(false);
+                    return Err("completion-timeout");
+                }
+                core::hint::spin_loop();
+            }
+            fence(Ordering::SeqCst);
+            let slot = (expected_used.wrapping_sub(1) % queue_size) as usize;
+            let used_id = core::ptr::read_volatile(core::ptr::addr_of!((*dma).used_ring[slot].0));
+            let used_len = core::ptr::read_volatile(core::ptr::addr_of!((*dma).used_ring[slot].1));
+            let status_byte = core::ptr::read_volatile(core::ptr::addr_of!((*dma).status));
+            if used_id != 0 || used_len != expected_used_len(op) || status_byte != 0 {
+                serial_write_str("AWEOS: [virtio-blk] bad completion op=");
+                serial_write_str(op.name());
+                serial_write_str(" used_id=");
+                serial_write_u64(used_id as u64);
+                serial_write_str(" used_len=");
+                serial_write_u64(used_len as u64);
+                serial_write_str(" status_byte=");
+                serial_write_u64(status_byte as u64);
+                serial_write_str("\r\n");
+                layer.complete(false);
+                return Err("completion-verify");
+            }
+            layer.complete(true);
+            Ok(used_len)
+        }
+    }
+
+
+    /// Block-layer exercise after DRIVER_OK: sector-0 read, then
+    /// (unless read-only) pattern write + flush + read-back +
+    /// restore on the last sector. Out-of-line so the probe's
+    /// capability-parse code and this sequence do not inflate one
+    /// giant function (BIOS staging window is size-tight).
+    /// Returns the fail-closed stage name on error.
+    #[inline(never)]
+    #[allow(clippy::too_many_arguments)]
+    unsafe fn exercise_block_layer(
+        dma: *mut DmaPage,
+        notify_addr: u64,
+        queue_size: u16,
+        capacity: u64,
+        read_only: bool,
+        flush_supported: bool,
+    ) -> Result<(), &'static str> {
+        let Ok(mut layer) = BlockLayer::new(capacity, read_only, flush_supported) else {
+            return Err("block-layer-init");
+        };
+        let mut avail_idx: u16 = 0;
+        serial_write_str("AWEOS: [block] layer capacity_sectors=");
+        serial_write_u64(layer.capacity_sectors());
+        serial_write_str(" queue_depth=");
+        serial_write_u64(crate::drivers::block_layer::BLOCK_QUEUE_DEPTH as u64);
+        serial_write_str(" read_only=");
+        serial_write_u64(layer.read_only() as u64);
+        serial_write_str(" flush_supported=");
+        serial_write_u64(layer.flush_supported() as u64);
+        serial_write_str("\r\n");
+        // Fail-closed evidence: a read at sector == capacity must
+        // be refused by the layer, device untouched.
+        match layer.submit(BlockOp::Read, capacity, 1) {
+            Err(error) => {
+                serial_write_str("AWEOS: [block] refused op=read sector=");
+                serial_write_u64(capacity);
+                serial_write_str(" len=1 reason=");
+                serial_write_str(error.name());
+                serial_write_str(" (fail-closed, device untouched)\r\n");
+            }
+            Ok(_) => return Err("block-bounds-not-refused"),
+        }
+
+        // Sector 0 read (the original bring-up proof).
+        let used_len = match run_request(
+            &mut layer,
+            dma,
+            notify_addr,
+            queue_size,
+            &mut avail_idx,
+            BlockOp::Read,
+            0,
+        ) {
+            Ok(used_len) => used_len,
+            Err(stage) => return Err(stage),
+        };
+        let data = copy_out_data(dma);
+        serial_write_str("AWEOS: [virtio-blk] read sector=0 used_id=0 used_len=");
+        serial_write_u64(used_len as u64);
+        serial_write_str(" status_byte=0 checksum=");
+        serial_write_u64(sector_checksum(&data));
+        serial_write_str("\r\nAWEOS: [virtio-blk] sector0[0..32]=\"");
+        for &byte in data[..32].iter() {
+            crate::arch::x86_64::serial_write_byte(if (0x20..0x7f).contains(&byte) {
+                byte
+            } else {
+                b'.'
+            });
+        }
+        serial_write_str("\"\r\n");
+        serial_write_str("AWEOS: [virtio-blk] PASS real device read verified\r\n");
+
+        if read_only {
+            serial_write_str(
+                "AWEOS: [virtio-blk] write skipped: device is read-only (honest, no write claimed)\r\n",
+            );
+            return Ok(());
+        }
+        if capacity < 2 {
+            return Err("capacity-too-small-for-scratch");
+        }
+        // Write proof on the last sector, restoring the original
+        // contents afterwards so the exercise is net
+        // non-destructive.
+        let scratch = capacity - 1;
+        if let Err(stage) = run_request(
+            &mut layer,
+            dma,
+            notify_addr,
+            queue_size,
+            &mut avail_idx,
+            BlockOp::Read,
+            scratch,
+        ) {
+            return Err(stage);
+        }
+        let original = copy_out_data(dma);
+        serial_write_str("AWEOS: [virtio-blk] scratch sector=");
+        serial_write_u64(scratch);
+        serial_write_str(" original_checksum=");
+        serial_write_u64(sector_checksum(&original));
+        serial_write_str("\r\n");
+
+        let pattern = write_test_pattern();
+        copy_in_data(dma, &pattern);
+        let used_len = match run_request(
+            &mut layer,
+            dma,
+            notify_addr,
+            queue_size,
+            &mut avail_idx,
+            BlockOp::Write,
+            scratch,
+        ) {
+            Ok(used_len) => used_len,
+            Err(stage) => return Err(stage),
+        };
+        serial_write_str("AWEOS: [virtio-blk] write sector=");
+        serial_write_u64(scratch);
+        serial_write_str(" used_len=");
+        serial_write_u64(used_len as u64);
+        serial_write_str(" status_byte=0 checksum=");
+        serial_write_u64(sector_checksum(&pattern));
+        serial_write_str("\r\n");
+
+        // Flush after write when negotiated; honest skip otherwise.
+        if layer.flush_supported() {
+            if let Err(stage) = run_request(
+                &mut layer,
+                dma,
+                notify_addr,
+                queue_size,
+                &mut avail_idx,
+                BlockOp::Flush,
+                0,
+            ) {
+                return Err(stage);
+            }
+            serial_write_str("AWEOS: [virtio-blk] flush status_byte=0\r\n");
+        } else {
+            serial_write_str(
+                "AWEOS: [virtio-blk] flush skipped: device did not offer VIRTIO_BLK_F_FLUSH\r\n",
+            );
+        }
+
+        // Zero the buffer first so the read-back must refill it.
+        copy_in_data(dma, &[0u8; SECTOR_BYTES]);
+        if let Err(stage) = run_request(
+            &mut layer,
+            dma,
+            notify_addr,
+            queue_size,
+            &mut avail_idx,
+            BlockOp::Read,
+            scratch,
+        ) {
+            return Err(stage);
+        }
+        let readback = copy_out_data(dma);
+        let readback_match = readback == pattern;
+        serial_write_str("AWEOS: [virtio-blk] readback sector=");
+        serial_write_u64(scratch);
+        serial_write_str(" checksum=");
+        serial_write_u64(sector_checksum(&readback));
+        serial_write_str(" match=");
+        serial_write_u64(readback_match as u64);
+        serial_write_str("\r\n");
+
+        // Restore the original sector even if read-back mismatched.
+        copy_in_data(dma, &original);
+        if let Err(stage) = run_request(
+            &mut layer,
+            dma,
+            notify_addr,
+            queue_size,
+            &mut avail_idx,
+            BlockOp::Write,
+            scratch,
+        ) {
+            return Err(stage);
+        }
+        if layer.flush_supported() {
+            if let Err(stage) = run_request(
+                &mut layer,
+                dma,
+                notify_addr,
+                queue_size,
+                &mut avail_idx,
+                BlockOp::Flush,
+                0,
+            ) {
+                return Err(stage);
+            }
+            serial_write_str("AWEOS: [virtio-blk] flush status_byte=0\r\n");
+        }
+        copy_in_data(dma, &[0u8; SECTOR_BYTES]);
+        if let Err(stage) = run_request(
+            &mut layer,
+            dma,
+            notify_addr,
+            queue_size,
+            &mut avail_idx,
+            BlockOp::Read,
+            scratch,
+        ) {
+            return Err(stage);
+        }
+        let restored = copy_out_data(dma);
+        let restore_match = restored == original;
+        serial_write_str("AWEOS: [virtio-blk] restore sector=");
+        serial_write_u64(scratch);
+        serial_write_str(" checksum=");
+        serial_write_u64(sector_checksum(&restored));
+        serial_write_str(" match=");
+        serial_write_u64(restore_match as u64);
+        serial_write_str("\r\n");
+
+        serial_write_str("AWEOS: [block] stats submitted=");
+        serial_write_u64(layer.submitted());
+        serial_write_str(" completed=");
+        serial_write_u64(layer.completed());
+        serial_write_str(" failed=");
+        serial_write_u64(layer.failed());
+        serial_write_str(" refused=");
+        serial_write_u64(layer.refused());
+        serial_write_str(" queued=");
+        serial_write_u64(layer.queued() as u64);
+        serial_write_str("\r\n");
+        if !readback_match {
+            return Err("readback-verify");
+        }
+        if !restore_match {
+            return Err("restore-verify");
+        }
+        serial_write_str(
+            "AWEOS: [virtio-blk] PASS real device read+write+readback+restore verified\r\n",
+        );
+        Ok(())
+    }
+
+
+    #[inline(never)]
+    fn parse_capability_plan(
+        snapshot: &[u8; 256],
+    ) -> Result<VirtioPciCapabilityPlan, crate::drivers::virtio_pci::PciError> {
+        VirtioPciCapabilityPlan::parse(snapshot)
+    }
+
+    /// Boot-time probe; see module docs. Runs on the bootstrap CR3
+    /// before the scheduler starts, interrupts still masked.
+    pub fn probe_block_device() {
+        let mut enumerator = Enumerator::new(PortConfigSpace);
+        let mut found = None;
+        for device in 0..32u8 {
+            if let Ok(Some(function)) = enumerator.probe_function(0, device, 0)
+                && function.vendor_id == VIRTIO_VENDOR_ID
+                && (function.device_id == VIRTIO_BLK_TRANSITIONAL_ID
+                    || function.device_id == VIRTIO_BLK_MODERN_ID)
+            {
+                found = Some(function);
+                break;
+            }
+        }
+        let Some(function) = found else {
+            serial_write_str("AWEOS: [virtio-blk] no virtio-blk PCI device present; skipped\r\n");
+            return;
+        };
+
+        // Full 256-byte config snapshot for the capability parser.
+        let mut config = PortConfigSpace;
+        let mut snapshot = [0u8; 256];
+        for dword in 0..64u8 {
+            match config.read32(0, function.device, 0, dword * 4) {
+                Ok(value) => {
+                    snapshot[dword as usize * 4..dword as usize * 4 + 4]
+                        .copy_from_slice(&value.to_le_bytes());
+                }
+                Err(_) => return fail(0, "config-read"),
+            }
+        }
+        let plan = match parse_capability_plan(&snapshot) {
+            Ok(plan) => plan,
+            Err(_) => {
+                // Evidence for the rejection: the raw capability
+                // chain exactly as the device presented it.
+                serial_write_str("AWEOS: [virtio-blk] cap chain:");
+                let mut pointer = snapshot[0x34];
+                let mut hops = 0;
+                while pointer != 0 && hops < 16 {
+                    let at = pointer as usize;
+                    serial_write_str(" @");
+                    write_hex(pointer as u64);
+                    serial_write_str(" id=");
+                    write_hex(snapshot[at] as u64);
+                    serial_write_str(" len=");
+                    write_hex(snapshot[at + 2] as u64);
+                    serial_write_str(" type=");
+                    write_hex(snapshot[at + 3] as u64);
+                    if snapshot[at] == 0x9 {
+                        serial_write_str(" bar=");
+                        write_hex(snapshot[at + 4] as u64);
+                        serial_write_str(" off=");
+                        write_hex(u32::from_le_bytes([
+                            snapshot[at + 8],
+                            snapshot[at + 9],
+                            snapshot[at + 10],
+                            snapshot[at + 11],
+                        ]) as u64);
+                        serial_write_str(" rlen=");
+                        write_hex(u32::from_le_bytes([
+                            snapshot[at + 12],
+                            snapshot[at + 13],
+                            snapshot[at + 14],
+                            snapshot[at + 15],
+                        ]) as u64);
+                    }
+                    pointer = snapshot[at + 1];
+                    hops += 1;
+                }
+                serial_write_str("\r\n");
+                return fail(0, "capability-parse");
+            }
+        };
+        let regions = plan.regions();
+        let Some(device_region) = regions.device else {
+            return fail(0, "no-device-cfg-region");
+        };
+        let region_addr = |bar: u8, offset: u32| -> Option<u64> {
+            memory_bar_base(&function.bars, bar).map(|base| base + offset as u64)
+        };
+        let (Some(common), Some(notify_base), Some(device_cfg)) = (
+            region_addr(regions.common.bar, regions.common.offset),
+            memory_bar_base(&function.bars, regions.notify.region.bar),
+            region_addr(device_region.bar, device_region.offset),
+        ) else {
+            return fail(0, "bar-resolve");
+        };
+
+        serial_write_str("AWEOS: [virtio-blk] found bus=0 device=");
+        serial_write_u64(function.device as u64);
+        serial_write_str(" function=0 id=");
+        write_hex(function.device_id as u64);
+        serial_write_str(" common=");
+        write_hex(common);
+        serial_write_str(" notify_bar=");
+        write_hex(notify_base);
+        serial_write_str(" device_cfg=");
+        write_hex(device_cfg);
+        serial_write_str("\r\n");
+
+        // Enable memory-space decode + bus mastering (DMA), verify
+        // by readback; without bus mastering the device cannot
+        // write the used ring or the sector buffer.
+        let command = match config.read32(0, function.device, 0, 0x04) {
+            Ok(value) => value,
+            Err(_) => return fail(0, "command-read"),
+        };
+        let wanted = command | (1 << 1) | (1 << 2);
+        if config.write32(0, function.device, 0, 0x04, wanted).is_err() {
+            return fail(0, "command-write");
+        }
+        match config.read32(0, function.device, 0, 0x04) {
+            Ok(value) if value & 0x6 == 0x6 => {}
+            _ => return fail(0, "command-readback"),
+        }
+
+        // Map every config window we will touch (start and end-1,
+        // in case a region straddles a 2 MiB leaf boundary).
+        for (addr, length) in [
+            (common, regions.common.length),
+            (
+                notify_base + regions.notify.region.offset as u64,
+                regions.notify.region.length,
+            ),
+            (device_cfg, device_region.length),
+        ] {
+            let end = addr + length.saturating_sub(1) as u64;
+            for window in [addr, end] {
+                // SAFETY: assigned PCI BAR windows of the probed
+                // device, bootstrap CR3, interrupts masked, single
+                // boot CPU.
+                if let Err(error) = unsafe { map_bootstrap_mmio(window) } {
+                    serial_write_str("AWEOS: [virtio-blk] mmio-map refused addr=");
+                    write_hex(window);
+                    serial_write_str(" reason=");
+                    serial_write_str(match error {
+                        MmioMapError::InvalidAddress => "invalid-address",
+                        MmioMapError::SlotOccupied => "slot-occupied",
+                        MmioMapError::BootstrapTablesNotActive => "bootstrap-not-active",
+                        MmioMapError::NxNotEnabled => "nx-not-enabled",
+                    });
+                    serial_write_str("\r\n");
+                    return fail(0, "mmio-map");
+                }
+            }
+        }
+
+        unsafe {
+            // Reset, then ACKNOWLEDGE | DRIVER.
+            mmio_write8(common + COMMON_DEVICE_STATUS, 0);
+            let mut spins = 0u32;
+            while mmio_read8(common + COMMON_DEVICE_STATUS) != 0 {
+                spins += 1;
+                if spins > POLL_LIMIT {
+                    return fail(common, "reset-timeout");
+                }
+                core::hint::spin_loop();
+            }
+            mmio_write8(
+                common + COMMON_DEVICE_STATUS,
+                STATUS_ACKNOWLEDGE | STATUS_DRIVER,
+            );
+
+            // Feature negotiation: VERSION_1 plus FLUSH when the
+            // device offers it. Anything else (discard, write-zeroes,
+            // ...) stays off, so the request format is the plain spec
+            // baseline; RO is a device statement we only read.
+            mmio_write32(common + COMMON_DEVICE_FEATURE_SELECT, 0);
+            let device_features_lo = mmio_read32(common + COMMON_DEVICE_FEATURE);
+            mmio_write32(common + COMMON_DEVICE_FEATURE_SELECT, 1);
+            let device_features_hi = mmio_read32(common + COMMON_DEVICE_FEATURE);
+            serial_write_str("AWEOS: [virtio-blk] device_features lo=");
+            write_hex(device_features_lo as u64);
+            serial_write_str(" hi=");
+            write_hex(device_features_hi as u64);
+            serial_write_str(" status_before=");
+            write_hex(mmio_read8(common + COMMON_DEVICE_STATUS) as u64);
+            serial_write_str("\r\n");
+            if device_features_hi & FEATURE_VERSION_1_HI == 0 {
+                return fail(common, "no-version-1-feature");
+            }
+            let read_only = device_features_lo & FEATURE_RO_LO != 0;
+            let flush_supported = device_features_lo & FEATURE_FLUSH_LO != 0;
+            mmio_write32(common + COMMON_DRIVER_FEATURE_SELECT, 0);
+            mmio_write32(
+                common + COMMON_DRIVER_FEATURE,
+                driver_features_lo(device_features_lo),
+            );
+            mmio_write32(common + COMMON_DRIVER_FEATURE_SELECT, 1);
+            mmio_write32(common + COMMON_DRIVER_FEATURE, FEATURE_VERSION_1_HI);
+            let status = mmio_read8(common + COMMON_DEVICE_STATUS) | STATUS_FEATURES_OK;
+            mmio_write8(common + COMMON_DEVICE_STATUS, status);
+            let status_after = mmio_read8(common + COMMON_DEVICE_STATUS);
+            if status_after & STATUS_FEATURES_OK == 0 {
+                serial_write_str("AWEOS: [virtio-blk] status_after_features_ok=");
+                write_hex(status_after as u64);
+                serial_write_str("\r\n");
+                return fail(common, "features-rejected");
+            }
+            serial_write_str("AWEOS: [virtio-blk] negotiated VERSION_1 device_features_hi=");
+            write_hex(device_features_hi as u64);
+            serial_write_str(" num_queues=");
+            serial_write_u64(mmio_read16(common + COMMON_NUM_QUEUES) as u64);
+            serial_write_str(" read_only=");
+            serial_write_u64(read_only as u64);
+            serial_write_str(" flush_supported=");
+            serial_write_u64(flush_supported as u64);
+            serial_write_str("\r\n");
+
+            // Capacity from the device config region (u64 sectors).
+            let capacity =
+                (mmio_read32(device_cfg) as u64) | ((mmio_read32(device_cfg + 4) as u64) << 32);
+            if capacity == 0 {
+                return fail(common, "zero-capacity");
+            }
+
+            // Program queue 0 over the static DMA page.
+            let dma = core::ptr::addr_of_mut!(DMA);
+            (*dma).avail_flags = 0;
+            (*dma).avail_idx = 0;
+            (*dma).used_flags = 0;
+            (*dma).used_idx = 0;
+            (*dma).status = 0xff;
+            for byte in (*dma).data.iter_mut() {
+                *byte = 0;
+            }
+            mmio_write16(common + COMMON_QUEUE_SELECT, 0);
+            let device_queue_size = mmio_read16(common + COMMON_QUEUE_SIZE);
+            let Some(queue_size) = choose_queue_size(device_queue_size) else {
+                return fail(common, "queue-size");
+            };
+            mmio_write16(common + COMMON_QUEUE_SIZE, queue_size);
+            // No MSI-X vector: completion is polled.
+            mmio_write16(common + COMMON_QUEUE_MSIX_VECTOR, 0xffff);
+            let desc_addr = core::ptr::addr_of!((*dma).desc) as u64;
+            let avail_addr = core::ptr::addr_of!((*dma).avail_flags) as u64;
+            let used_addr = core::ptr::addr_of!((*dma).used_flags) as u64;
+            mmio_write64(common + COMMON_QUEUE_DESC, desc_addr);
+            mmio_write64(common + COMMON_QUEUE_DRIVER, avail_addr);
+            mmio_write64(common + COMMON_QUEUE_DEVICE, used_addr);
+            mmio_write16(common + COMMON_QUEUE_ENABLE, 1);
+            if mmio_read16(common + COMMON_QUEUE_ENABLE) != 1 {
+                return fail(common, "queue-enable");
+            }
+            let queue_notify_off = mmio_read16(common + COMMON_QUEUE_NOTIFY_OFF);
+            let Ok(notify_offset) = plan.notify_write_offset(queue_notify_off) else {
+                return fail(common, "notify-offset");
+            };
+            let notify_addr = notify_base + notify_offset as u64;
+            serial_write_str("AWEOS: [virtio-blk] capacity_sectors=");
+            serial_write_u64(capacity);
+            serial_write_str(" queue_size=");
+            serial_write_u64(queue_size as u64);
+            serial_write_str(" (device ");
+            serial_write_u64(device_queue_size as u64);
+            serial_write_str(") notify=");
+            write_hex(notify_addr);
+            serial_write_str("\r\n");
+
+            // DRIVER_OK, then every request goes through the block
+            // layer: bounded queue, capacity bounds, read-only and
+            // flush-support admission before hardware is touched.
+            let status = mmio_read8(common + COMMON_DEVICE_STATUS) | STATUS_DRIVER_OK;
+            mmio_write8(common + COMMON_DEVICE_STATUS, status);
+            if let Err(stage) = exercise_block_layer(
+                dma,
+                notify_addr,
+                queue_size,
+                capacity,
+                read_only,
+                flush_supported,
+            ) {
+                return fail(common, stage);
+            }
+        }
+    }
+}
+
+#[cfg(all(target_arch = "x86_64", target_os = "none"))]
+pub use hw::probe_block_device;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn memory_bar_base_decodes_32_and_64_bit_bars() {
+        // 32-bit memory BAR, prefetchable bit set, base 0xfeb00000.
+        let bars = [0xfeb0_0008, 0, 0, 0, 0, 0];
+        assert_eq!(memory_bar_base(&bars, 0), Some(0xfeb0_0000));
+        // 64-bit BAR in BAR4/BAR5.
+        let bars = [0, 0, 0, 0, 0xfeb0_0004, 0x0000_0001];
+        assert_eq!(memory_bar_base(&bars, 4), Some(0x1_feb0_0000));
+        // I/O BAR, reserved type, unassigned, out of range refuse.
+        assert_eq!(memory_bar_base(&[0x0000_c001, 0, 0, 0, 0, 0], 0), None);
+        assert_eq!(memory_bar_base(&[0xfeb0_0002, 0, 0, 0, 0, 0], 0), None);
+        assert_eq!(memory_bar_base(&[0; 6], 0), None);
+        assert_eq!(memory_bar_base(&bars, 6), None);
+        // 64-bit BAR starting at the last register cannot resolve.
+        assert_eq!(memory_bar_base(&[0, 0, 0, 0, 0, 0xfeb0_0004], 5), None);
+    }
+
+    #[test]
+    fn queue_size_choice_clamps_and_fails_closed() {
+        assert_eq!(choose_queue_size(256), Some(QUEUE_DESCRIPTORS));
+        assert_eq!(choose_queue_size(16), Some(16));
+        assert_eq!(choose_queue_size(4), Some(4));
+        assert_eq!(choose_queue_size(2), None);
+        assert_eq!(choose_queue_size(0), None);
+        assert_eq!(choose_queue_size(24), None);
+    }
+
+    #[test]
+    fn blk_read_header_encodes_type_and_sector() {
+        let header = blk_read_header(0x0102_0304_0506_0708);
+        assert_eq!(&header[0..4], &0u32.to_le_bytes());
+        assert_eq!(&header[4..8], &[0, 0, 0, 0]);
+        assert_eq!(&header[8..16], &0x0102_0304_0506_0708u64.to_le_bytes());
+        assert_eq!(sector_checksum(&[1, 2, 255]), 258);
+    }
+
+    #[test]
+    fn write_and_flush_headers_and_feature_selection() {
+        use crate::drivers::block_layer::BlockOp;
+        let write = blk_header(BLK_T_OUT, 2047);
+        assert_eq!(&write[0..4], &1u32.to_le_bytes());
+        assert_eq!(&write[8..16], &2047u64.to_le_bytes());
+        let flush = blk_header(BLK_T_FLUSH, 0);
+        assert_eq!(&flush[0..4], &4u32.to_le_bytes());
+        // QEMU's observed low feature word offers FLUSH, not RO.
+        assert_eq!(driver_features_lo(0x3000_6e54), FEATURE_FLUSH_LO);
+        assert_eq!(0x3000_6e54 & FEATURE_RO_LO, 0);
+        assert_eq!(driver_features_lo(0), 0);
+        assert_eq!(expected_used_len(BlockOp::Read), 513);
+        assert_eq!(expected_used_len(BlockOp::Write), 1);
+        assert_eq!(expected_used_len(BlockOp::Flush), 1);
+    }
+}

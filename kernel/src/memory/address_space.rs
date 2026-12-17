@@ -253,7 +253,8 @@ mod tests {
     use super::*;
 
     const R: PageFlags = PageFlags::PRESENT.union(PageFlags::USER);
-    const RW: PageFlags = R.union(PageFlags::WRITABLE);
+    // Writable user data pages are non-executable (W^X).
+    const RW: PageFlags = R.union(PageFlags::WRITABLE).union(PageFlags::NO_EXECUTE);
 
     #[test]
     fn root_validation_rejects_zero_and_misaligned() {
@@ -299,6 +300,31 @@ mod tests {
             Err(UserCopyError::Overlap)
         );
         assert!(space.map_user(0x3000, 0xa000, 1, RW).is_ok());
+    }
+
+    #[test]
+    fn map_user_rejects_writable_executable_huge_and_global_mappings() {
+        let mut space = AddressSpace::<4>::new(0x5000).unwrap();
+        // W^X: writable user pages must be non-executable, enforced at
+        // registration rather than only at page-table install time.
+        assert_eq!(
+            space.map_user(0x1000, 0x9000, 1, R.union(PageFlags::WRITABLE)),
+            Err(UserCopyError::InvalidMapping)
+        );
+        assert_eq!(
+            space.map_user(0x1000, 0x9000, 1, R.union(PageFlags::HUGE)),
+            Err(UserCopyError::InvalidMapping)
+        );
+        // GLOBAL would survive CR3 switches and leak across processes.
+        assert_eq!(
+            space.map_user(0x1000, 0x9000, 1, R.union(PageFlags::GLOBAL)),
+            Err(UserCopyError::InvalidMapping)
+        );
+        // Rejected registrations leave no mapping behind, and the same
+        // range still accepts a policy-compliant writable data mapping.
+        assert_eq!(space.mapping_count(), 0);
+        assert_eq!(space.translate_page(0x1000), None);
+        assert!(space.map_user(0x1000, 0x9000, 1, RW).is_ok());
     }
 
     #[test]

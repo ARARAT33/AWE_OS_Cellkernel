@@ -650,6 +650,27 @@ impl<const N: usize> ProcessManager<N> {
         self.find_index(id).and_then(|i| self.processes[i])
     }
 
+    /// Copy registered descriptors, in slot order, into a caller buffer for
+    /// read-only consumers such as the shell `ps` command. Returns the total
+    /// number of registered processes, which may exceed `out.len()`; slots
+    /// past the copied entries are set to `None` so a reused buffer cannot
+    /// leak stale descriptors. Comparing the return value with the number
+    /// of `Some` entries tells the caller whether the snapshot is complete.
+    pub fn descriptors_snapshot(&self, out: &mut [Option<ProcessDescriptor>]) -> usize {
+        let mut written = 0;
+        for descriptor in self.processes.iter().flatten() {
+            if written == out.len() {
+                break;
+            }
+            out[written] = Some(*descriptor);
+            written += 1;
+        }
+        for slot in &mut out[written..] {
+            *slot = None;
+        }
+        self.count
+    }
+
     /// Return the kernel-tracked current process only while its descriptor is
     /// still Running. The identity is established by the trusted context
     /// switch path, not supplied by a syscall argument.
