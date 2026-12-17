@@ -6998,7 +6998,11 @@ mod tests {
                     usize::try_from(offset / 4).map_err(|_| ProbeError::MmioPlanRejected)?;
                 let value = *self.dwords.get(index).ok_or(ProbeError::MmioPlanRejected)?;
                 // Message-data dword reads back wrong.
-                Ok(if offset % 16 == 8 { value ^ 0xff } else { value })
+                Ok(if offset % 16 == 8 {
+                    value ^ 0xff
+                } else {
+                    value
+                })
             }
         }
         let mut session = msix_session::<'static>(&function, &config, &plans);
@@ -7454,10 +7458,7 @@ mod tests {
         let mut quiet = MsixPbaWindowSink::new(
             plans.msix_pba.unwrap(),
             4,
-            FakeMsixPba {
-                qword: 0,
-                reads: 0,
-            },
+            FakeMsixPba { qword: 0, reads: 0 },
         )
         .unwrap();
         let (clear, pba) = session
@@ -7549,12 +7550,7 @@ mod tests {
             plans.msix_pba.unwrap(),
             4,
             ScriptedMsixPba {
-                script: [
-                    Ok(0),
-                    Err(ProbeError::ConfigAccessFailed),
-                    Ok(0),
-                    Ok(0),
-                ],
+                script: [Ok(0), Err(ProbeError::ConfigAccessFailed), Ok(0), Ok(0)],
                 reads: 0,
             },
         )
@@ -8601,10 +8597,7 @@ mod tests {
         let mut quiet = MsixPbaWindowSink::new(
             plans.msix_pba.unwrap(),
             4,
-            FakeMsixPba {
-                qword: 0,
-                reads: 0,
-            },
+            FakeMsixPba { qword: 0, reads: 0 },
         )
         .unwrap();
         let mut wrong = [0u64; 2];
