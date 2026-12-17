@@ -5502,7 +5502,7 @@ mod tests {
         }; 6];
         assert_eq!(plans.kernel_mappings(&mut mappings), 6);
         for mapping in mappings {
-            assert_eq!(validate_kernel_mapping(mapping), Ok(()));
+            assert_eq!(validate_kernel_mapping(&mapping), Ok(()));
             assert!(mapping.flags.contains(PageFlags::CACHE_DISABLE));
             assert!(mapping.flags.contains(PageFlags::NO_EXECUTE));
             assert!(!mapping.flags.contains(PageFlags::USER));
