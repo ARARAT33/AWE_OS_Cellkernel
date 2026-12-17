@@ -821,9 +821,9 @@ mod product_core {
         use awe_app_pkgcenter::PackageCenterApp;
         use awe_ayui::{Compositor, Framebuffer};
         use awe_storaged::{StorageDaemon, VolumeType};
-        use aweos_kernel::storage::{AweFs, NodeKind};
+        use aweos_kernel::storage::{AweFs, DataIntegrity, NodeKind};
 
-        // 1. Storage & Self-Healing AWEFS Engine Integration
+        // 1. Storage metadata and integrity-detection integration (in-memory only)
         let mut storaged = StorageDaemon::new();
         let vol_id = storaged
             .register_volume(100, VolumeType::AweFsVolume, 4096, 0, false)
@@ -836,20 +836,25 @@ mod product_core {
         awefs.format().unwrap();
         let app_file = awefs.vfs.create(1, b"editor.awos", NodeKind::File).unwrap();
         let payload = b"AWEOS Text Editor Executable Package Data";
-        awefs.write_file_data(app_file.id, payload).unwrap();
+        awefs.record_file_data_checksum(app_file.id, payload).unwrap();
 
         let file_id = storaged
             .store_package_file(100, vol_id, 0x1122_3344_5566_7788, payload.len() as u32)
             .unwrap();
         assert_eq!(file_id, 1);
 
-        // Self-healing recovery on corrupt block
+        // Corruption is detected, but no repair is claimed without a durable
+        // recovery source or a BlockDevice-backed filesystem implementation.
         let corrupt_payload = b"Damaged Corrupt Data Block";
-        let healed = awefs
-            .detect_and_self_heal(app_file.id, corrupt_payload)
-            .unwrap();
-        assert!(healed);
-        assert_eq!(awefs.healed_block_count, 1);
+        assert_eq!(
+            awefs.verify_file_data(app_file.id, corrupt_payload),
+            Ok(DataIntegrity::Mismatch {
+                expected_crc32: AweFs::<16, 8>::calculate_crc32(payload),
+                actual_crc32: AweFs::<16, 8>::calculate_crc32(corrupt_payload),
+                expected_length: payload.len() as u64,
+                actual_length: corrupt_payload.len() as u64,
+            })
+        );
 
         // 2. AYUI Compositor & Applications GUI Integration
         let mut compositor = Compositor::new();

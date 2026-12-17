@@ -19,6 +19,7 @@ pub enum FsError {
     InvalidHandle,
     Corrupt,
     ReadOnly,
+    RecoverySourceUnavailable,
     Storage(StorageError),
 }
 
@@ -250,27 +251,52 @@ impl<const N: usize, const J: usize> Default for Vfs<N, J> {
     }
 }
 
-/// Dynamic, self-healing AWEFS storage engine wrapper.
+/// Result of comparing caller-supplied file bytes with the in-memory checksum
+/// baseline. A checksum mismatch is detection only; this model has no durable
+/// backup from which it could repair file contents.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum DataIntegrity {
+    NoBaseline,
+    Match {
+        crc32: u32,
+        length: u64,
+    },
+    Mismatch {
+        expected_crc32: u32,
+        actual_crc32: u32,
+        expected_length: u64,
+        actual_length: u64,
+    },
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+struct FileChecksum {
+    inode_id: u32,
+    crc32: u32,
+    length: u64,
+}
+
+/// In-memory AWEFS metadata/checksum model.
+///
+/// This type does not write file bytes to a BlockDevice, persist inode metadata,
+/// or provide crash recovery. Its journal is an in-memory policy/test model only.
 #[derive(Debug)]
 pub struct AweFs<const N: usize = MAX_INODES, const J: usize = MAX_JOURNAL> {
     pub vfs: Vfs<N, J>,
-    pub block_checksums: [u32; N],
-    pub healed_block_count: usize,
+    checksums: [Option<FileChecksum>; N],
 }
 
 impl<const N: usize, const J: usize> AweFs<N, J> {
     pub const fn new() -> Self {
         Self {
             vfs: Vfs::new(),
-            block_checksums: [0; N],
-            healed_block_count: 0,
+            checksums: [None; N],
         }
     }
 
     pub fn format(&mut self) -> Result<(), FsError> {
         self.vfs.format()?;
-        self.block_checksums = [0; N];
-        self.healed_block_count = 0;
+        self.checksums = [None; N];
         Ok(())
     }
 
@@ -278,56 +304,112 @@ impl<const N: usize, const J: usize> AweFs<N, J> {
         super::gpt::crc32(data)
     }
 
-    pub fn write_file_data(&mut self, inode_id: u32, data: &[u8]) -> Result<u64, FsError> {
+    /// Record an in-memory checksum and inode length/generation.
+    ///
+    /// This is not a file-data write: `data` is not sent to a block device,
+    /// and the VFS journal record remains volatile. The returned sequence is
+    /// an in-memory bookkeeping identifier, not a durable transaction ID.
+    pub fn record_file_data_checksum(
+        &mut self,
+        inode_id: u32,
+        data: &[u8],
+    ) -> Result<u64, FsError> {
+        let inode_slot = self
+            .vfs
+            .inodes
+            .iter()
+            .position(|entry| matches!(entry, Some(inode) if inode.id == inode_id))
+            .ok_or(FsError::NotFound)?;
+        let mut inode = self.vfs.inodes[inode_slot].ok_or(FsError::NotFound)?;
+        if inode.kind != NodeKind::File {
+            return Err(FsError::IsDirectory);
+        }
+        let next_generation = inode.generation.checked_add(1).ok_or(FsError::NoSpace)?;
+        let checksum_slot = self
+            .checksums
+            .iter()
+            .position(|entry| matches!(entry, Some(record) if record.inode_id == inode_id))
+            .or_else(|| self.checksums.iter().position(Option::is_none))
+            .ok_or(FsError::NoSpace)?;
+        let checksum = Self::calculate_crc32(data);
+
+        // This JournalRecord is volatile bookkeeping; no BlockDevice is
+        // available to this metadata-only API, so it must not be described as
+        // a durable write or a recovery point.
+        let sequence = self.vfs.begin_write(inode_id, 0, 0, checksum)?;
+        self.vfs.commit(sequence)?;
+
+        self.checksums[checksum_slot] = Some(FileChecksum {
+            inode_id,
+            crc32: checksum,
+            length: data.len() as u64,
+        });
+        inode.size = data.len() as u64;
+        inode.generation = next_generation;
+        self.vfs.inodes[inode_slot] = Some(inode);
+        Ok(sequence)
+    }
+
+    /// Compare bytes with the recorded in-memory baseline.
+    ///
+    /// CRC32 is used only for accidental-corruption detection, not
+    /// authentication. A mismatch is never treated as a successful repair.
+    pub fn verify_file_data(
+        &self,
+        inode_id: u32,
+        current_data: &[u8],
+    ) -> Result<DataIntegrity, FsError> {
         let inode = self.vfs.find_inode(inode_id).ok_or(FsError::NotFound)?;
         if inode.kind != NodeKind::File {
             return Err(FsError::IsDirectory);
         }
-        let checksum = Self::calculate_crc32(data);
-        let seq = self.vfs.begin_write(inode_id, 0, 0, checksum)?;
-        self.vfs.commit(seq)?;
-
-        let slot = (inode_id as usize) % N;
-        self.block_checksums[slot] = checksum;
-
-        if let Some(i) = self
-            .vfs
-            .inodes
-            .iter_mut()
+        let Some(expected) = self
+            .checksums
+            .iter()
             .flatten()
-            .find(|i| i.id == inode_id)
-        {
-            i.size = data.len() as u64;
-            i.generation += 1;
+            .find(|record| record.inode_id == inode_id)
+        else {
+            return Ok(DataIntegrity::NoBaseline);
+        };
+        let actual_crc32 = Self::calculate_crc32(current_data);
+        let actual_length = current_data.len() as u64;
+        if actual_crc32 == expected.crc32 && actual_length == expected.length {
+            Ok(DataIntegrity::Match {
+                crc32: expected.crc32,
+                length: expected.length,
+            })
+        } else {
+            Ok(DataIntegrity::Mismatch {
+                expected_crc32: expected.crc32,
+                actual_crc32,
+                expected_length: expected.length,
+                actual_length,
+            })
         }
-        Ok(seq)
     }
 
+    /// Compatibility wrapper for older callers. It records only metadata and
+    /// checksum state; it does not persist file contents.
+    #[deprecated(note = "metadata-only; use record_file_data_checksum")]
+    pub fn write_file_data(&mut self, inode_id: u32, data: &[u8]) -> Result<u64, FsError> {
+        self.record_file_data_checksum(inode_id, data)
+    }
+
+    /// Compatibility wrapper for the former fake self-healing API.
+    ///
+    /// A mismatch now fails closed because this in-memory model has no
+    /// independent durable recovery source. Use verify_file_data to inspect
+    /// integrity state; never interpret a mismatch as repaired.
+    #[deprecated(note = "does not repair data; use verify_file_data")]
     pub fn detect_and_self_heal(
         &mut self,
         inode_id: u32,
         current_data: &[u8],
     ) -> Result<bool, FsError> {
-        let inode = self.vfs.find_inode(inode_id).ok_or(FsError::NotFound)?;
-        let slot = (inode.id as usize) % N;
-        let expected_checksum = self.block_checksums[slot];
-        let current_checksum = Self::calculate_crc32(current_data);
-
-        if expected_checksum != 0 && current_checksum != expected_checksum {
-            // Self-healing: repair block metadata and replay journal record
-            if let Some(record) = self
-                .vfs
-                .journal
-                .iter()
-                .flatten()
-                .find(|r| r.inode == inode_id)
-            {
-                self.block_checksums[slot] = record.new_crc;
-                self.healed_block_count += 1;
-                return Ok(true); // Self-healed corrupted block
-            }
+        match self.verify_file_data(inode_id, current_data)? {
+            DataIntegrity::NoBaseline | DataIntegrity::Match { .. } => Ok(false),
+            DataIntegrity::Mismatch { .. } => Err(FsError::RecoverySourceUnavailable),
         }
-        Ok(false)
     }
 
     pub fn delete_file(&mut self, parent: u32, name: &[u8]) -> Result<(), FsError> {
@@ -344,7 +426,11 @@ impl<const N: usize, const J: usize> AweFs<N, J> {
             {
                 self.vfs.inodes[i] = None;
                 self.vfs.names[i] = None;
-                self.block_checksums[i] = 0;
+                for checksum in &mut self.checksums {
+                    if matches!(checksum, Some(record) if record.inode_id == inode.id) {
+                        *checksum = None;
+                    }
+                }
                 return Ok(());
             }
         }
@@ -408,21 +494,97 @@ mod tests {
     }
 
     #[test]
-    fn test_awefs_file_ops_and_self_healing() {
+    fn awefs_detects_corruption_without_claiming_repair() {
         let mut fs = AweFs::<16, 8>::new();
         fs.format().unwrap();
         let file = fs.vfs.create(1, b"app.awos", NodeKind::File).unwrap();
         let data = b"AWEOS Binary Package Payload";
-        fs.write_file_data(file.id, data).unwrap();
+        fs.record_file_data_checksum(file.id, data).unwrap();
+        assert_eq!(
+            fs.verify_file_data(file.id, data),
+            Ok(DataIntegrity::Match {
+                crc32: AweFs::<16, 8>::calculate_crc32(data),
+                length: data.len() as u64,
+            })
+        );
 
-        // Corrupt data check triggers self-healing
         let corrupt_data = b"Corrupted Data Payload";
-        let healed = fs.detect_and_self_heal(file.id, corrupt_data).unwrap();
-        assert!(healed);
-        assert_eq!(fs.healed_block_count, 1);
+        assert_eq!(
+            fs.verify_file_data(file.id, corrupt_data),
+            Ok(DataIntegrity::Mismatch {
+                expected_crc32: AweFs::<16, 8>::calculate_crc32(data),
+                actual_crc32: AweFs::<16, 8>::calculate_crc32(corrupt_data),
+                expected_length: data.len() as u64,
+                actual_length: corrupt_data.len() as u64,
+            })
+        );
+        #[allow(deprecated)]
+        assert_eq!(
+            fs.detect_and_self_heal(file.id, corrupt_data),
+            Err(FsError::RecoverySourceUnavailable)
+        );
+        assert_eq!(
+            fs.verify_file_data(file.id, data),
+            Ok(DataIntegrity::Match {
+                crc32: AweFs::<16, 8>::calculate_crc32(data),
+                length: data.len() as u64,
+            })
+        );
 
-        // File deletion
         fs.delete_file(1, b"app.awos").unwrap();
-        assert!(fs.vfs.lookup(1, b"app.awos").is_err());
+        assert_eq!(fs.verify_file_data(file.id, data), Err(FsError::NotFound));
+    }
+
+    #[test]
+    fn checksum_records_use_inode_identity_not_modulo_slots() {
+        let mut fs = AweFs::<8, 16>::new();
+        fs.format().unwrap();
+        let first = fs.vfs.create(1, b"first", NodeKind::File).unwrap();
+        let first_data = b"first inode data";
+        fs.record_file_data_checksum(first.id, first_data).unwrap();
+
+        let names = [*b"t0", *b"t1", *b"t2", *b"t3", *b"t4", *b"t5"];
+        for name in names {
+            fs.vfs.create(1, &name, NodeKind::File).unwrap();
+        }
+        for name in names {
+            fs.delete_file(1, &name).unwrap();
+        }
+        fs.vfs.create(1, b"filler", NodeKind::File).unwrap();
+        let second = fs.vfs.create(1, b"second", NodeKind::File).unwrap();
+        assert_eq!(first.id % 8, second.id % 8);
+
+        let second_data = b"second inode data";
+        fs.record_file_data_checksum(second.id, second_data).unwrap();
+        assert_eq!(
+            fs.verify_file_data(first.id, first_data),
+            Ok(DataIntegrity::Match {
+                crc32: AweFs::<8, 16>::calculate_crc32(first_data),
+                length: first_data.len() as u64,
+            })
+        );
+        assert_eq!(
+            fs.verify_file_data(second.id, second_data),
+            Ok(DataIntegrity::Match {
+                crc32: AweFs::<8, 16>::calculate_crc32(second_data),
+                length: second_data.len() as u64,
+            })
+        );
+    }
+
+    #[test]
+    fn checksum_recording_rejects_generation_overflow_without_partial_state() {
+        let mut fs = AweFs::<8, 8>::new();
+        fs.format().unwrap();
+        let file = fs.vfs.create(1, b"overflow", NodeKind::File).unwrap();
+        let inode = fs.vfs.inodes.iter_mut().flatten().find(|inode| inode.id == file.id).unwrap();
+        inode.generation = u64::MAX;
+
+        assert_eq!(
+            fs.record_file_data_checksum(file.id, b"payload"),
+            Err(FsError::NoSpace)
+        );
+        assert_eq!(fs.verify_file_data(file.id, b"payload"), Ok(DataIntegrity::NoBaseline));
+        assert!(fs.vfs.journal.iter().all(Option::is_none));
     }
 }
