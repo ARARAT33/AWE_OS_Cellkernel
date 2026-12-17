@@ -1187,6 +1187,7 @@ mod tests {
 
     // --- Capability-list parser fixtures ---
 
+    #[allow(clippy::too_many_arguments)]
     fn put_virtio_cap(
         config: &mut [u8; 256],
         at: usize,
