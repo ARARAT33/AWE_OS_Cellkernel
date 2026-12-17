@@ -2555,7 +2555,7 @@ mod tests {
             );
         }
         // PIDs never alias the small ERR_* codes.
-        assert!(PARENT_PID > ERR_NOT_IMPLEMENTED && FIRST_CHILD_PID > ERR_NOT_IMPLEMENTED);
+        const { assert!(PARENT_PID > ERR_NOT_IMPLEMENTED && FIRST_CHILD_PID > ERR_NOT_IMPLEMENTED); }
         assert_ne!(PARENT_PID, FIRST_CHILD_PID);
         assert_eq!(CHILD_PID, FIRST_CHILD_PID);
         // Wait: a pid + aligned in-window status word is dispatched.
