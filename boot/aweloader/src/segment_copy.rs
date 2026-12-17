@@ -194,11 +194,7 @@ mod tests {
                 fault_after_writes: None,
             }
         }
-        fn window(
-            &mut self,
-            physical: u64,
-            length: u64,
-        ) -> Result<usize, PhysicalMemoryError> {
+        fn window(&mut self, physical: u64, length: u64) -> Result<usize, PhysicalMemoryError> {
             if self.fault_after_writes == Some(self.writes) {
                 return Err(PhysicalMemoryError::AccessFailed);
             }
@@ -217,20 +213,12 @@ mod tests {
     }
 
     impl PhysicalMemory for TestMemory {
-        fn write(
-            &mut self,
-            physical: u64,
-            bytes: &[u8],
-        ) -> Result<(), PhysicalMemoryError> {
+        fn write(&mut self, physical: u64, bytes: &[u8]) -> Result<(), PhysicalMemoryError> {
             let offset = self.window(physical, bytes.len() as u64)?;
             self.bytes[offset..offset + bytes.len()].copy_from_slice(bytes);
             Ok(())
         }
-        fn zero(
-            &mut self,
-            physical: u64,
-            length: u64,
-        ) -> Result<(), PhysicalMemoryError> {
+        fn zero(&mut self, physical: u64, length: u64) -> Result<(), PhysicalMemoryError> {
             let offset = self.window(physical, length)?;
             for byte in &mut self.bytes[offset..offset + length as usize] {
                 *byte = 0;

@@ -581,11 +581,7 @@ const UEFI_BOOT_MAGIC: u32 = 0x5545_4649;
 struct IdentityMappedMemory;
 
 impl PhysicalMemory for IdentityMappedMemory {
-    fn write(
-        &mut self,
-        physical: u64,
-        bytes: &[u8],
-    ) -> Result<(), PhysicalMemoryError> {
+    fn write(&mut self, physical: u64, bytes: &[u8]) -> Result<(), PhysicalMemoryError> {
         let destination = usize::try_from(physical)
             .map_err(|_| PhysicalMemoryError::AccessFailed)? as *mut u8;
         unsafe {
@@ -594,11 +590,7 @@ impl PhysicalMemory for IdentityMappedMemory {
         Ok(())
     }
 
-    fn zero(
-        &mut self,
-        physical: u64,
-        length: u64,
-    ) -> Result<(), PhysicalMemoryError> {
+    fn zero(&mut self, physical: u64, length: u64) -> Result<(), PhysicalMemoryError> {
         let destination = usize::try_from(physical)
             .map_err(|_| PhysicalMemoryError::AccessFailed)? as *mut u8;
         let length = usize::try_from(length)

@@ -1017,9 +1017,7 @@ fn grep_lines(text: &str) -> impl Iterator<Item = &str> {
 /// reports the refusal honestly), and argv must fit the spawn ABI
 /// bounds. Nothing is spawned here.
 fn parse_run(snapshot: &ShellSnapshot<'_>, rest: &str) -> Result<RunRequest, ShellError> {
-    let mut tokens = rest
-        .split([' ', '\t'])
-        .filter(|t| !t.is_empty());
+    let mut tokens = rest.split([' ', '\t']).filter(|t| !t.is_empty());
     let Some(path) = tokens.next() else {
         return Err(ShellError::MissingPath);
     };
@@ -1124,9 +1122,7 @@ fn parse_two_paths(
     rest: &str,
     missing: ShellError,
 ) -> Result<([u8; MAX_PATH_LEN], usize, [u8; MAX_PATH_LEN], usize), ShellError> {
-    let mut tokens = rest
-        .split([' ', '\t'])
-        .filter(|t| !t.is_empty());
+    let mut tokens = rest.split([' ', '\t']).filter(|t| !t.is_empty());
     let (Some(src_token), Some(dst_token), None) = (tokens.next(), tokens.next(), tokens.next())
     else {
         return Err(missing);

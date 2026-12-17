@@ -11,7 +11,6 @@ use aweos_kernel::entry::{KernelBootStatus, kernel_entry};
 #[cfg(target_arch = "x86_64")]
 #[cfg(not(test))]
 use aweos_kernel::memory::activate_bootstrap_identity_map;
-#[cfg(all(target_arch = "x86_64", target_os = "none", not(test)))]
 use aweos_kernel::memory::x86_64::{BOOTSTRAP_LEAF_FLAGS, BOOTSTRAP_TABLE_FLAGS};
 
 #[cfg(not(test))]
