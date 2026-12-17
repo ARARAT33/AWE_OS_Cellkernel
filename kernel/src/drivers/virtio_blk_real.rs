@@ -42,8 +42,11 @@
 //! the pattern write and the restore would leave the last
 //! sector holding the pattern.
 
+#[cfg(all(target_arch = "x86_64", target_os = "none"))]
 use super::pci::{ConfigSpace, Enumerator, PortConfigSpace};
+#[cfg(all(target_arch = "x86_64", target_os = "none"))]
 use super::virtio::{DESC_NEXT, DESC_WRITE, VirtioDescriptor};
+#[cfg(all(target_arch = "x86_64", target_os = "none"))]
 use super::virtio_pci::{VIRTIO_VENDOR_ID, VirtioPciCapabilityPlan};
 
 /// Transitional virtio-blk device id (modern caps still advertised).
@@ -443,7 +446,6 @@ mod hw {
         }
     }
 
-
     /// Block-layer exercise after DRIVER_OK: sector-0 read, then
     /// (unless read-only) pattern write + flush + read-back +
     /// restore on the last sector. Out-of-line so the probe's
@@ -682,7 +684,6 @@ mod hw {
         );
         Ok(())
     }
-
 
     #[inline(never)]
     fn parse_capability_plan(

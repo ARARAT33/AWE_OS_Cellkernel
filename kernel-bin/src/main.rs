@@ -11,6 +11,7 @@ use aweos_kernel::entry::{KernelBootStatus, kernel_entry};
 #[cfg(target_arch = "x86_64")]
 #[cfg(not(test))]
 use aweos_kernel::memory::activate_bootstrap_identity_map;
+#[cfg(all(target_arch = "x86_64", target_os = "none", not(test)))]
 use aweos_kernel::memory::x86_64::{BOOTSTRAP_LEAF_FLAGS, BOOTSTRAP_TABLE_FLAGS};
 
 #[cfg(not(test))]
@@ -393,7 +394,7 @@ pub extern "C" fn rust_main(boot_magic: u32, boot_info_addr: u64) -> ! {
             // probe is atomic. Absent device = one skipped line;
             // any failed stage fails closed and boot continues.
             // See aweos_kernel::drivers::virtio_blk_real.
-            #[cfg(target_arch = "x86_64")]
+            #[cfg(all(target_arch = "x86_64", target_os = "none"))]
             aweos_kernel::drivers::virtio_blk_real::probe_block_device();
             serial_write(b"AWEOS: kernel state = RUNNING\r\n");
         }

@@ -1,5 +1,5 @@
 use crate::security::{Manifest, validate_manifest};
-use awe_boot_protocol::{AWE_BOOT_VERSION, Architecture};
+use awe_boot_protocol::Architecture;
 
 pub fn validate_aweos(manifest: &Manifest, image_len: u64, architecture: Architecture) -> bool {
     validate_manifest(manifest, image_len, architecture)

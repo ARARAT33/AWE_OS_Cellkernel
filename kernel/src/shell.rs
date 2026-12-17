@@ -583,7 +583,7 @@ pub fn execute(
     if text.is_empty() {
         return Ok(ShellAction::None);
     }
-    let (command, rest) = match text.find(|c| c == ' ' || c == '\t') {
+    let (command, rest) = match text.find([' ', '\t']) {
         Some(index) => (&text[..index], trim_separators(&text[index..])),
         None => (text, ""),
     };
@@ -710,7 +710,7 @@ fn write_help(topic: &str, output: &mut ShellOutput<'_>) -> Result<(), ShellErro
         }
         return Ok(());
     }
-    if topic.contains(|c| c == ' ' || c == '\t') {
+    if topic.contains([' ', '\t']) {
         return Err(ShellError::UnexpectedArguments);
     }
     match COMMANDS.iter().find(|(name, _)| *name == topic) {
@@ -815,7 +815,7 @@ fn write_stat(
     rest: &str,
     output: &mut ShellOutput<'_>,
 ) -> Result<(), ShellError> {
-    if rest.is_empty() || rest.contains(|c| c == ' ' || c == '\t') {
+    if rest.is_empty() || rest.contains([' ', '\t']) {
         return Err(ShellError::MissingPath);
     }
     let stat = snapshot
@@ -870,7 +870,7 @@ fn write_counts(
     rest: &str,
     output: &mut ShellOutput<'_>,
 ) -> Result<(), ShellError> {
-    if rest.is_empty() || rest.contains(|c| c == ' ' || c == '\t') {
+    if rest.is_empty() || rest.contains([' ', '\t']) {
         return Err(ShellError::MissingPath);
     }
     let stat = snapshot
@@ -1018,7 +1018,7 @@ fn grep_lines(text: &str) -> impl Iterator<Item = &str> {
 /// bounds. Nothing is spawned here.
 fn parse_run(snapshot: &ShellSnapshot<'_>, rest: &str) -> Result<RunRequest, ShellError> {
     let mut tokens = rest
-        .split(|c| c == ' ' || c == '\t')
+        .split([' ', '\t'])
         .filter(|t| !t.is_empty());
     let Some(path) = tokens.next() else {
         return Err(ShellError::MissingPath);
@@ -1072,7 +1072,7 @@ fn parse_run(snapshot: &ShellSnapshot<'_>, rest: &str) -> Result<RunRequest, She
 /// caller's live-overlay decision; nothing is created or removed
 /// here.
 fn parse_single_path(rest: &str) -> Result<([u8; MAX_PATH_LEN], usize), ShellError> {
-    if rest.is_empty() || rest.contains(|c| c == ' ' || c == '\t') {
+    if rest.is_empty() || rest.contains([' ', '\t']) {
         return Err(ShellError::MissingPath);
     }
     parse_path_token(rest)
@@ -1125,7 +1125,7 @@ fn parse_two_paths(
     missing: ShellError,
 ) -> Result<([u8; MAX_PATH_LEN], usize, [u8; MAX_PATH_LEN], usize), ShellError> {
     let mut tokens = rest
-        .split(|c| matches!(c, ' ' | '\t'))
+        .split([' ', '\t'])
         .filter(|t| !t.is_empty());
     let (Some(src_token), Some(dst_token), None) = (tokens.next(), tokens.next(), tokens.next())
     else {
@@ -1217,7 +1217,7 @@ fn write_file_contents(
     rest: &str,
     output: &mut ShellOutput<'_>,
 ) -> Result<(), ShellError> {
-    if rest.is_empty() || rest.contains(|c| c == ' ' || c == '\t') {
+    if rest.is_empty() || rest.contains([' ', '\t']) {
         return Err(ShellError::MissingPath);
     }
     let data = snapshot
@@ -1272,7 +1272,7 @@ fn effective_caps(program: &[u8], shell_granted: ProcessCaps) -> ProcessCaps {
 }
 
 fn write_caps(rest: &str, output: &mut ShellOutput<'_>) -> Result<(), ShellError> {
-    if rest.contains(|c| c == ' ' || c == '\t') {
+    if rest.contains([' ', '\t']) {
         return Err(ShellError::UnexpectedArguments);
     }
     // The manifest is re-verified on every invocation, exactly as

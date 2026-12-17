@@ -90,10 +90,10 @@ fn read_u64(bytes: &[u8], offset: usize) -> u64 {
 /// Validate an RSDP at the start of `bytes`.
 ///
 /// Rules (ACPI specification): signature `RSD PTR `, the first 20 bytes
-/// checksum to zero, revision 0 means ACPI 1.0 (RSDT only), revision
-/// >= 2 requires a declared length of at least 36 covering the extended
-/// fields, the full declared structure checksums to zero, and the root
-/// table address actually used (XSDT for revision >= 2, else RSDT) is
+/// checksum to zero, revision 0 means ACPI 1.0 (RSDT only), while revision 2 or later
+/// requires a declared length of at least 36 covering the extended fields;
+/// the full declared structure checksums to zero, and the root table
+/// address actually used (XSDT for revision 2 or later, else RSDT) is
 /// nonzero and 4-byte aligned (8-byte for XSDT entries' table itself is
 /// firmware-guaranteed; we require 4 as the conservative floor).
 pub fn validate_rsdp(bytes: &[u8]) -> Result<Rsdp, AcpiError> {
@@ -163,13 +163,13 @@ pub fn validate_sdt(bytes: &[u8], expected: Option<&[u8; 4]>) -> Result<SdtHeade
     if signature.iter().any(|byte| !byte.is_ascii_graphic()) {
         return Err(AcpiError::BadSignature);
     }
-    if let Some(expected) = expected {
-        if &signature != expected {
-            return Err(AcpiError::BadSignature);
-        }
+    if let Some(expected) = expected
+        && &signature != expected
+    {
+        return Err(AcpiError::BadSignature);
     }
     let length = read_u32(bytes, 4) as usize;
-    if length < SDT_HEADER_BYTES || length > MAX_SDT_BYTES || length > bytes.len() {
+    if !(SDT_HEADER_BYTES..=MAX_SDT_BYTES).contains(&length) || length > bytes.len() {
         return Err(AcpiError::BadLength);
     }
     if !checksum_ok(&bytes[..length]) {
@@ -269,7 +269,7 @@ pub fn xsdt_entry(bytes: &[u8], index: usize) -> Option<u64> {
         return None;
     }
     let declared = read_u32(bytes, 4) as usize;
-    if declared < SDT_HEADER_BYTES || declared > MAX_SDT_BYTES || declared > bytes.len() {
+    if !(SDT_HEADER_BYTES..=MAX_SDT_BYTES).contains(&declared) || declared > bytes.len() {
         return None;
     }
     if (declared - SDT_HEADER_BYTES) % 8 != 0 {

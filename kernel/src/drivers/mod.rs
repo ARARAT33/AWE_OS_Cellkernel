@@ -120,10 +120,9 @@ pub use pci_virtio_probe::{
     MsixPbaActivationProof, MsixPbaReadBackend, MsixPbaReadbackReceipt, MsixPbaWindowSink,
     MsixRemaskReadbackReceipt, MsixTableActivationProof, MsixUnmaskPlan, MsixUnmaskReceipt,
     MsixUnmaskToken, MsixVectorPlan, MsixWindowSink, MsixWriteBackend, PciCf8ConfigSink,
-    PciFunctionOwnershipProof,
-    ProbeError as VirtioProbeError, VirtioDeviceKind, VirtioMmioPlans, VirtioPciProbe,
-    VirtioProbeInputs, VolatileMsixBackend, VolatileMsixPbaBackend, VolatileMsixPbaSink,
-    VolatileMsixSink, pci_cf8_address, pci_cfc_port16,
+    PciFunctionOwnershipProof, ProbeError as VirtioProbeError, VirtioDeviceKind, VirtioMmioPlans,
+    VirtioPciProbe, VirtioProbeInputs, VolatileMsixBackend, VolatileMsixPbaBackend,
+    VolatileMsixPbaSink, VolatileMsixSink, pci_cf8_address, pci_cfc_port16,
 };
 pub use product_gate::{ProductGate, ProductGateError};
 pub use universal::{

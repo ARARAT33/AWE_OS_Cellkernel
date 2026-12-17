@@ -929,8 +929,9 @@ awe_ring3_probe_end:
         serial_write_str(" policy=");
         serial_write_str(match crate::cap_policy::verified_policy() {
             Ok(policy) => match policy.caps_for(program) {
-                Some(caps) if caps.contains(ProcessCaps::SPAWN)
-                    && caps.contains(ProcessCaps::FS_WRITE) =>
+                Some(caps)
+                    if caps.contains(ProcessCaps::SPAWN)
+                        && caps.contains(ProcessCaps::FS_WRITE) =>
                 {
                     "spawn,fs-write"
                 }

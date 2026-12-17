@@ -329,7 +329,7 @@ impl ConsoleGeometry {
         {
             return Err(ConsoleError::FramebufferAbsent);
         }
-        if !matches!(bytes_per_pixel, 2 | 3 | 4) {
+        if !matches!(bytes_per_pixel, 2..=4) {
             return Err(ConsoleError::UnsupportedBytesPerPixel);
         }
         let row_bytes = (info.framebuffer_width as u64)
@@ -1298,11 +1298,10 @@ impl<const W: usize, const H: usize> TextConsole<W, H> {
         budget -= self.write_truncated(boot_phase_label(phase), budget);
         budget -= self.write_truncated(" [", budget);
         let bar_width = 14usize.min(budget.saturating_sub(6));
-        let filled = if total == 0 {
-            0
-        } else {
-            done * bar_width / total
-        };
+        let filled = done
+            .checked_mul(bar_width)
+            .and_then(|scaled| scaled.checked_div(total))
+            .unwrap_or(0);
         let mut i = 0;
         while i < bar_width {
             self.write_glyph(if i < filled { b'#' } else { b'-' });

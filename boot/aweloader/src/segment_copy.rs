@@ -20,9 +20,15 @@ use crate::transfer_plan::{MIN_PHYSICAL_PLACEMENT, SegmentCopy};
 /// Destination physical memory. Implementations must write exactly
 /// `bytes.len()` bytes at `physical` or fail without partial writes
 /// for that call, and zero exactly `length` bytes likewise.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PhysicalMemoryError {
+    /// The physical address or extent could not be safely accessed.
+    AccessFailed,
+}
+
 pub trait PhysicalMemory {
-    fn write(&mut self, physical: u64, bytes: &[u8]) -> Result<(), ()>;
-    fn zero(&mut self, physical: u64, length: u64) -> Result<(), ()>;
+    fn write(&mut self, physical: u64, bytes: &[u8]) -> Result<(), PhysicalMemoryError>;
+    fn zero(&mut self, physical: u64, length: u64) -> Result<(), PhysicalMemoryError>;
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -143,7 +149,7 @@ pub fn execute_copy_steps<M: PhysicalMemory>(
                 .ok_or(CopyExecError::SourceOutOfBounds { step: index })?;
             memory
                 .write(step.destination_physical, bytes)
-                .map_err(|()| CopyExecError::MemoryFault { step: index })?;
+                .map_err(|_| CopyExecError::MemoryFault { step: index })?;
         }
         if step.zero_bytes > 0 {
             let zero_start = step
@@ -152,7 +158,7 @@ pub fn execute_copy_steps<M: PhysicalMemory>(
                 .ok_or(CopyExecError::DestinationOverflow { step: index })?;
             memory
                 .zero(zero_start, step.zero_bytes)
-                .map_err(|()| CopyExecError::MemoryFault { step: index })?;
+                .map_err(|_| CopyExecError::MemoryFault { step: index })?;
         }
     }
     Ok(CopyReport {
@@ -188,14 +194,22 @@ mod tests {
                 fault_after_writes: None,
             }
         }
-        fn window(&mut self, physical: u64, length: u64) -> Result<usize, ()> {
+        fn window(
+            &mut self,
+            physical: u64,
+            length: u64,
+        ) -> Result<usize, PhysicalMemoryError> {
             if self.fault_after_writes == Some(self.writes) {
-                return Err(());
+                return Err(PhysicalMemoryError::AccessFailed);
             }
-            let offset = physical.checked_sub(self.base).ok_or(())? as usize;
-            let end = offset.checked_add(length as usize).ok_or(())?;
+            let offset = physical
+                .checked_sub(self.base)
+                .ok_or(PhysicalMemoryError::AccessFailed)? as usize;
+            let end = offset
+                .checked_add(length as usize)
+                .ok_or(PhysicalMemoryError::AccessFailed)?;
             if end > self.bytes.len() {
-                return Err(());
+                return Err(PhysicalMemoryError::AccessFailed);
             }
             self.writes += 1;
             Ok(offset)
@@ -203,12 +217,20 @@ mod tests {
     }
 
     impl PhysicalMemory for TestMemory {
-        fn write(&mut self, physical: u64, bytes: &[u8]) -> Result<(), ()> {
+        fn write(
+            &mut self,
+            physical: u64,
+            bytes: &[u8],
+        ) -> Result<(), PhysicalMemoryError> {
             let offset = self.window(physical, bytes.len() as u64)?;
             self.bytes[offset..offset + bytes.len()].copy_from_slice(bytes);
             Ok(())
         }
-        fn zero(&mut self, physical: u64, length: u64) -> Result<(), ()> {
+        fn zero(
+            &mut self,
+            physical: u64,
+            length: u64,
+        ) -> Result<(), PhysicalMemoryError> {
             let offset = self.window(physical, length)?;
             for byte in &mut self.bytes[offset..offset + length as usize] {
                 *byte = 0;

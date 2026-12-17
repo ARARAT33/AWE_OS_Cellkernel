@@ -177,7 +177,7 @@ impl MsixVectorPlan {
         let offset = (entry_index as u64) * 16;
         if offset
             .checked_add(16)
-            .map_or(true, |end| end > table.window_length)
+            .is_none_or(|end| end > table.window_length)
         {
             return Err(ProbeError::CapacityExceeded);
         }
@@ -253,7 +253,7 @@ impl MsixVectorPlan {
         let offset = (self.entry_index as u64) * 16;
         if offset
             .checked_add(16)
-            .map_or(true, |end| end > table.window_length)
+            .is_none_or(|end| end > table.window_length)
             || table.window_address(offset) != Some(self.entry_virtual)
             || !(32..=254).contains(&self.vector)
         {
@@ -474,7 +474,7 @@ impl<B: MsixWriteBackend> MmioWrite32 for MsixWindowSink<B> {
         if offset % 4 != 0
             || offset
                 .checked_add(4)
-                .map_or(true, |end| end > self.window_length)
+                .is_none_or(|end| end > self.window_length)
         {
             return Err(ProbeError::MmioPlanRejected);
         }
@@ -757,7 +757,7 @@ impl MsixWriteBackend for VolatileMsixBackend<'_> {
         if offset % 4 != 0
             || offset
                 .checked_add(4)
-                .map_or(true, |end| end > self.window_length)
+                .is_none_or(|end| end > self.window_length)
             || (offset % 16 == 12 && value != 1)
         {
             return Err(ProbeError::MmioPlanRejected);
@@ -779,7 +779,7 @@ impl MsixWriteBackend for VolatileMsixBackend<'_> {
         if offset % 4 != 0
             || offset
                 .checked_add(4)
-                .map_or(true, |end| end > self.window_length)
+                .is_none_or(|end| end > self.window_length)
         {
             return Err(ProbeError::MmioPlanRejected);
         }
@@ -1049,7 +1049,7 @@ impl MsixPbaReadBackend for VolatileMsixPbaBackend<'_> {
         if offset % 8 != 0
             || offset
                 .checked_add(8)
-                .map_or(true, |end| end > self.window_length)
+                .is_none_or(|end| end > self.window_length)
         {
             return Err(ProbeError::MmioPlanRejected);
         }
@@ -1493,7 +1493,7 @@ impl MsixConfigEnablePlan {
             return Err(ProbeError::UnsupportedTransport);
         }
         let header = sink.read_config16(self.capability_offset)?;
-        let next = (header >> 8) as u16;
+        let next = header >> 8;
         if header as u8 != 0x11
             || (next != 0
                 && (next % 4 != 0
@@ -3537,6 +3537,7 @@ impl<'owner, 'idt> MsixEntryProgrammingSession<'owner, 'idt> {
     /// validated inside each entry flow and dropped, so the
     /// buffers hold only the last entry's pre snapshot and
     /// the post-clear snapshot as raw evidence.
+    #[allow(clippy::too_many_arguments)]
     pub fn execute_idt_bound_enable_full_flow<S, B, P>(
         &mut self,
         config_sink: &mut S,
@@ -3937,6 +3938,7 @@ impl<'owner, 'idt> MsixEntryProgrammingSession<'owner, 'idt> {
     /// pre-clear PBA, post-clear PBA)` receipts; the
     /// per-entry read-back/PBA receipts are validated inside
     /// each entry flow and dropped.
+    #[allow(clippy::too_many_arguments)]
     pub fn execute_mixed_enable_full_flow<S, B, P>(
         &mut self,
         config_sink: &mut S,
@@ -4035,6 +4037,7 @@ impl<'owner, 'idt> MsixEntryProgrammingSession<'owner, 'idt> {
     /// masked enable's first live re-read and quarantines
     /// the session, with no proof minted and no table or
     /// PBA access issued. Not hardware/QEMU-verified.
+    #[allow(clippy::too_many_arguments)]
     pub fn execute_mixed_enable_full_flow_cf8<B, P>(
         &mut self,
         table_sink: &mut MsixWindowSink<B>,
@@ -7264,7 +7267,11 @@ mod tests {
                     usize::try_from(offset / 4).map_err(|_| ProbeError::MmioPlanRejected)?;
                 let value = *self.dwords.get(index).ok_or(ProbeError::MmioPlanRejected)?;
                 // Message-data dword reads back wrong.
-                Ok(if offset % 16 == 8 { value ^ 0xff } else { value })
+                Ok(if offset % 16 == 8 {
+                    value ^ 0xff
+                } else {
+                    value
+                })
             }
         }
         let mut session = msix_session::<'static>(&function, &config, &plans);
@@ -7720,10 +7727,7 @@ mod tests {
         let mut quiet = MsixPbaWindowSink::new(
             plans.msix_pba.unwrap(),
             4,
-            FakeMsixPba {
-                qword: 0,
-                reads: 0,
-            },
+            FakeMsixPba { qword: 0, reads: 0 },
         )
         .unwrap();
         let (clear, pba) = session
@@ -7815,12 +7819,7 @@ mod tests {
             plans.msix_pba.unwrap(),
             4,
             ScriptedMsixPba {
-                script: [
-                    Ok(0),
-                    Err(ProbeError::ConfigAccessFailed),
-                    Ok(0),
-                    Ok(0),
-                ],
+                script: [Ok(0), Err(ProbeError::ConfigAccessFailed), Ok(0), Ok(0)],
                 reads: 0,
             },
         )
@@ -8867,10 +8866,7 @@ mod tests {
         let mut quiet = MsixPbaWindowSink::new(
             plans.msix_pba.unwrap(),
             4,
-            FakeMsixPba {
-                qword: 0,
-                reads: 0,
-            },
+            FakeMsixPba { qword: 0, reads: 0 },
         )
         .unwrap();
         let mut wrong = [0u64; 2];

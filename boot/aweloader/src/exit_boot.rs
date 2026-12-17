@@ -312,10 +312,10 @@ fn accept_recapture_inner(
     if !loader_ranges_covered(bytes, descriptor_size, required) {
         return Err(ExitBootError::CoverageLost);
     }
-    if let Some(destinations) = destinations {
-        if !destinations_free(bytes, descriptor_size, destinations) {
-            return Err(ExitBootError::DestinationNotFree);
-        }
+    if let Some(destinations) = destinations
+        && !destinations_free(bytes, descriptor_size, destinations)
+    {
+        return Err(ExitBootError::DestinationNotFree);
     }
     Ok(ExitBootMap { map, map_key })
 }

@@ -16,6 +16,10 @@ pub mod ac_runtime;
 pub mod ai;
 pub mod aosin;
 pub mod arch;
+/// Boot console / text-grid UI core: cells, cursor, scrolling, ANSI
+/// parsing, status/log/banner lines, dirty-row rendering boundary.
+/// No framebuffer renderer is wired yet; see module docs.
+pub mod boot_console;
 pub mod boot_guard;
 pub mod boot_phase;
 pub mod boot_state;
@@ -25,10 +29,6 @@ pub mod cap_policy;
 /// Fixed-capacity local cell lifecycle/IPC runtime with dependency-health propagation.
 /// It is not a memory-isolation boundary; user address spaces remain a separate gate.
 pub mod cell;
-/// Boot console / text-grid UI core: cells, cursor, scrolling, ANSI
-/// parsing, status/log/banner lines, dirty-row rendering boundary.
-/// No framebuffer renderer is wired yet; see module docs.
-pub mod boot_console;
 pub mod compat;
 /// Text-console frontend (line editing, echo, prompt, sink trait) for the
 /// shell dispatcher. Wired at boot to COM1 serial polling.

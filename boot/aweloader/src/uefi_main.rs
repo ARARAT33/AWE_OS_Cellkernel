@@ -37,7 +37,7 @@ use aweloader::firmware_load::{
 };
 use aweloader::handoff::{TrustConfig, secure_handoff};
 use aweloader::kernel_image::MAX_LOADABLE_SEGMENTS;
-use aweloader::segment_copy::{PhysicalMemory, execute_copy_steps};
+use aweloader::segment_copy::{PhysicalMemory, PhysicalMemoryError, execute_copy_steps};
 use aweloader::transfer_plan::{StackRegion, plan_verified_transfer};
 use aweloader::uefi::{
     EFI_BOOT_SERVICES_SIGNATURE, EFI_DESCRIPTOR_MAX_SIZE, EFI_DESCRIPTOR_MIN_SIZE, EFI_LOADER_DATA,
@@ -581,17 +581,28 @@ const UEFI_BOOT_MAGIC: u32 = 0x5545_4649;
 struct IdentityMappedMemory;
 
 impl PhysicalMemory for IdentityMappedMemory {
-    fn write(&mut self, physical: u64, bytes: &[u8]) -> Result<(), ()> {
-        let destination = usize::try_from(physical).map_err(|_| ())? as *mut u8;
+    fn write(
+        &mut self,
+        physical: u64,
+        bytes: &[u8],
+    ) -> Result<(), PhysicalMemoryError> {
+        let destination = usize::try_from(physical)
+            .map_err(|_| PhysicalMemoryError::AccessFailed)? as *mut u8;
         unsafe {
             core::ptr::copy_nonoverlapping(bytes.as_ptr(), destination, bytes.len());
         }
         Ok(())
     }
 
-    fn zero(&mut self, physical: u64, length: u64) -> Result<(), ()> {
-        let destination = usize::try_from(physical).map_err(|_| ())? as *mut u8;
-        let length = usize::try_from(length).map_err(|_| ())?;
+    fn zero(
+        &mut self,
+        physical: u64,
+        length: u64,
+    ) -> Result<(), PhysicalMemoryError> {
+        let destination = usize::try_from(physical)
+            .map_err(|_| PhysicalMemoryError::AccessFailed)? as *mut u8;
+        let length = usize::try_from(length)
+            .map_err(|_| PhysicalMemoryError::AccessFailed)?;
         unsafe {
             core::ptr::write_bytes(destination, 0, length);
         }

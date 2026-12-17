@@ -821,10 +821,7 @@ mod tests {
         // No prompt yet: the caller writes/reports first. The
         // console itself wrote no file and printed no text.
         assert!(!transcript(&console).ends_with(CONSOLE_PROMPT));
-        assert!(!contains(
-            transcript(&console),
-            "hello cell\r\ncell>"
-        ));
+        assert!(!contains(transcript(&console), "hello cell\r\ncell>"));
         console.prompt().unwrap();
         assert!(transcript(&console).ends_with(CONSOLE_PROMPT));
     }

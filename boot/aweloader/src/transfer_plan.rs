@@ -462,8 +462,8 @@ fn plan_transfer_payload(
                 {
                     return Err(TransferPlanError::StackOverlap);
                 }
-                if let Some((guard_base, guard_end)) = guard {
-                    if ranges_overlap(
+                if let Some((guard_base, guard_end)) = guard
+                    && (ranges_overlap(
                         guard_base,
                         guard_end,
                         segment.physical_address,
@@ -473,19 +473,19 @@ fn plan_transfer_payload(
                         guard_end,
                         segment.virtual_address,
                         virtual_end,
-                    ) {
-                        return Err(TransferPlanError::StackOverlap);
-                    }
+                    ))
+                {
+                    return Err(TransferPlanError::StackOverlap);
                 }
             }
             for &(base, end) in reserved_ranges {
                 if ranges_overlap(stack.base, top, base, end) {
                     return Err(TransferPlanError::StackOverlap);
                 }
-                if let Some((guard_base, guard_end)) = guard {
-                    if ranges_overlap(guard_base, guard_end, base, end) {
-                        return Err(TransferPlanError::StackOverlap);
-                    }
+                if let Some((guard_base, guard_end)) = guard
+                    && ranges_overlap(guard_base, guard_end, base, end)
+                {
+                    return Err(TransferPlanError::StackOverlap);
                 }
             }
             Some(stack)
