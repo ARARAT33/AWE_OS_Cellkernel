@@ -396,6 +396,11 @@ pub extern "C" fn rust_main(boot_magic: u32, boot_info_addr: u64) -> ! {
             // See aweos_kernel::drivers::virtio_blk_real.
             #[cfg(all(target_arch = "x86_64", target_os = "none"))]
             aweos_kernel::drivers::virtio_blk_real::probe_block_device();
+            // Post-probe storage bring-up: 512→4096 sector adapter
+            // over the runtime virtio-blk device, then the storage
+            // layer's GPT scan against real device sectors.
+            #[cfg(all(target_arch = "x86_64", target_os = "none"))]
+            aweos_kernel::drivers::virtio_blk_real::scan_boot_gpt();
             serial_write(b"AWEOS: kernel state = RUNNING\r\n");
         }
         KernelBootStatus::InvalidBootInfo => {

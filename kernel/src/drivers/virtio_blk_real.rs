@@ -37,8 +37,10 @@
 //! outstanding request at a time (the block-layer queue admits
 //! more than the driver drains), polling completion, bootstrap
 //! CR3 only (the MMIO mapping is not inherited by per-process
-//! roots), one sector per request, boot-time exercise only (no
-//! filesystem, no runtime block service yet). A crash between
+//! roots), one sector per request, boot-time exercise plus a published
+//! runtime SectorDevice handle: scan_boot_gpt() takes the device,
+//! wraps it in the 512→4096 storage adapter and runs the storage
+//! layer's GPT scan against real device sectors. A crash between
 //! the pattern write and the restore would leave the last
 //! sector holding the pattern.
 
@@ -199,6 +201,9 @@ mod hw {
     use crate::arch::x86_64::{serial_write_str, serial_write_u64};
     use crate::drivers::block_layer::{BlockLayer, BlockOp, write_test_pattern};
     use crate::memory::x86_64::{MmioMapError, map_bootstrap_mmio};
+    use crate::storage::sector_block::SectorBlockAdapter;
+    use crate::storage::sector_device::{SectorDevice, validate_sector_range};
+    use crate::storage::{StorageError, scan_gpt};
     use core::sync::atomic::{Ordering, fence};
 
     /// Static DMA page: descriptor table, avail ring, used ring,
@@ -469,17 +474,9 @@ mod hw {
     #[inline(never)]
     #[allow(clippy::too_many_arguments)]
     unsafe fn exercise_block_layer(
-        dma: *mut DmaPage,
-        notify_addr: u64,
-        queue_size: u16,
-        capacity: u64,
-        read_only: bool,
-        flush_supported: bool,
+        runtime: &mut VirtioBlockRuntime,
     ) -> Result<(), &'static str> {
-        let Ok(mut layer) = BlockLayer::new(capacity, read_only, flush_supported) else {
-            return Err("block-layer-init");
-        };
-        let mut avail_idx: u16 = 0;
+        let layer = &mut runtime.layer;
         serial_write_str("AWEOS: [block] layer capacity_sectors=");
         serial_write_u64(layer.capacity_sectors());
         serial_write_str(" queue_depth=");
@@ -506,12 +503,7 @@ mod hw {
         let used_len = match unsafe {
             // SAFETY: this function is called only after DRIVER_OK; the probe
             // owns the static DMA page and queue 0 exclusively until completion.
-            run_request(
-                &mut layer,
-                dma,
-                notify_addr,
-                queue_size,
-                &mut avail_idx,
+            runtime.request(
                 BlockOp::Read,
                 0,
             )
@@ -519,7 +511,7 @@ mod hw {
             Ok(used_len) => used_len,
             Err(stage) => return Err(stage),
         };
-        let data = copy_out_data(dma);
+        let data = copy_out_data(runtime.dma);
         serial_write_str("AWEOS: [virtio-blk] read sector=0 used_id=0 used_len=");
         serial_write_u64(used_len as u64);
         serial_write_str(" status_byte=0 checksum=");
@@ -548,18 +540,13 @@ mod hw {
         // contents afterwards so the exercise is net
         // non-destructive.
         let scratch = capacity - 1;
-        if let Err(stage) = run_request(
-            &mut layer,
-            dma,
-            notify_addr,
-            queue_size,
-            &mut avail_idx,
+        if let Err(stage) = runtime.request(
             BlockOp::Read,
             scratch,
         ) {
             return Err(stage);
         }
-        let original = copy_out_data(dma);
+        let original = copy_out_data(runtime.dma);
         serial_write_str("AWEOS: [virtio-blk] scratch sector=");
         serial_write_u64(scratch);
         serial_write_str(" original_checksum=");
@@ -567,13 +554,8 @@ mod hw {
         serial_write_str("\r\n");
 
         let pattern = write_test_pattern();
-        copy_in_data(dma, &pattern);
-        let used_len = match run_request(
-            &mut layer,
-            dma,
-            notify_addr,
-            queue_size,
-            &mut avail_idx,
+        copy_in_data(runtime.dma, &pattern);
+        let used_len = match runtime.request(
             BlockOp::Write,
             scratch,
         ) {
@@ -590,12 +572,7 @@ mod hw {
 
         // Flush after write when negotiated; honest skip otherwise.
         if layer.flush_supported() {
-            if let Err(stage) = run_request(
-                &mut layer,
-                dma,
-                notify_addr,
-                queue_size,
-                &mut avail_idx,
+            if let Err(stage) = runtime.request(
                 BlockOp::Flush,
                 0,
             ) {
@@ -609,19 +586,14 @@ mod hw {
         }
 
         // Zero the buffer first so the read-back must refill it.
-        copy_in_data(dma, &[0u8; SECTOR_BYTES]);
-        if let Err(stage) = run_request(
-            &mut layer,
-            dma,
-            notify_addr,
-            queue_size,
-            &mut avail_idx,
+        copy_in_data(runtime.dma, &[0u8; SECTOR_BYTES]);
+        if let Err(stage) = runtime.request(
             BlockOp::Read,
             scratch,
         ) {
             return Err(stage);
         }
-        let readback = copy_out_data(dma);
+        let readback = copy_out_data(runtime.dma);
         let readback_match = readback == pattern;
         serial_write_str("AWEOS: [virtio-blk] readback sector=");
         serial_write_u64(scratch);
@@ -632,25 +604,15 @@ mod hw {
         serial_write_str("\r\n");
 
         // Restore the original sector even if read-back mismatched.
-        copy_in_data(dma, &original);
-        if let Err(stage) = run_request(
-            &mut layer,
-            dma,
-            notify_addr,
-            queue_size,
-            &mut avail_idx,
+        copy_in_data(runtime.dma, &original);
+        if let Err(stage) = runtime.request(
             BlockOp::Write,
             scratch,
         ) {
             return Err(stage);
         }
         if layer.flush_supported() {
-            if let Err(stage) = run_request(
-                &mut layer,
-                dma,
-                notify_addr,
-                queue_size,
-                &mut avail_idx,
+            if let Err(stage) = runtime.request(
                 BlockOp::Flush,
                 0,
             ) {
@@ -658,19 +620,14 @@ mod hw {
             }
             serial_write_str("AWEOS: [virtio-blk] flush status_byte=0\r\n");
         }
-        copy_in_data(dma, &[0u8; SECTOR_BYTES]);
-        if let Err(stage) = run_request(
-            &mut layer,
-            dma,
-            notify_addr,
-            queue_size,
-            &mut avail_idx,
+        copy_in_data(runtime.dma, &[0u8; SECTOR_BYTES]);
+        if let Err(stage) = runtime.request(
             BlockOp::Read,
             scratch,
         ) {
             return Err(stage);
         }
-        let restored = copy_out_data(dma);
+        let restored = copy_out_data(runtime.dma);
         let restore_match = restored == original;
         serial_write_str("AWEOS: [virtio-blk] restore sector=");
         serial_write_u64(scratch);
@@ -701,6 +658,184 @@ mod hw {
             "AWEOS: [virtio-blk] PASS real device read+write+readback+restore verified\r\n",
         );
         Ok(())
+    }
+
+
+    /// Runtime sector-device handle over the booted virtio-blk
+    /// device. Owns the DMA page pointer, the notify address, the
+    /// queue size, the avail-ring sequence index and the
+    /// block-layer admission state, so requests issued after the
+    /// boot probe continue the same queue without resetting the
+    /// ring. Storage-facing I/O is one 512-byte sector per
+    /// hardware request (the DMA page holds exactly one sector
+    /// buffer); multi-sector operations are sequential.
+    pub struct VirtioBlockRuntime {
+        dma: *mut DmaPage,
+        notify_addr: u64,
+        queue_size: u16,
+        avail_idx: u16,
+        layer: BlockLayer,
+    }
+
+    impl VirtioBlockRuntime {
+        #[allow(clippy::too_many_arguments)]
+        pub fn new(
+            dma: *mut DmaPage,
+            notify_addr: u64,
+            queue_size: u16,
+            capacity_sectors: u64,
+            read_only: bool,
+            flush_supported: bool,
+        ) -> Result<Self, crate::drivers::block_layer::BlockLayerError> {
+            Ok(Self {
+                dma,
+                notify_addr,
+                queue_size,
+                avail_idx: 0,
+                layer: BlockLayer::new(capacity_sectors, read_only, flush_supported)?,
+            })
+        }
+
+        pub const fn read_only(&self) -> bool {
+            self.layer.read_only()
+        }
+
+        pub const fn flush_supported(&self) -> bool {
+            self.layer.flush_supported()
+        }
+
+        pub const fn capacity_sectors(&self) -> u64 {
+            self.layer.capacity_sectors()
+        }
+
+        /// Admit one request through the block layer, run it on
+        /// queue 0 and verify the completion (shared with the boot
+        /// exercise via `run_request`).
+        unsafe fn request(&mut self, op: BlockOp, sector: u64) -> Result<u32, &'static str> {
+            unsafe {
+                run_request(
+                    &mut self.layer,
+                    self.dma,
+                    self.notify_addr,
+                    self.queue_size,
+                    &mut self.avail_idx,
+                    op,
+                    sector,
+                )
+            }
+        }
+    }
+
+    impl SectorDevice for VirtioBlockRuntime {
+        fn capacity_sectors(&self) -> u64 {
+            VirtioBlockRuntime::capacity_sectors(self)
+        }
+
+        fn read_sectors(&mut self, sector: u64, out: &mut [u8]) -> Result<(), StorageError> {
+            validate_sector_range(
+                self.capacity_sectors(),
+                sector,
+                out.len() / SECTOR_SIZE,
+                out.len(),
+            )?;
+            let count = out.len() / SECTOR_SIZE;
+            for index in 0..count {
+                unsafe { self.request(BlockOp::Read, sector + index as u64) }
+                    .map_err(|_| StorageError::Io)?;
+                let data = unsafe { copy_out_data(self.dma) };
+                out[index * SECTOR_SIZE..(index + 1) * SECTOR_SIZE].copy_from_slice(&data);
+            }
+            Ok(())
+        }
+
+        fn write_sectors(&mut self, sector: u64, data: &[u8]) -> Result<(), StorageError> {
+            validate_sector_range(
+                self.capacity_sectors(),
+                sector,
+                data.len() / SECTOR_SIZE,
+                data.len(),
+            )?;
+            if self.read_only() {
+                return Err(StorageError::ReadOnly);
+            }
+            let count = data.len() / SECTOR_SIZE;
+            for index in 0..count {
+                let mut chunk = [0u8; SECTOR_SIZE];
+                chunk.copy_from_slice(&data[index * SECTOR_SIZE..(index + 1) * SECTOR_SIZE]);
+                unsafe { copy_in_data(self.dma, &chunk) };
+                unsafe { self.request(BlockOp::Write, sector + index as u64) }
+                    .map_err(|_| StorageError::Io)?;
+            }
+            Ok(())
+        }
+
+        fn flush(&mut self) -> Result<(), StorageError> {
+            if self.read_only() {
+                // A read-only device never received writes from us;
+                // there is nothing to flush, so flush is a no-op.
+                return Ok(());
+            }
+            if !self.flush_supported() {
+                return Err(StorageError::Unsupported);
+            }
+            unsafe { self.request(BlockOp::Flush, 0) }.map_err(|_| StorageError::Io)?;
+            Ok(())
+        }
+    }
+
+    /// Runtime device slot published by `probe_block_device` once
+    /// the device is initialized, exercised and verified. The probe
+    /// runs before the scheduler with interrupts masked, so the
+    /// plain `static mut` slot has one exclusive writer (the probe)
+    /// and one single-shot consumer (`scan_boot_gpt`).
+    static mut RUNTIME_DEVICE: Option<VirtioBlockRuntime> = None;
+
+    /// Take the runtime block device published by the boot probe,
+    /// if any. Single-shot: the caller owns the device afterwards.
+    pub fn take_runtime_block_device() -> Option<VirtioBlockRuntime> {
+        unsafe { RUNTIME_DEVICE.take() }
+    }
+
+    /// Post-probe storage bring-up: wrap the published virtio-blk
+    /// runtime device in the 512→4096 sector adapter and run the
+    /// storage layer's GPT scan against real device sectors.
+    /// Absence of a published device (diskless boot, failed probe)
+    /// prints one skipped line and is not an error. A GPT result
+    /// that fails validation is reported with its typed error; the
+    /// scan never panics and never writes to the device.
+    pub fn scan_boot_gpt() {
+        let Some(mut device) = take_runtime_block_device() else {
+            serial_write_str("AWEOS: [storage] no runtime virtio-blk device; GPT scan skipped\r\n");
+            return;
+        };
+        let read_only = device.read_only();
+        let mut adapter = match SectorBlockAdapter::new(device, read_only) {
+            Ok(adapter) => adapter,
+            Err(_) => {
+                serial_write_str("AWEOS: [storage] sector adapter construction refused\r\n");
+                return;
+            }
+        };
+        match scan_gpt(&mut adapter) {
+            Ok(summary) => {
+                serial_write_str("AWEOS: [storage] GPT scan OK partitions=");
+                serial_write_u64(summary.partitions as u64);
+                serial_write_str("\r\n");
+            }
+            Err(error) => {
+                serial_write_str("AWEOS: [storage] GPT scan error=");
+                serial_write_str(match error {
+                    StorageError::InvalidBlock => "invalid-block",
+                    StorageError::BufferTooSmall => "buffer-too-small",
+                    StorageError::ReadOnly => "read-only",
+                    StorageError::Io => "io",
+                    StorageError::Unsupported => "unsupported",
+                    StorageError::InvalidMetadata => "invalid-metadata",
+                    StorageError::TooLarge => "too-large",
+                });
+                serial_write_str("\r\n");
+            }
+        }
     }
 
     #[inline(never)]
@@ -976,7 +1111,7 @@ mod hw {
             // flush-support admission before hardware is touched.
             let status = mmio_read8(common + COMMON_DEVICE_STATUS) | STATUS_DRIVER_OK;
             mmio_write8(common + COMMON_DEVICE_STATUS, status);
-            if let Err(stage) = exercise_block_layer(
+            let mut runtime = match VirtioBlockRuntime::new(
                 dma,
                 notify_addr,
                 queue_size,
@@ -984,14 +1119,28 @@ mod hw {
                 read_only,
                 flush_supported,
             ) {
+                Ok(runtime) => runtime,
+                Err(_) => return fail(common, "runtime-init"),
+            };
+            if let Err(stage) = exercise_block_layer(&mut runtime) {
                 return fail(common, stage);
             }
+            // Publish the runtime device for post-probe storage
+            // bring-up (sector adapter + GPT scan).
+            RUNTIME_DEVICE = Some(runtime);
+            serial_write_str("AWEOS: [virtio-blk] runtime device published capacity_sectors=");
+            serial_write_u64(capacity);
+            serial_write_str(" read_only=");
+            serial_write_u64(read_only as u64);
+            serial_write_str(" flush_supported=");
+            serial_write_u64(flush_supported as u64);
+            serial_write_str("\r\n");
         }
     }
 }
 
 #[cfg(all(target_arch = "x86_64", target_os = "none"))]
-pub use hw::probe_block_device;
+pub use hw::{probe_block_device, scan_boot_gpt, take_runtime_block_device};
 
 #[cfg(test)]
 mod tests {
