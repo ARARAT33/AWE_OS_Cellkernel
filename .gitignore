@@ -5,3 +5,6 @@
 extracted_docx_text.txt
 **/*.rs.bk
 *.log
+
+__pycache__/
+*.pyc

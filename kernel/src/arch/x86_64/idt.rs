@@ -65,7 +65,14 @@ impl Idt {
         }
     }
     pub fn set_handler(&mut self, vector: u8, handler: u64, selector: u16) -> bool {
-        if handler == 0 || selector == 0 || !is_canonical_x86_64_48(handler) {
+        // The gate selector must name a ring-0 GDT code descriptor:
+        // index != 0, TI = 0 (not LDT), RPL = 0. Accepting an LDT or
+        // ring-3 selector would fault or enter the handler at the
+        // wrong privilege on the first interrupt.
+        if handler == 0 || selector < 8 || selector & 0x0007 != 0 {
+            return false;
+        }
+        if !is_canonical_x86_64_48(handler) {
             return false;
         }
         self.entries[vector as usize] = IdtEntry::new(handler, selector);
@@ -178,6 +185,18 @@ mod tests {
         assert!(idt.timer_installed());
     }
 
+    #[test]
+    fn selector_must_be_ring0_gdt() {
+        let mut idt = Idt::new();
+        let handler = 0xffff_8000_0000_1000;
+        assert!(!idt.set_handler(32, handler, 0x0000)); // null selector
+        assert!(!idt.set_handler(32, handler, 0x000b)); // RPL 3
+        assert!(!idt.set_handler(32, handler, 0x000c)); // TI=1 (LDT)
+        assert!(!idt.set_handler(32, handler, 0x0004)); // index 0, TI=1
+        assert!(!idt.is_present(32));
+        assert!(idt.set_handler(32, handler, 0x0008)); // GDT index 1, ring 0
+        assert!(idt.set_handler(33, handler, 0x0010)); // GDT index 2, ring 0
+    }
     #[test]
     fn plain_gates_do_not_use_an_ist_slot() {
         let mut idt = Idt::new();

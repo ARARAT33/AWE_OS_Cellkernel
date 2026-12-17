@@ -1155,6 +1155,14 @@ pub extern "C" fn awe_interrupt_handler(frame: &mut InterruptFrame) {
     if crate::arch::x86_64::selftest::try_recover(frame) {
         return;
     }
+    // Ring 3 cell isolation: a user page fault outside the cell's
+    // window under its per-process CR3 reaps the cell (frame rewritten
+    // to its exit continuation) instead of halting the kernel. Any
+    // other fault falls through to the generic handlers below.
+    #[cfg(target_os = "none")]
+    if vector == 14 && crate::ring3_cell::try_reap_user_fault(frame) {
+        return;
+    }
     // Handle CPU exceptions
     if vector < 32 {
         let name = if (vector as usize) < EXCEPTION_NAMES.len() {

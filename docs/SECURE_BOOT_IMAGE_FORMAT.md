@@ -60,10 +60,32 @@ Any failed check returns false. The verifier does not mutate the image or keyrin
 
 ## 6. Integration boundary
 
-The x86_64 UEFI adapter locates the reserved `\\EFI\\AWEOS\\KERNEL.EWI` file, loads it under a fixed size cap and calls secure_handoff(). On success, the UEFI entry passes the resulting VerifiedImage to plan_verified_kernel(). The latter validates the authenticated payload as an x86_64 ELF64 ET_EXEC image and checks PT_LOAD ranges, permissions, alignment/congruence, W^X, overlap and equality of the ELF entry with the signed manifest entry. It returns a bounded load plan only; it does not write segment memory, construct page tables or transfer control.
+The x86_64 UEFI adapter now locates the reserved `\\EFI\\AWEOS\\KERNEL.EWI` file, loads it with a fixed size cap, and invokes `secure_handoff()` before attempting the retry-bounded `ExitBootServices` transaction. The image verifier and trust store are therefore connected to the firmware control path in source.
 
-The production trust-key arrays in uefi_main.rs remain empty. The current ESP builder does not package KERNEL.EWI, so the OVMF smoke reports KERNEL:FILE_NOT_FOUND and BOOT_BLOCKED:TRUST_ROOT_NOT_CONFIGURED. It explicitly requires EBS:DONE to be absent. Thus neither positive signature verification, ELF planning in firmware nor successful ExitBootServices is currently proven by OVMF.
+The production trust-key arrays in `uefi_main.rs` remain empty, and the
+production ESP image still packages no `KERNEL.EWI`, so the production
+OVMF smoke reaches UEFI entry, allocator and initial memory-map
+validation, then reports `KERNEL:FILE_NOT_FOUND` and
+`BOOT_BLOCKED:TRUST_ROOT_NOT_CONFIGURED`. The workflow explicitly
+requires that `EBS:DONE` is absent in that production configuration.
 
-The ExitBootServices transaction is implemented with a static 64 KiB buffer, bounded retries, final-map validation, loader-range coverage checks and final BootInfo reconstruction; its pure validation logic has unit tests. After a successful firmware call, the current UEFI path still halts at KERNEL_ENTRY_PENDING. It does not yet copy ELF PT_LOAD segments into their destinations, establish the required page mappings/stack or transfer control to CellKernel.
+The CI-only ephemeral-key validation step is implemented and observed
+(2026-12-17, `scripts/qemu-uefi-test-boot.sh`, evidence in
+`docs/BOOT_EVIDENCE.md`): `scripts/sign_kernel_ewi.py` generates an
+ephemeral Ed25519 pair in memory, signs `KERNEL.EWI`, writes only the
+public key, and discards the private seed; the aweloader
+`test-trust-root` feature compiles that one public key in (build fails
+without it) and announces itself as non-production at entry; the ESP
+builder optionally places the image at `EFI/AWEOS/KERNEL.EWI`. Under
+QEMU/OVMF the valid image verified, passed transfer planning and
+`ExitBootServices`, was copied to its segment destinations, and control
+transferred to CellKernel, which reached RUNNING from the real UEFI
+memory map. A one-byte-tampered image was rejected at verification with
+no `ExitBootServices` and no kernel execution.
 
-The next validation step is a CI-only ephemeral signing key and test-only trust root: package a matching signed KERNEL.EWI, prove the valid-image path through ExitBootServices under OVMF, and separately reject unsigned, tampered, unknown-key and rollback images. Never place the private test key in the repository or boot image. Production key provisioning, rotation, persistent revocation/anti-rollback, hardware UEFI Secure Boot integration and physical-hardware validation remain open.
+That is test trust only: anyone can mint an ephemeral pair and a
+matching loader, so a `test-trust-root` build must never ship.
+Production key provisioning, rotation, persistent revocation/
+anti-rollback, hardware UEFI Secure Boot integration and
+physical-hardware validation remain separate requirements. Do not
+describe this as end-to-end Secure Boot until those gates pass.

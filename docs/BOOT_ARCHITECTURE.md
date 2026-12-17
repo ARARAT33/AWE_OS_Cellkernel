@@ -38,13 +38,11 @@ Firmware
   -> init service
 ```
 
-## Current x86_64 UEFI evidence (2026-12-16)
+## Current x86_64 UEFI evidence (2026-12-14)
 
-The x86_64 UEFI application executes from the removable-media fallback path under OVMF. The smoke validates UEFI entry, the pool allocator probe and initial memory-map parsing/normalization. The image has no KERNEL.EWI and the immutable production trust configuration is empty, so the firmware run stops at the expected fail-closed result.
+The repository now contains an x86_64 UEFI application that is executed by OVMF from the removable-media fallback path. The current smoke gate validates the entry marker, UEFI pool allocator probe, initial memory-map parsing/normalization and the fail-closed state. The current image does not contain `\\EFI\\AWEOS\\KERNEL.EWI`, and the immutable production trust configuration is empty, so OVMF intentionally stops before the verified-image and ExitBootServices path.
 
-The source path now calls secure_handoff() and, after successful verification, plan_verified_kernel(). That planner accepts only x86_64 ELF64 ET_EXEC images, validates PT_LOAD bounds, permissions, alignment/congruence, W^X, overlap and the signed-manifest/ELF entry match. Host integration tests cover a valid signed ELF, a signed malformed payload and an entry mismatch. It is a plan only: there is no segment copy, page-table mapping, stack construction or control transfer.
-
-The current OVMF log reports ENTRY:PASS, ALLOCATOR:PASS, MEMMAP:PASS (114 descriptors; normalized usable bytes 487,288,832), KERNEL:FILE_NOT_FOUND and BOOT_BLOCKED:TRUST_ROOT_NOT_CONFIGURED. It requires BOOTINFO:FINAL_MAP_DEFERRED and absence of EBS:DONE. Therefore the verified-image planner and successful ExitBootServices path are not exercised in firmware. The separate GRUB/Multiboot2 QEMU smoke reaches the kernel-alive marker but is not evidence of UEFI handoff.
+The source includes a bounded signed-image file loader, the Ed25519/SHA-256 `secure_handoff()` call path and a retry-bounded ExitBootServices transaction. Those latter stages are not yet positively exercised in firmware. The transaction's successful path currently halts at `KERNEL_ENTRY_PENDING`; there is no UEFI ELF segment loader or UEFI-to-kernel control transfer. The separate GRUB/Multiboot2 QEMU smoke reaches the kernel's alive marker but is not evidence for the UEFI handoff.
 
 ## Design requirement
 

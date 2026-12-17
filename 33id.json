@@ -1,0 +1,52 @@
+{
+  "$schema": "https://33id.awe/schemas/project-manifest.schema.json",
+  "schemaVersion": 1,
+  "project": "AWE_OS_Cellkernel",
+  "repository": "https://github.com/ARARAT33/AWE_OS_Cellkernel",
+  "role": "Independent Rust kernel and OS development project (CellKernel). Distinct from the Linux-based AWEOS: source trees and runtime are not merged, and neither project depends on the other, on AWENET, or on 33ID at runtime.",
+  "deployment": "Development project, not a finished daily-driver OS. Rust workspace (boot protocol/UEFI loader, kernel, kernel-bin, services, apps, tools); x86_64 BIOS/Multiboot2 and UEFI artifacts built in CI. UEFI path currently fails closed without a signed KERNEL.EWI and provisioned trust root; kernel control transfer from UEFI is not yet demonstrated.",
+  "identity": {
+    "standard": "33ID",
+    "status": "partial",
+    "notes": "Host-side enrollment producer scripts/cellkernel-identity.py (2026-12-17, local branch): operator-run init/show/announce/account-manifest/invite/bundle/assemble with real Ed25519 keys (0600 state dir outside the repo), enrolling AWE_OS_Cellkernel/cellkernel-node under a local account root, linked-local-only, approved 0; emitted records re-validated in-tool and by the 33ID checker. The kernel itself implements no 33ID runtime interface and gains no runtime dependency on 33ID; services/identityd remains a local contract, not 33ID conformance evidence."
+  },
+  "capabilities": [
+    "implemented-uncompiled: UEFI loader ELF64 PT_LOAD planning + transfer-plan validation (entry binding, physical overlap/congruence, reserved-range and stack checks) wired into UEFI entry after signed-image verifier, plus bounded segment-copy step derivation with payload re-validation and a pre-validating segment-copy executor over a physical-memory abstraction (not yet wired to real memory/EBS) and loader-owned initial kernel stack selection (guard page recorded and protected from segment/reserved overlap in transfer planning, SysV initial RSP = top-8 planned, validated region included in ExitBootServices required ranges, segment destinations proven conventional-memory-covered in the final recaptured map on every EBS retry, legacy low-memory (<1MiB) segment/stack/copy placement rejected); ELF entry must be file-backed (not BSS tail), ACPI XSDT entries bounded by declared table length, UEFI descriptors with unaligned physical start rejected, GPT entry-size/revision/array-extent and VirtIO-PCI BAR-type validation hardened; no copy, mapping, stack switch or control transfer executed yet, Rust CI/QEMU verification pending; ACPI RSDP discovery from UEFI configuration table behind fail-closed validator, recorded into BootInfo.acpi_rsdp, plus validated XSDT entry walk as pure logic (tables beyond RSDP not dereferenced, no ACPI runtime claimed)",
+    "implemented: x86_64 GDT/TSS/IDT, interrupt primitives, PIT timer and single-core ring-0 kernel-thread preemptive scheduler (QEMU evidence in PROJECT_STATUS.md)",
+    "implemented: physical frame allocation with boot-owned range reservations, four-level page-table builders, kernel-half layout contract, CR3 root/activation validation contracts (no production CR3 switch or Ring 3 isolation enabled)",
+    "implemented: user address-space contract with W^X, no-HUGE and no-GLOBAL user-leaf policy enforced in valid_user_mapping (frame 0 never a valid mapping target), checked user-copy contract over a supplied backend",
+    "implemented: capability, IPC, syscall ABI and service-registry foundations; PCI enumeration with header-type/BAR decode and multifunction-aware scan, VirtIO contracts and probe primitives",
+    "implemented: bounded block storage, GPT, VFS, journaling and RAM-disk contracts/tests; IPv4/UDP/TCP transport foundations",
+    "missing: UEFI ExitBootServices-to-kernel control transfer with signed KERNEL.EWI and provisioned trust root, demonstrated end-to-end in OVMF/QEMU",
+    "missing: per-process CR3 switching, TLB invalidation/shootdown, Ring 3 entry and QEMU-proven user/kernel isolation",
+    "missing: SMP, APIC/IOAPIC runtime, demand paging, copy-on-write and page-fault resolution",
+    "missing: VirtIO block request/completion, flush and durable persistence proof; NIC-backed networking and multi-node runtime",
+    "missing: ARM64/RISC-V runtime validation and physical-hardware testing",
+    "partial: 33ID enrollment producer is host-side only (scripts/cellkernel-identity.py, cellkernel-node announcement/bundle, linked-local-only, approved 0); kernel-runtime 33ID identity interface, AWENET integration and AWEOS integration still missing (all optional, none required at runtime)"
+  ],
+  "infrastructure": {
+    "paidServices": false,
+    "backendRequired": false,
+    "hosting": "none; GitHub source repository and free CI artifacts only, no backend, database or paid hosting"
+  },
+  "conformance": {
+    "status": "documented",
+    "maturityLevel": 1,
+    "score": null,
+    "grade": "Not graded",
+    "evidence": [
+      "https://github.com/ARARAT33/AWE_OS_Cellkernel/commit/af01da6da64ee99fec53494850ac67546f592703",
+      "https://github.com/ARARAT33/AWE_OS_Cellkernel/blob/af01da6da64ee99fec53494850ac67546f592703/PROJECT_STATUS.md",
+      "https://github.com/ARARAT33/AWE_OS_Cellkernel/blob/af01da6da64ee99fec53494850ac67546f592703/README.md",
+      "https://github.com/ARARAT33/AWE_OS_Cellkernel/blob/af01da6da64ee99fec53494850ac67546f592703/kernel/src/memory/paging.rs",
+      "https://github.com/ARARAT33/AWE_OS_Cellkernel/blob/af01da6da64ee99fec53494850ac67546f592703/kernel/src/memory/address_space.rs"
+    ]
+  },
+  "release": {
+    "changelog": "CHANGELOG.md",
+    "channel": "dev",
+    "version": "0.2.1"
+  },
+  "auditedCommit": "af01da6da64ee99fec53494850ac67546f592703",
+  "auditedAt": "2026-12-16"
+}

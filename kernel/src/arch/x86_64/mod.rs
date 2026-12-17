@@ -49,6 +49,20 @@ pub fn serial_write_byte(byte: u8) {
     }
 }
 
+/// Non-blocking COM1 receive poll: `Some(byte)` when the UART line-status
+/// register reports data ready (LSR bit 0), `None` otherwise. This does
+/// not initialize the UART; boot/firmware owns that setup, exactly as for
+/// the write path. Polling only — no IRQ is claimed or enabled here.
+pub fn serial_try_read_byte() -> Option<u8> {
+    unsafe {
+        if io_in8(0x3FD) & 0x01 == 0 {
+            None
+        } else {
+            Some(io_in8(0x3F8))
+        }
+    }
+}
+
 pub fn serial_write_str(s: &str) {
     for b in s.bytes() {
         serial_write_byte(b);

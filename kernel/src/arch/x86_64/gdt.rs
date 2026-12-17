@@ -69,6 +69,25 @@ impl GdtEntry {
             base_high: 0,
         }
     }
+
+    /// Descriptor access byte: P | DPL | S | type.
+    pub const fn access(&self) -> u8 {
+        self.access
+    }
+
+    /// Descriptor privilege level (access bits 5..6).
+    pub const fn dpl(&self) -> u8 {
+        (self.access >> 5) & 0x3
+    }
+
+    pub const fn is_present(&self) -> bool {
+        self.access & 0x80 != 0
+    }
+
+    /// Long-mode (L) bit of the granularity byte; required for 64-bit code.
+    pub const fn is_long_mode(&self) -> bool {
+        self.granularity & 0x20 != 0
+    }
 }
 
 #[repr(C, packed)]
@@ -129,6 +148,24 @@ impl Tss64 {
         }
     }
 
+    /// Assign the ring-0 stack top the CPU loads from the TSS on a
+    /// privilege-raising interrupt/exception from Ring 3. Fail-closed:
+    /// a null, misaligned, or non-canonical top is refused and rsp0 is
+    /// left untouched, instead of faulting on the first user interrupt.
+    pub fn set_rsp0(&mut self, stack_top: u64) -> Result<(), &'static str> {
+        if stack_top == 0 {
+            return Err("TSS rsp0 must be non-zero");
+        }
+        if stack_top & 0xF != 0 {
+            return Err("TSS rsp0 must be 16-byte aligned");
+        }
+        if !is_canonical_x86_64_48(stack_top) {
+            return Err("TSS rsp0 must be canonical");
+        }
+        self.rsp0 = stack_top;
+        Ok(())
+    }
+
     /// Assign a stack top to an Interrupt Stack Table slot.
     ///
     /// The slot index is the architectural IST number (1..=7), matching the
@@ -176,6 +213,11 @@ impl Tss64 {
     }
 }
 
+// GDT layout is SYSCALL/SYSRET-shaped: SYSCALL derives kernel SS as
+// kernel CS+8 (0x08 -> 0x10); SYSRET derives user SS/CS as base+8/base+16,
+// so user data must sit exactly one descriptor below user code
+// (0x18 -> 0x20, RPL 3). `syscall::validate_syscall_msr_config` enforces
+// this pairing before STAR is programmed; do not reorder these entries.
 pub const KERNEL_CODE_SELECTOR: u16 = 0x08;
 pub const KERNEL_DATA_SELECTOR: u16 = 0x10;
 pub const USER_DATA_SELECTOR: u16 = 0x1B; // 0x18 | 3
@@ -270,13 +312,20 @@ struct GdtDescriptor {
     base: u64,
 }
 
-pub fn init_gdt(kernel_stack_top: u64) {
+/// Install the GDT/TSS with `kernel_stack_top` as TSS rsp0 (the stack the
+/// CPU switches to on Ring 3 -> Ring 0 interrupts). Fail-closed: an
+/// invalid stack top loads nothing and returns false; the caller must
+/// halt rather than boot with a TSS that faults on first user interrupt.
+pub fn init_gdt(kernel_stack_top: u64) -> bool {
     unsafe {
         let tss_ptr = core::ptr::addr_of_mut!(TSS);
         let gdt_ptr = core::ptr::addr_of_mut!(GDT);
-        (*tss_ptr).rsp0 = kernel_stack_top;
+        if (*tss_ptr).set_rsp0(kernel_stack_top).is_err() {
+            return false;
+        }
         (*gdt_ptr).set_tss_ptr(tss_ptr);
         (*gdt_ptr).load_ptr();
+        true
     }
 }
 
@@ -306,6 +355,43 @@ mod tests {
         assert!(tss.set_ist(1, 0x0000_8000_0000_0000).is_err());
         assert!(tss.set_ist(1, 0xffff_7fff_ffff_fff0).is_err());
         assert_eq!(tss.ist(1), 0);
+    }
+
+    #[test]
+    fn user_segments_are_ring3_and_sysret_shaped() {
+        let gdt = Gdt::new();
+        // Ring 3 user code/data, present; user code is 64-bit (L=1).
+        assert_eq!(gdt.user_code.dpl(), 3);
+        assert_eq!(gdt.user_data.dpl(), 3);
+        assert!(gdt.user_code.is_present() && gdt.user_data.is_present());
+        assert!(gdt.user_code.is_long_mode());
+        // Kernel segments stay ring 0.
+        assert_eq!(gdt.kernel_code.dpl(), 0);
+        assert_eq!(gdt.kernel_data.dpl(), 0);
+        // Selector offsets match descriptor order, and the layout obeys
+        // SYSCALL (SS=CS+8) / SYSRET (SS one descriptor below CS) math.
+        assert_eq!(KERNEL_DATA_SELECTOR, KERNEL_CODE_SELECTOR + 8);
+        assert_eq!(USER_CODE_SELECTOR & !3, (USER_DATA_SELECTOR & !3) + 8);
+        assert_eq!(USER_CODE_SELECTOR & 3, 3);
+        assert_eq!(USER_DATA_SELECTOR & 3, 3);
+        assert_eq!(TSS_SELECTOR, (USER_CODE_SELECTOR & !3) + 8);
+        // Null descriptor is not present.
+        assert!(!gdt.null.is_present());
+        assert_eq!(gdt.null.access(), 0);
+    }
+
+    #[test]
+    fn set_rsp0_fails_closed() {
+        let mut tss = Tss64::new();
+        assert!(tss.set_rsp0(0x0000_0000_0090_0000).is_ok());
+        let rsp0 = tss.rsp0;
+        assert_eq!(rsp0, 0x90_0000);
+        for top in [0, 0x9001, 0x0000_8000_0000_0000, 0xffff_7fff_ffff_fff0] {
+            assert!(tss.set_rsp0(top).is_err(), "top={top:#x}");
+            // Refused values never overwrite the installed rsp0.
+            let rsp0 = tss.rsp0;
+            assert_eq!(rsp0, 0x90_0000);
+        }
     }
 
     #[test]

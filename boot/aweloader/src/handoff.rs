@@ -1,5 +1,3 @@
-#![no_std]
-
 //! Fail-closed secure-handoff contract for the AWEOS boot path.
 //!
 //! This module defines the only accepted shape of a verified kernel image
@@ -16,11 +14,11 @@
 //!   whose SHA-256 digest and Ed25519-authenticated manifest are verified
 //!   against the immutable boot trust store before handoff.
 //!
-//! The x86_64 UEFI entry now calls this verifier and, on success, passes
-//! the resulting VerifiedImage to the ELF64 load planner. The production
-//! trust root remains empty and the current OVMF image has no KERNEL.EWI, so
-//! the positive path is not yet exercised in firmware. Nothing here claims
-//! end-to-end Secure Boot.
+//! The UEFI entry consumes this contract and then requires a validated
+//! transfer plan (see transfer_plan) before ExitBootServices. No
+//! production trust root is provisioned yet, and QEMU
+//! unsigned/tampered-image rejection assertions remain explicit future
+//! work. Nothing here claims end-to-end Secure Boot.
 
 use crate::LoaderState;
 use crate::security::{Manifest, SIGNATURE_BLOCK_SIZE, SignatureBlock, parse_signature_block};
@@ -394,25 +392,13 @@ mod tests {
         bytes
     }
 
-    /// Build the default signed test payload plus its trust store.
+    /// Build a complete, correctly signed image plus its trust store.
     fn signed_image_fixture(seed: u8, key_id: u32) -> (Vec<u8>, BootTrustStore, SigningKey) {
-        let payload: Vec<u8> = (0..PAYLOAD_SIZE as usize)
-            .map(|index| (index as u8).wrapping_add(3))
-            .collect();
-        signed_image_with_payload(seed, key_id, &payload, 0xffff_8000_0000_1000)
-    }
-
-    /// Sign an arbitrary payload so integration tests can distinguish
-    /// signature validity from executable-format validity.
-    fn signed_image_with_payload(
-        seed: u8,
-        key_id: u32,
-        payload: &[u8],
-        kernel_entry: u64,
-    ) -> (Vec<u8>, BootTrustStore, SigningKey) {
         let signing = signing_key(seed);
-        let mut image = vec![0u8; PAYLOAD_OFFSET as usize + payload.len()];
-        image[PAYLOAD_OFFSET as usize..].copy_from_slice(payload);
+        let mut image = vec![0u8; PAYLOAD_OFFSET as usize + PAYLOAD_SIZE as usize];
+        for (index, byte) in image[PAYLOAD_OFFSET as usize..].iter_mut().enumerate() {
+            *byte = (index as u8).wrapping_add(3);
+        }
 
         let manifest = Manifest {
             magic: AWEOS_IMAGE_MAGIC,
@@ -422,8 +408,8 @@ mod tests {
             architecture: Architecture::X86_64 as u32,
             flags: FLAG_SIGNED,
             image_offset: PAYLOAD_OFFSET,
-            image_size: payload.len() as u64,
-            kernel_entry,
+            image_size: PAYLOAD_SIZE,
+            kernel_entry: 0xffff_8000_0000_1000,
             min_boot_version: 0,
             reserved: 0,
             image_digest: Sha256::digest(&image[PAYLOAD_OFFSET as usize..]).into(),
@@ -453,73 +439,6 @@ mod tests {
             })
             .unwrap();
         (wire, store, signing)
-    }
-
-    const ELF_TEST_ENTRY: u64 = 0xffff_ffff_8010_00b0;
-
-    fn elf64_kernel_payload() -> Vec<u8> {
-        let mut payload = vec![0u8; 0x2000];
-        payload[..4].copy_from_slice(b"\x7fELF");
-        payload[4] = 2; // ELFCLASS64
-        payload[5] = 1; // little-endian
-        payload[6] = 1; // ELF version
-        payload[16..18].copy_from_slice(&2u16.to_le_bytes()); // ET_EXEC
-        payload[18..20].copy_from_slice(&62u16.to_le_bytes()); // EM_X86_64
-        payload[24..32].copy_from_slice(&ELF_TEST_ENTRY.to_le_bytes());
-        payload[32..40].copy_from_slice(&64u64.to_le_bytes()); // e_phoff
-        payload[54..56].copy_from_slice(&56u16.to_le_bytes()); // e_phentsize
-        payload[56..58].copy_from_slice(&1u16.to_le_bytes()); // e_phnum
-
-        let ph = &mut payload[64..120];
-        ph[0..4].copy_from_slice(&1u32.to_le_bytes()); // PT_LOAD
-        ph[4..8].copy_from_slice(&5u32.to_le_bytes()); // PF_R | PF_X
-        ph[8..16].copy_from_slice(&176u64.to_le_bytes());
-        ph[16..24].copy_from_slice(&ELF_TEST_ENTRY.to_le_bytes());
-        ph[24..32].copy_from_slice(&ELF_TEST_ENTRY.to_le_bytes());
-        ph[32..40].copy_from_slice(&0x1000u64.to_le_bytes());
-        ph[40..48].copy_from_slice(&0x1000u64.to_le_bytes());
-        ph[48..56].copy_from_slice(&0x1000u64.to_le_bytes());
-        payload
-    }
-
-    #[test]
-    fn signed_elf_payload_is_planned_only_after_verification() {
-        let payload = elf64_kernel_payload();
-        let (image, store, _) = signed_image_with_payload(0x42, 7, &payload, ELF_TEST_ENTRY);
-        let verified = secure_handoff(&image, Architecture::X86_64, &store).unwrap();
-        let plan = crate::kernel_image::plan_verified_kernel(&verified).unwrap();
-
-        assert_eq!(plan.entry(), ELF_TEST_ENTRY);
-        assert_eq!(plan.segments().len(), 1);
-        assert_eq!(plan.total_memory(), 0x1000);
-        assert!(plan.segments()[0].executable);
-        assert!(!plan.segments()[0].writable);
-    }
-
-    #[test]
-    fn signed_but_malformed_elf_is_rejected_by_the_load_planner() {
-        let payload = vec![0xA5; 0x2000];
-        let (image, store, _) = signed_image_with_payload(0x42, 7, &payload, ELF_TEST_ENTRY);
-        let verified = secure_handoff(&image, Architecture::X86_64, &store).unwrap();
-
-        assert_eq!(
-            crate::kernel_image::plan_verified_kernel(&verified),
-            Err(crate::kernel_image::VerifiedKernelPlanError::InvalidImage(
-                crate::kernel_image::KernelImageError::BadMagic
-            ))
-        );
-    }
-
-    #[test]
-    fn signed_manifest_entry_must_match_the_elf_entry() {
-        let payload = elf64_kernel_payload();
-        let (image, store, _) = signed_image_with_payload(0x42, 7, &payload, ELF_TEST_ENTRY + 1);
-        let verified = secure_handoff(&image, Architecture::X86_64, &store).unwrap();
-
-        assert_eq!(
-            crate::kernel_image::plan_verified_kernel(&verified),
-            Err(crate::kernel_image::VerifiedKernelPlanError::EntryPointMismatch)
-        );
     }
 
     #[test]

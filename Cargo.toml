@@ -54,3 +54,16 @@ panic = "abort"
 opt-level = 3
 lto = "fat"
 codegen-units = 1
+
+# The kernel image must fit the BIOS stage1 staging window
+# (0x8000..0x9f000, guarded in scripts/make_images.py). At
+# opt-level 3 the merged kernel PT_LOAD span outgrew that window
+# (630784 > 622592 bytes, 2026-12-17) and BIOS/ISO images could
+# not be built at all; size-optimizing just the kernel packages
+# brings text from ~281 KiB to ~190 KiB. Revisit when stage1
+# gains a chunked loader.
+[profile.release.package.aweos-kernel]
+opt-level = "s"
+
+[profile.release.package.aweos-kernel-bin]
+opt-level = "s"

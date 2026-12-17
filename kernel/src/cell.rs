@@ -508,6 +508,28 @@ impl<const N: usize, const C: usize, const Q: usize, const S: usize> CellManager
         self.find_index(id).and_then(|index| self.cells[index])
     }
 
+    /// Copy registered cell descriptors, in slot order, into a caller
+    /// buffer for read-only consumers such as the shell `cells` command.
+    /// Returns the total number of registered cells, which may exceed
+    /// `out.len()`; slots past the copied entries are set to `None` so a
+    /// reused buffer cannot leak stale descriptors. Comparing the return
+    /// value with the number of `Some` entries tells the caller whether
+    /// the snapshot is complete.
+    pub fn descriptors_snapshot(&self, out: &mut [Option<CellDescriptor>]) -> usize {
+        let mut written = 0;
+        for descriptor in self.cells.iter().flatten() {
+            if written == out.len() {
+                break;
+            }
+            out[written] = Some(*descriptor);
+            written += 1;
+        }
+        for slot in &mut out[written..] {
+            *slot = None;
+        }
+        self.count
+    }
+
     /// Register a cell only against a process that already exists in the
     /// ProcessManager in Created state. The process ID remains owned by that
     /// manager and is never synthesized or recycled by the CellManager.

@@ -1,5 +1,6 @@
 #![no_std]
 pub mod android;
+pub mod block_layer;
 pub mod bus;
 pub mod compat;
 pub mod contract;
@@ -41,6 +42,7 @@ pub mod product_gate;
 pub mod ps2;
 pub mod universal;
 pub mod virtio;
+pub mod virtio_blk_real;
 pub mod virtio_block;
 pub mod virtio_pci;
 pub mod windows;
@@ -111,7 +113,17 @@ pub use pci::{
     PciFunction,
 };
 pub use pci_virtio_probe::{
-    MAX_VIRTIO_PROBES, ProbeError as VirtioProbeError, VirtioDeviceKind, VirtioPciProbe,
+    MAX_VIRTIO_PROBES, MmioWrite32, MsixAllEntriesProof, MsixConfigEnablePlan,
+    MsixConfigEnableReceipt, MsixConfigSink, MsixConfigWriteToken, MsixEntryDisposition,
+    MsixEntryProgrammingSession, MsixEntryReadbackReceipt, MsixFunctionMaskClearPlan,
+    MsixFunctionMaskClearReceipt, MsixIdtVectorProof, MsixMaskedEnablePath, MsixMaskedEntryReceipt,
+    MsixPbaActivationProof, MsixPbaReadBackend, MsixPbaReadbackReceipt, MsixPbaWindowSink,
+    MsixRemaskReadbackReceipt, MsixTableActivationProof, MsixUnmaskPlan, MsixUnmaskReceipt,
+    MsixUnmaskToken, MsixVectorPlan, MsixWindowSink, MsixWriteBackend, PciCf8ConfigSink,
+    PciFunctionOwnershipProof,
+    ProbeError as VirtioProbeError, VirtioDeviceKind, VirtioMmioPlans, VirtioPciProbe,
+    VirtioProbeInputs, VolatileMsixBackend, VolatileMsixPbaBackend, VolatileMsixPbaSink,
+    VolatileMsixSink, pci_cf8_address, pci_cfc_port16,
 };
 pub use product_gate::{ProductGate, ProductGateError};
 pub use universal::{
@@ -125,5 +137,9 @@ pub use virtio_block::{
     BlockCompletion, BlockError, BlockOp, BlockRequest, MAX_REQUEST_SECTORS, SECTOR_SIZE,
     VirtioBlockConfig, VirtioBlockQueue,
 };
-pub use virtio_pci::{Bar, PciError, VIRTIO_VENDOR_ID, VirtioPciCapabilities, VirtioPciTransport};
+pub use virtio_pci::{
+    Bar, MsixCapRegions, PciError, VIRTIO_VENDOR_ID, VirtioCapRegion, VirtioNotifyRegion,
+    VirtioPciCapRegions, VirtioPciCapabilities, VirtioPciCapabilityPlan, VirtioPciTransport,
+    parse_virtio_pci_capabilities,
+};
 pub use windows::WindowsLayer;

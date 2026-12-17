@@ -38,6 +38,11 @@ fn linked_kernel_image_range() -> Option<(u64, u64)> {
 const MULTIBOOT1_BOOTLOADER_MAGIC: u32 = 0x2BAD_B002;
 #[cfg(not(test))]
 const MULTIBOOT2_BOOTLOADER_MAGIC: u32 = 0x36D7_6289;
+/// aweloader UEFI handoff: EAX = this magic ("UEFI"), EBX = physical
+/// address of the loader-built BootInfo. Must match UEFI_BOOT_MAGIC in
+/// boot/aweloader/src/uefi_main.rs.
+#[cfg(not(test))]
+const UEFI_BOOT_MAGIC: u32 = 0x5545_4649;
 #[cfg(not(test))]
 const MAX_MEMORY_REGIONS: usize = awe_boot_protocol::MAX_MEMORY_REGIONS as usize;
 #[cfg(not(test))]
@@ -350,6 +355,15 @@ pub extern "C" fn rust_main(boot_magic: u32, boot_info_addr: u64) -> ! {
             halt_forever();
         }
         parse_multiboot2(boot_info_addr as usize)
+    } else if boot_magic == UEFI_BOOT_MAGIC {
+        serial_write(b"AWEOS boot: x86_64 UEFI entry (aweloader)\r\n");
+        match parse_uefi_boot_info(boot_info_addr as usize) {
+            Some(info) => info,
+            None => {
+                serial_write(b"AWEOS: invalid UEFI BootInfo handoff\r\n");
+                halt_forever();
+            }
+        }
     } else {
         serial_write(b"AWEOS boot: x86_64 Direct/PVH entry\r\n");
         fallback_boot_info()
@@ -371,6 +385,16 @@ pub extern "C" fn rust_main(boot_magic: u32, boot_info_addr: u64) -> ! {
                 activate_bootstrap_identity_map();
             }
             serial_write(b"AWEOS: x86_64 bootstrap paging = ACTIVE\r\n");
+            // Real virtio-blk device path, now that the bootstrap
+            // tables are the active CR3 (the MMIO mapping installs
+            // into them; during kernel_entry the boot stub's tables
+            // are still live). Interrupts are still masked and the
+            // scheduler threads have not run yet, so the polled
+            // probe is atomic. Absent device = one skipped line;
+            // any failed stage fails closed and boot continues.
+            // See aweos_kernel::drivers::virtio_blk_real.
+            #[cfg(target_arch = "x86_64")]
+            aweos_kernel::drivers::virtio_blk_real::probe_block_device();
             serial_write(b"AWEOS: kernel state = RUNNING\r\n");
         }
         KernelBootStatus::InvalidBootInfo => {
@@ -431,6 +455,45 @@ fn halt_forever() -> ! {
             core::arch::asm!("hlt", options(nomem, nostack, preserves_flags));
         }
     }
+}
+
+/// Consume the aweloader UEFI BootInfo. The loader's BootInfo and region
+/// array live in loader-owned memory that the map itself marks reserved,
+/// but the kernel copies both into its own storage anyway so nothing
+/// later depends on loader memory staying untouched. Any structural
+/// defect fails closed (None); region contents are validated by
+/// kernel_entry's allocator construction.
+#[cfg(not(test))]
+fn parse_uefi_boot_info(addr: usize) -> Option<BootInfo> {
+    if addr == 0 {
+        return None;
+    }
+    let info = unsafe { core::ptr::read_unaligned(addr as *const BootInfo) };
+    if info.magic != AWE_BOOT_MAGIC
+        || info.version != awe_boot_protocol::AWE_BOOT_VERSION
+        || (info.size as usize) < core::mem::size_of::<BootInfo>()
+        || info.architecture != Architecture::X86_64
+        || info.cpu_count == 0
+        || info.memory_regions.is_null()
+        || info.memory_region_count == 0
+        || info.memory_region_count as usize > MAX_MEMORY_REGIONS
+    {
+        return None;
+    }
+    let regions_ptr = core::ptr::addr_of_mut!(MEMORY_REGIONS) as *mut MemoryRegion;
+    for index in 0..info.memory_region_count as usize {
+        let region = unsafe { core::ptr::read_unaligned(info.memory_regions.add(index)) };
+        if region.length == 0 {
+            return None;
+        }
+        unsafe {
+            core::ptr::write(regions_ptr.add(index), region);
+        }
+    }
+    Some(BootInfo {
+        memory_regions: regions_ptr,
+        ..info
+    })
 }
 
 #[cfg(not(test))]

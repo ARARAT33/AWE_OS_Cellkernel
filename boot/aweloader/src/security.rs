@@ -1,5 +1,3 @@
-#![no_std]
-
 use awe_boot_protocol::{AWE_BOOT_VERSION, Architecture, BootInfo};
 use ed25519_dalek::{Signature, VerifyingKey};
 use sha2::{Digest, Sha256};

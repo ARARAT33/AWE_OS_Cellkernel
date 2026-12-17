@@ -1,5 +1,3 @@
-#![no_std]
-
 use awe_boot_protocol::{
     AWE_BOOT_MAGIC, AWE_BOOT_VERSION, Architecture, BootInfo, MEMORY_REGION_MMIO,
     MEMORY_REGION_RECLAIMABLE, MEMORY_REGION_RESERVED, MEMORY_REGION_USABLE, MemoryRegion,
@@ -201,7 +199,7 @@ pub const fn uefi_type_to_region_kind(typ: u32) -> u32 {
 
 /// Converts a UEFI memory descriptor into the AWEOS normalized memory-region form.
 pub fn descriptor_to_region(d: &UefiMemoryDescriptor) -> Option<MemoryRegion> {
-    if d.typ != EFI_CONVENTIONAL_MEMORY || d.number_of_pages == 0 {
+    if d.typ != EFI_CONVENTIONAL_MEMORY || d.number_of_pages == 0 || d.physical_start & 0xfff != 0 {
         return None;
     }
     let length = d.number_of_pages.checked_mul(4096)?;
@@ -218,7 +216,7 @@ pub fn descriptor_to_region(d: &UefiMemoryDescriptor) -> Option<MemoryRegion> {
 /// Zero-length descriptors describe nothing and are skipped by the caller.
 /// Returns None only for a physical range that overflows 64 bits.
 pub fn descriptor_to_typed_region(d: &UefiMemoryDescriptor) -> Option<MemoryRegion> {
-    if d.number_of_pages == 0 {
+    if d.number_of_pages == 0 || d.physical_start & 0xfff != 0 {
         return None;
     }
     let length = d.number_of_pages.checked_mul(4096)?;
@@ -251,6 +249,11 @@ pub enum MemoryMapParseError {
     RegionCapacityExceeded,
     /// A descriptor's physical range overflows the 64-bit address space.
     DescriptorOverflow,
+    /// A descriptor's physical start is not 4 KiB page aligned. UEFI
+    /// descriptors describe whole pages; an unaligned start would hand
+    /// the kernel allocator a region whose first partial page overlaps
+    /// whatever precedes it.
+    DescriptorUnaligned,
     /// Descriptors are not in non-decreasing physical-start order.
     MapUnsorted,
     /// Two normalized regions overlap.
@@ -321,6 +324,9 @@ pub fn summarize_memory_map(
     let mut descriptor_count = 0usize;
     for descriptor in parse_memory_map(buffer, descriptor_size)? {
         descriptor_count += 1;
+        if descriptor.number_of_pages != 0 && descriptor.physical_start & 0xfff != 0 {
+            return Err(MemoryMapParseError::DescriptorUnaligned);
+        }
         if let Some(region) = descriptor_to_region(&descriptor) {
             let slot = regions
                 .get_mut(conventional_region_count)
@@ -411,12 +417,27 @@ pub fn normalize_memory_map(
             if descriptor.number_of_pages == 0 {
                 continue;
             }
+            if descriptor.physical_start & 0xfff != 0 {
+                // Overflow takes precedence so a range that both wraps
+                // and is unaligned reports the more severe defect.
+                let overflows = descriptor
+                    .number_of_pages
+                    .checked_mul(4096)
+                    .and_then(|len| descriptor.physical_start.checked_add(len))
+                    .is_none();
+                if !overflows {
+                    return Err(MemoryMapParseError::DescriptorUnaligned);
+                }
+            }
             return Err(MemoryMapParseError::DescriptorOverflow);
         };
         let region_end = region
             .base
             .checked_add(region.length)
             .ok_or(MemoryMapParseError::DescriptorOverflow)?;
+        if region.base & 0xfff != 0 {
+            return Err(MemoryMapParseError::DescriptorUnaligned);
+        }
 
         // The firmware map must be sorted by physical address; a map that
         // goes backwards cannot be trusted for allocator handoff.
@@ -838,5 +859,28 @@ mod tests {
             normalize_memory_map(&buffer, EFI_DESCRIPTOR_MIN_SIZE),
             Err(MemoryMapParseError::DescriptorOverflow)
         ));
+    }
+
+    #[test]
+    fn normalize_rejects_unaligned_physical_start() {
+        let mut buffer = [0u8; EFI_DESCRIPTOR_MIN_SIZE];
+        buffer[0..40].copy_from_slice(&raw_descriptor_bytes(
+            EFI_CONVENTIONAL_MEMORY,
+            0x1000 + 0x800,
+            1,
+        ));
+        assert!(matches!(
+            normalize_memory_map(&buffer, EFI_DESCRIPTOR_MIN_SIZE),
+            Err(MemoryMapParseError::DescriptorUnaligned)
+        ));
+        assert!(matches!(
+            summarize_memory_map(&buffer, EFI_DESCRIPTOR_MIN_SIZE),
+            Err(MemoryMapParseError::DescriptorUnaligned)
+        ));
+        // A zero-length descriptor describes nothing and stays skipped
+        // even with an unaligned start.
+        buffer[0..40].copy_from_slice(&raw_descriptor_bytes(EFI_CONVENTIONAL_MEMORY, 0x1800, 0));
+        let map = normalize_memory_map(&buffer, EFI_DESCRIPTOR_MIN_SIZE).unwrap();
+        assert_eq!(map.regions().len(), 0);
     }
 }
