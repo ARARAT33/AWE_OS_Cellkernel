@@ -8,7 +8,8 @@
 //! - a bounded direct map of all boot-discoverable RAM,
 //! - kernel text/data (executed, so it cannot overlap the writable direct map),
 //! - the kernel heap,
-//! - per-CPU kernel-stack space.
+//! - per-CPU kernel-stack space,
+//! - a bounded device-MMIO window (BAR windows; never RAM, never executed).
 //!
 //! It is a contract layer, not an active mapper: nothing here installs page
 //! tables, writes CR3, or assumes the bootstrap identity map. Its job is to
@@ -53,6 +54,17 @@ pub const KERNEL_PERCPU_BASE: u64 = 0xffff_c1c0_0000_0000;
 /// Size reserved for per-CPU space (4 GiB).
 pub const KERNEL_PERCPU_SIZE: u64 = 0x1_0000_0000;
 
+/// Base of the device-MMIO window. Device BAR windows are mapped here,
+/// never through the direct map: the direct map is cacheable RAM, and a
+/// BAR physical address may alias or exceed RAM, so reusing it would give
+/// device registers cacheable, speculatively readable translations.
+pub const KERNEL_MMIO_BASE: u64 = 0xffff_c200_0000_0000;
+
+/// Size reserved for device-MMIO mappings (16 GiB). The window is bounded
+/// by design; a BAR extent that does not fit must fail closed rather than
+/// growing the region or spilling into another planned region.
+pub const KERNEL_MMIO_SIZE: u64 = 0x4_0000_0000;
+
 /// The distinct kernel virtual regions, in strict ascending order.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum KernelRegionKind {
@@ -64,6 +76,8 @@ pub enum KernelRegionKind {
     KernelHeap,
     /// Per-CPU kernel stacks.
     KernelPerCpu,
+    /// Device MMIO (BAR windows); uncacheable, writable, never executed.
+    KernelMmio,
 }
 
 /// One planned kernel virtual region.
@@ -74,7 +88,7 @@ pub struct KernelRegion {
     pub length: u64,
 }
 
-const REGION_COUNT: usize = 4;
+const REGION_COUNT: usize = 5;
 
 const fn region_table() -> [KernelRegion; REGION_COUNT] {
     [
@@ -97,6 +111,11 @@ const fn region_table() -> [KernelRegion; REGION_COUNT] {
             kind: KernelRegionKind::KernelPerCpu,
             base: KERNEL_PERCPU_BASE,
             length: KERNEL_PERCPU_SIZE,
+        },
+        KernelRegion {
+            kind: KernelRegionKind::KernelMmio,
+            base: KERNEL_MMIO_BASE,
+            length: KERNEL_MMIO_SIZE,
         },
     ]
 }
@@ -317,6 +336,11 @@ mod tests {
         let heap = kernel_region_of(KERNEL_HEAP_BASE + 0x1000).unwrap();
         let percpu = kernel_region_of(KERNEL_PERCPU_BASE + 0x1000).unwrap();
         let direct = kernel_region_of(DIRECT_MAP_BASE + 0x1000).unwrap();
+        let mmio = kernel_region_of(KERNEL_MMIO_BASE + 0x1000).unwrap();
+        assert_eq!(mmio, KernelRegionKind::KernelMmio);
+        assert_ne!(mmio, heap);
+        assert_ne!(mmio, percpu);
+        assert_ne!(mmio, direct);
         assert_ne!(text, heap);
         assert_ne!(heap, percpu);
         assert_ne!(direct, text);
@@ -325,6 +349,7 @@ mod tests {
             kernel_region_of(KERNEL_PERCPU_BASE + KERNEL_PERCPU_SIZE),
             None
         );
+        assert_eq!(kernel_region_of(KERNEL_MMIO_BASE + KERNEL_MMIO_SIZE), None);
     }
 
     #[test]

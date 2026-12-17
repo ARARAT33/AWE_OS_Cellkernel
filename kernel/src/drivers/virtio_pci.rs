@@ -85,6 +85,15 @@ pub struct VirtioPciCapabilities {
     pub notify_cfg: Bar,
     pub device_cfg: Option<Bar>,
     pub isr_cfg: Option<Bar>,
+    /// Resolved MSI-X table/PBA windows, when the function advertises
+    /// an MSI-X capability. Both-or-neither, memory-space only: the
+    /// structures are MMIO by definition, and a lone window would
+    /// mean the capability was decoded incompletely. Retained (not
+    /// just validated and dropped) so the MMIO planner can map them
+    /// under the same device policy as the VirtIO windows before any
+    /// vector is programmed.
+    pub msix_table: Option<Bar>,
+    pub msix_pba: Option<Bar>,
     /// Per-queue notify offset multiplier from the notify capability.
     pub notify_off_multiplier: u32,
     pub is_modern: bool,
@@ -105,6 +114,17 @@ impl VirtioPciCapabilities {
         if let Some(cfg) = self.isr_cfg {
             cfg.validate()?;
         }
+        match (self.msix_table, self.msix_pba) {
+            (Some(table), Some(pba)) => {
+                if table.is_io || pba.is_io {
+                    return Err(PciError::InvalidBar);
+                }
+                table.validate()?;
+                pba.validate()?;
+            }
+            (None, None) => {}
+            _ => return Err(PciError::InvalidBar),
+        }
         // Resolved windows in the same address space must be
         // disjoint. The capability parser proves same-BAR regions
         // do not overlap, but regions in different BARs (or caps
@@ -116,6 +136,8 @@ impl VirtioPciCapabilities {
             Some(self.notify_cfg),
             self.device_cfg,
             self.isr_cfg,
+            self.msix_table,
+            self.msix_pba,
         ];
         for (index, first) in windows.iter().enumerate() {
             for second in &windows[index + 1..] {
@@ -362,7 +384,20 @@ fn standard_cap_min_len(cap_id: u8, config: &[u8], at: usize) -> Option<Result<u
                 (true, false) => 44,
             }
         }
-        PCI_CAP_ID_MSIX => 12,
+        PCI_CAP_ID_MSIX => {
+            // Message Control at +2: table size bits 10:0, bits
+            // 13:11 reserved, function mask bit 14, enable bit 15.
+            // A nonzero reserved field cannot come from a real
+            // function: malformed rather than sized by guesswork
+            // (same rule as MSI reserved bits / version-0 PM/PCIe).
+            // Table size, mask, and enable are not checked here:
+            // the table/PBA windows are cross-checked by the
+            // caller, and firmware may leave MSI-X enabled.
+            if read_u16le(config, at + 2) & 0x3800 != 0 {
+                return Some(Err(PciError::InvalidCapabilityList));
+            }
+            12
+        }
         PCI_CAP_ID_FPB => 36,
         PCI_CAP_ID_SATA => {
             // Register-location dword at +4; the inline form
@@ -452,6 +487,11 @@ pub struct VirtioNotifyRegion {
 /// layer's check, since only it owns BAR types and lengths.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct MsixCapRegions {
+    /// Config-space offset of the MSI-X capability structure
+    /// itself (Message Control at +2), retained so the probe
+    /// layer can plan the masked enable without re-walking the
+    /// capability chain or trusting a caller-supplied offset.
+    pub capability_offset: u16,
     pub table: VirtioCapRegion,
     pub pba: VirtioCapRegion,
 }
@@ -463,10 +503,87 @@ pub struct VirtioPciCapRegions {
     pub notify: VirtioNotifyRegion,
     pub isr: Option<VirtioCapRegion>,
     pub device: Option<VirtioCapRegion>,
+    /// PCI_CFG access window (cfg_type 5), retained rather than
+    /// dropped after validation so a later config-access step does
+    /// not have to re-walk the chain. It legitimately aliases BAR
+    /// space (it is a window *into* a BAR, steered by writing the
+    /// capability's offset field), so it is exempt from the
+    /// same-BAR disjointness proof in `validate`; nothing here
+    /// plans or performs such an access.
+    pub pci_cfg: Option<VirtioCapRegion>,
     pub msix: Option<MsixCapRegions>,
 }
 
 impl VirtioPciCapRegions {
+    /// Re-prove every invariant the capability parser establishes,
+    /// for regions that did not come from it: the fields are
+    /// public, so a directly constructed value could otherwise
+    /// name a non-BAR register, a zero-length or wrapping window,
+    /// an undersized/unaligned common or notify region, or
+    /// same-BAR windows that overlap each other (letting queue
+    /// programming corrupt another config structure, or interrupt
+    /// programming corrupt VirtIO config). MSI-X windows must
+    /// additionally keep the shape the capability encoding
+    /// guarantees: qword-aligned offsets, a whole number of
+    /// 16-byte table entries, and a whole number of PBA qwords.
+    /// Pure validation: no BAR is resolved and no MMIO is touched.
+    pub fn validate(&self) -> Result<(), PciError> {
+        validate_region(
+            self.common.bar,
+            self.common.offset,
+            self.common.length,
+            VIRTIO_COMMON_CFG_MIN_LEN,
+            4,
+        )?;
+        validate_region(
+            self.notify.region.bar,
+            self.notify.region.offset,
+            self.notify.region.length,
+            2,
+            2,
+        )?;
+        for region in [self.isr, self.device, self.pci_cfg].into_iter().flatten() {
+            validate_region(region.bar, region.offset, region.length, 1, 1)?;
+        }
+        if let Some(msix) = self.msix {
+            // The 12-byte MSI-X structure must fit the legacy
+            // config space at a dword-aligned capability offset,
+            // exactly as the parser's bounded walk guarantees.
+            if msix.capability_offset % 4 != 0 || !(0x40..=0xf4).contains(&msix.capability_offset) {
+                return Err(PciError::InvalidCapabilityList);
+            }
+            for (region, min_length, granularity) in [(msix.table, 16, 16), (msix.pba, 8, 8)] {
+                validate_region(region.bar, region.offset, region.length, min_length, 8)?;
+                if !region.length.is_multiple_of(granularity) {
+                    return Err(PciError::InvalidCapabilityList);
+                }
+            }
+        }
+        // Windows sharing a BAR must be disjoint. PCI_CFG is the
+        // one exemption: aliasing BAR space is its defined
+        // purpose, and this layer never accesses through it.
+        let windows = [
+            Some(self.common),
+            Some(self.notify.region),
+            self.isr,
+            self.device,
+            self.msix.map(|msix| msix.table),
+            self.msix.map(|msix| msix.pba),
+        ];
+        for (index, first) in windows.iter().enumerate() {
+            for second in &windows[index + 1..] {
+                if let (Some(first), Some(second)) = (first, second)
+                    && first.bar == second.bar
+                    && first.offset < second.end().unwrap_or(u32::MAX)
+                    && second.offset < first.end().unwrap_or(u32::MAX)
+                {
+                    return Err(PciError::InvalidCapabilityList);
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// BAR offset of the 2-byte queue-notify write for a queue whose
     /// `queue_notify_off` (from the common config) is given:
     /// `notify.offset + queue_notify_off * notify_off_multiplier`.
@@ -497,6 +614,50 @@ impl VirtioPciCapRegions {
             return Err(PciError::InvalidCapabilityList);
         }
         Ok(at)
+    }
+}
+
+/// A validated plan of one function's VirtIO PCI config regions:
+/// the capability-chain parse (or an equivalent direct
+/// construction) with every structural invariant re-proved.
+/// Planning only, in the same sense as the MMIO and MSI-X vector
+/// plans built on top of it: constructing this resolves no BAR,
+/// installs no mapping, unmasks nothing, and touches no MMIO or
+/// config register. The regions are private so the invariant
+/// cannot be edited away after validation; callers read them
+/// through `regions()` and hand them to the probe layer, which
+/// owns BAR resolution against sized BAR windows.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct VirtioPciCapabilityPlan {
+    regions: VirtioPciCapRegions,
+}
+
+impl VirtioPciCapabilityPlan {
+    /// Parse and validate the capability chain in a 256-byte
+    /// config-space snapshot; see `parse_virtio_pci_capabilities`
+    /// for the full fail-closed rule set (bounded walk, no
+    /// cycles or converging pointers, per-type BAR/offset/length
+    /// checks, duplicate rejection, same-BAR disjointness).
+    pub fn parse(config: &[u8]) -> Result<Self, PciError> {
+        Self::from_regions(parse_virtio_pci_capabilities(config)?)
+    }
+
+    /// Adopt regions from another source only after re-proving
+    /// the parser's invariants on them (`VirtioPciCapRegions::
+    /// validate`); a hand-built region set gets no shortcut.
+    pub fn from_regions(regions: VirtioPciCapRegions) -> Result<Self, PciError> {
+        regions.validate()?;
+        Ok(Self { regions })
+    }
+
+    pub const fn regions(&self) -> VirtioPciCapRegions {
+        self.regions
+    }
+
+    /// Checked BAR offset of a queue's 2-byte notify write; see
+    /// `VirtioPciCapRegions::notify_write_offset`.
+    pub fn notify_write_offset(&self, queue_notify_off: u16) -> Result<u32, PciError> {
+        self.regions.notify_write_offset(queue_notify_off)
     }
 }
 
@@ -583,10 +744,19 @@ fn validate_region(
 /// Unknown (unassigned/future) capability IDs and future VirtIO
 /// `cfg_type`s are skipped (after the same pointer validation), so
 /// newer devices still parse; an unknown ID cannot be sized,
-/// because the standard header carries no generic length byte.
-/// The PCI_CFG access capability (type 5) is recognized, validated
-/// (duplicate/truncated/bad-BAR rejected) but not returned: this
-/// driver does not use config-space BAR access.
+/// because the standard header carries no generic length byte,
+/// and a future `cfg_type`'s trailing fields are not interpreted
+/// at all — later types redefine them (shared-memory, type 8,
+/// carries 64-bit offset/length), so validating the base
+/// structure's bar/offset/length fields against them would
+/// reject conforming newer devices. Only the generic header
+/// extent (`cap_len` inside the snapshot, swallowing no earlier
+/// capability) is enforced for them.
+/// The PCI_CFG access capability (type 5) is validated
+/// (duplicate/truncated/bad-BAR rejected) and retained in
+/// `pci_cfg`, but this driver does not use config-space BAR
+/// access, and its window is exempt from same-BAR disjointness
+/// because aliasing BAR space is its defined purpose.
 pub fn parse_virtio_pci_capabilities(config: &[u8]) -> Result<VirtioPciCapRegions, PciError> {
     if config.len() != 256 {
         return Err(PciError::InvalidCapabilityList);
@@ -605,11 +775,11 @@ pub fn parse_virtio_pci_capabilities(config: &[u8]) -> Result<VirtioPciCapRegion
     let mut notify = None;
     let mut isr = None;
     let mut device = None;
-    let mut pci_cfg_seen = false;
+    let mut pci_cfg = None;
     // MSI-X (table, PBA) BAR windows, cross-checked against the
     // VirtIO regions once the whole list has been walked (the
     // MSI-X capability may precede the vendor capabilities).
-    let mut msix_windows: Option<(VirtioCapRegion, VirtioCapRegion)> = None;
+    let mut msix_windows: Option<(u16, VirtioCapRegion, VirtioCapRegion)> = None;
     let mut visited = [0u8; MAX_PCI_CAPABILITIES];
     let mut visited_count = 0usize;
     // Byte ranges of capabilities with a known extent (VirtIO
@@ -720,22 +890,22 @@ pub fn parse_virtio_pci_capabilities(config: &[u8]) -> Result<VirtioPciCapRegion
                     device = Some(validate_region(bar, offset, length, 1, 1)?);
                 }
                 VIRTIO_PCI_CAP_PCI_CFG => {
-                    // Recognized but not used (no config-space BAR
-                    // access). Still fail closed on a duplicate or a
-                    // malformed one: virtio_pci_cfg_cap appends the
-                    // 4-byte pci_cfg_data window, so cap_len < 20 is
+                    // Retained but not used (no config-space BAR
+                    // access is planned here). Still fail closed on
+                    // a duplicate or a malformed one:
+                    // virtio_pci_cfg_cap appends the 4-byte
+                    // pci_cfg_data window, so cap_len < 20 is
                     // truncated, and its BAR/offset/length must name
                     // a real BAR window like every other capability.
-                    // Not overlap-checked against the returned
-                    // regions: PCI_CFG legitimately aliases BAR space.
-                    if pci_cfg_seen {
+                    // Not overlap-checked against the other regions:
+                    // PCI_CFG legitimately aliases BAR space.
+                    if pci_cfg.is_some() {
                         return Err(PciError::DuplicateCapability);
                     }
-                    pci_cfg_seen = true;
                     if cap_len < 20 {
                         return Err(PciError::InvalidCapabilityList);
                     }
-                    validate_region(bar, offset, length, 1, 1)?;
+                    pci_cfg = Some(validate_region(bar, offset, length, 1, 1)?);
                 }
                 // Future cfg_types: structurally validated above,
                 // not used by this driver.
@@ -788,6 +958,7 @@ pub fn parse_virtio_pci_capabilities(config: &[u8]) -> Result<VirtioPciCapRegion
                     Ok(region)
                 };
                 msix_windows = Some((
+                    at as u16,
                     window(read_u32le(config, at + 4), vectors * 16)?,
                     window(read_u32le(config, at + 8), vectors.div_ceil(64) * 8)?,
                 ));
@@ -810,43 +981,28 @@ pub fn parse_virtio_pci_capabilities(config: &[u8]) -> Result<VirtioPciCapRegion
     let common = common.ok_or(PciError::MissingCommonCapability)?;
     let notify = notify.ok_or(PciError::MissingNotifyCapability)?;
 
-    // Regions in the same BAR must be disjoint; overlapping common /
-    // notify / device windows would let queue programming corrupt
-    // another config structure.
-    let overlaps = |first: VirtioCapRegion, second: VirtioCapRegion| {
-        first.bar == second.bar
-            && first.offset < second.end().unwrap_or(u32::MAX)
-            && second.offset < first.end().unwrap_or(u32::MAX)
-    };
-    let regions = [Some(common), Some(notify.region), isr, device];
-    for (index, first) in regions.iter().enumerate() {
-        for second in &regions[index + 1..] {
-            if let (Some(first), Some(second)) = (first, second)
-                && overlaps(*first, *second)
-            {
-                return Err(PciError::InvalidCapabilityList);
-            }
-        }
-    }
-    // The MSI-X table/PBA windows must likewise be disjoint from
-    // each other and from every VirtIO region in the same BAR.
-    if let Some((table, pba)) = msix_windows
-        && (overlaps(table, pba)
-            || regions
-                .iter()
-                .flatten()
-                .any(|&region| overlaps(table, region) || overlaps(pba, region)))
-    {
-        return Err(PciError::InvalidCapabilityList);
-    }
-
-    Ok(VirtioPciCapRegions {
+    // Regions in the same BAR must be disjoint — overlapping
+    // common/notify/device windows would let queue programming
+    // corrupt another config structure, and an MSI-X table/PBA
+    // aliasing one would let interrupt programming do the same.
+    // That proof (and every per-region bound) lives in
+    // `VirtioPciCapRegions::validate`, shared with directly
+    // constructed regions, so the parser cannot drift from the
+    // invariant the plan type re-proves.
+    let regions = VirtioPciCapRegions {
         common,
         notify,
         isr,
         device,
-        msix: msix_windows.map(|(table, pba)| MsixCapRegions { table, pba }),
-    })
+        pci_cfg,
+        msix: msix_windows.map(|(capability_offset, table, pba)| MsixCapRegions {
+            capability_offset,
+            table,
+            pba,
+        }),
+    };
+    regions.validate()?;
+    Ok(regions)
 }
 
 #[cfg(test)]
@@ -879,6 +1035,8 @@ mod tests {
             },
             device_cfg: None,
             isr_cfg: None,
+            msix_table: None,
+            msix_pba: None,
             notify_off_multiplier: 4,
             is_modern: true,
         }
@@ -1383,6 +1541,191 @@ mod tests {
     }
 
     #[test]
+    fn capability_plan_retains_pci_cfg_window() {
+        // PCI_CFG appended after ISR, aliasing the common region
+        // (offset 0 in BAR0): aliasing is its defined purpose, so
+        // the plan accepts and retains the window instead of
+        // dropping it after validation.
+        let mut config = valid_config();
+        config[0x74 + 1] = 0x84;
+        put_virtio_cap(
+            &mut config,
+            0x84,
+            0,
+            20,
+            VIRTIO_PCI_CAP_PCI_CFG,
+            0,
+            0,
+            0x100,
+        );
+        let plan = VirtioPciCapabilityPlan::parse(&config).unwrap();
+        assert_eq!(
+            plan.regions().pci_cfg,
+            Some(VirtioCapRegion {
+                bar: 0,
+                offset: 0,
+                length: 0x100
+            })
+        );
+        assert_eq!(plan.notify_write_offset(3), Ok(0x100c));
+        // Without the capability the window is simply absent.
+        let plan = VirtioPciCapabilityPlan::parse(&valid_config()).unwrap();
+        assert_eq!(plan.regions().pci_cfg, None);
+        // A truncated chain is rejected through the plan too.
+        let mut config = valid_config();
+        config[0x74 + 2] = 0xff;
+        assert_eq!(
+            VirtioPciCapabilityPlan::parse(&config),
+            Err(PciError::InvalidCapabilityList)
+        );
+    }
+
+    #[test]
+    fn capability_plan_revalidates_directly_constructed_regions() {
+        // Regions are public fields, so from_regions must re-prove
+        // the parser's invariants rather than trust construction.
+        let base = parse_virtio_pci_capabilities(&valid_config()).unwrap();
+        assert!(VirtioPciCapabilityPlan::from_regions(base).is_ok());
+
+        let mut bad = base;
+        bad.common.bar = 6; // not a BAR register
+        assert_eq!(
+            VirtioPciCapabilityPlan::from_regions(bad),
+            Err(PciError::InvalidCapabilityList)
+        );
+        let mut bad = base;
+        bad.common.length = VIRTIO_COMMON_CFG_MIN_LEN - 1;
+        assert_eq!(
+            VirtioPciCapabilityPlan::from_regions(bad),
+            Err(PciError::InvalidCapabilityList)
+        );
+        let mut bad = base;
+        bad.notify.region.offset = 0x1001; // unaligned notify window
+        assert_eq!(
+            VirtioPciCapabilityPlan::from_regions(bad),
+            Err(PciError::InvalidCapabilityList)
+        );
+        let mut bad = base;
+        bad.device = Some(VirtioCapRegion {
+            bar: 0,
+            offset: 0x2000,
+            length: 0, // zero-length window
+        });
+        assert_eq!(
+            VirtioPciCapabilityPlan::from_regions(bad),
+            Err(PciError::InvalidCapabilityList)
+        );
+        let mut bad = base;
+        bad.isr = Some(VirtioCapRegion {
+            bar: 0,
+            offset: u32::MAX,
+            length: 1, // offset + length wraps
+        });
+        assert_eq!(
+            VirtioPciCapabilityPlan::from_regions(bad),
+            Err(PciError::InvalidCapabilityList)
+        );
+        let mut bad = base;
+        bad.notify.region.offset = 16; // inside common, same BAR
+        assert_eq!(
+            VirtioPciCapabilityPlan::from_regions(bad),
+            Err(PciError::InvalidCapabilityList)
+        );
+        // PCI_CFG aliasing common is accepted, but a PCI_CFG
+        // naming a non-BAR register is not.
+        let mut aliased = base;
+        aliased.pci_cfg = Some(VirtioCapRegion {
+            bar: 0,
+            offset: 0,
+            length: 0x100,
+        });
+        assert!(VirtioPciCapabilityPlan::from_regions(aliased).is_ok());
+        aliased.pci_cfg = Some(VirtioCapRegion {
+            bar: 7,
+            offset: 0,
+            length: 0x100,
+        });
+        assert_eq!(
+            VirtioPciCapabilityPlan::from_regions(aliased),
+            Err(PciError::InvalidCapabilityList)
+        );
+        // MSI-X windows keep their encoding shape: disjoint from
+        // the VirtIO regions, qword-aligned, whole entries/qwords.
+        let mut with_msix = base;
+        with_msix.msix = Some(MsixCapRegions {
+            capability_offset: 0x84,
+            table: VirtioCapRegion {
+                bar: 0,
+                offset: 0x4000,
+                length: 64,
+            },
+            pba: VirtioCapRegion {
+                bar: 0,
+                offset: 0x5000,
+                length: 8,
+            },
+        });
+        assert!(VirtioPciCapabilityPlan::from_regions(with_msix).is_ok());
+        let mut bad = with_msix;
+        bad.msix.as_mut().unwrap().table.offset = 0x2000; // device window
+        assert_eq!(
+            VirtioPciCapabilityPlan::from_regions(bad),
+            Err(PciError::InvalidCapabilityList)
+        );
+        let mut bad = with_msix;
+        bad.msix.as_mut().unwrap().table.length = 24; // not whole entries
+        assert_eq!(
+            VirtioPciCapabilityPlan::from_regions(bad),
+            Err(PciError::InvalidCapabilityList)
+        );
+        let mut bad = with_msix;
+        bad.msix.as_mut().unwrap().pba.offset = 0x5004; // not qword-aligned
+        assert_eq!(
+            VirtioPciCapabilityPlan::from_regions(bad),
+            Err(PciError::InvalidCapabilityList)
+        );
+        // A hand-built MSI-X region set whose capability offset
+        // is misaligned, in the standard header, or too close to
+        // the end for the 12-byte structure is rejected too: the
+        // masked-enable planner must never be handed such an
+        // offset through this type.
+        for offset in [0x42u16, 0x3c, 0xf8] {
+            let mut bad = with_msix;
+            bad.msix.as_mut().unwrap().capability_offset = offset;
+            assert_eq!(
+                VirtioPciCapabilityPlan::from_regions(bad),
+                Err(PciError::InvalidCapabilityList),
+                "capability_offset {offset:#x}"
+            );
+        }
+    }
+
+    #[test]
+    fn unknown_capabilities_are_skipped_without_interpreting_fields() {
+        // An unassigned standard ID (0x16, the first past the
+        // assigned range) and a future virtio cfg_type whose
+        // trailing fields would be nonsense under the base
+        // structure (BAR 6, wrapping offset, zero length) are
+        // both skipped: newer types redefine those fields
+        // (shared-memory carries 64-bit offset/length), so only
+        // the generic header extent is enforced for them.
+        let mut config = valid_config();
+        config[0x34] = 0x84;
+        config[0x84] = 0x16;
+        config[0x85] = 0x88;
+        put_virtio_cap(&mut config, 0x88, 0x40, 16, 0x7f, 6, u32::MAX, 0);
+        let plan = VirtioPciCapabilityPlan::parse(&config).unwrap();
+        assert_eq!(plan.regions().common.offset, 0);
+        // But a future cfg_type whose claimed extent runs off the
+        // snapshot is still malformed, not skipped.
+        config[0x88 + 2] = 0xff;
+        assert_eq!(
+            VirtioPciCapabilityPlan::parse(&config),
+            Err(PciError::InvalidCapabilityList)
+        );
+    }
+
+    #[test]
     fn rejects_overlapping_duplicate_and_null_standard_capabilities() {
         // Next pointer landing inside a prepended MSI-X structure
         // (12 bytes at 0x84): its payload must not be reinterpreted
@@ -1498,6 +1841,39 @@ mod tests {
         // Reserved bits 15:11 set, or EMD enabled without capable:
         // malformed even with an otherwise valid next pointer.
         for control in [0x0800u16, 0x8000, 0xf800, 0x0400] {
+            assert_eq!(
+                parse_virtio_pci_capabilities(&base(control)),
+                Err(PciError::InvalidCapabilityList),
+                "control {control:#x}"
+            );
+        }
+    }
+
+    #[test]
+    fn msix_message_control_reserved_bits_are_validated() {
+        // MSI-X at 0x84 (12 bytes), chain continuing at 0x90; table
+        // and PBA windows in BAR 0 past the virtio regions.
+        let base = |control: u16| {
+            let mut config = valid_config();
+            config[0x34] = 0x84;
+            config[0x84] = PCI_CAP_ID_MSIX;
+            config[0x85] = 0x90;
+            config[0x86..0x88].copy_from_slice(&control.to_le_bytes());
+            config[0x88..0x8c].copy_from_slice(&0x4000u32.to_le_bytes());
+            config[0x8c..0x90].copy_from_slice(&0x5000u32.to_le_bytes());
+            put_virtio_cap(&mut config, 0x90, 0x40, 16, 0x7f, 0, 0, 16);
+            config
+        };
+        // Table sizes, function mask, and enable are legitimate.
+        for control in [0x0000u16, 0x0003, 0x4000, 0x8003, 0xc003] {
+            assert!(
+                parse_virtio_pci_capabilities(&base(control)).is_ok(),
+                "control {control:#x}"
+            );
+        }
+        // Reserved bits 13:11 set: malformed even with an
+        // otherwise valid next pointer and windows.
+        for control in [0x0800u16, 0x1000, 0x2000, 0x3800] {
             assert_eq!(
                 parse_virtio_pci_capabilities(&base(control)),
                 Err(PciError::InvalidCapabilityList),
@@ -1963,6 +2339,7 @@ mod tests {
         assert_eq!(
             regions.msix,
             Some(MsixCapRegions {
+                capability_offset: 0x84,
                 table: VirtioCapRegion {
                     bar: 0,
                     offset: 0x4000,
@@ -2013,5 +2390,46 @@ mod tests {
             parse_virtio_pci_capabilities(&with_msix(0x7ff, 0xffff_fff8, 0x5000)),
             Err(PciError::InvalidCapabilityList)
         );
+    }
+
+    #[test]
+    fn caps_msix_windows_must_be_paired_memory_and_disjoint() {
+        let window = |base: u64| Bar {
+            base,
+            size: 0x40,
+            is_io: false,
+            prefetchable: false,
+        };
+        // Paired, memory-space, disjoint: accepted.
+        let mut c = caps();
+        c.msix_table = Some(window(0x3000));
+        c.msix_pba = Some(window(0x4000));
+        assert_eq!(c.validate(), Ok(()));
+        // Lone table or lone PBA: incomplete decode, rejected.
+        let mut c = caps();
+        c.msix_table = Some(window(0x3000));
+        assert_eq!(c.validate(), Err(PciError::InvalidBar));
+        let mut c = caps();
+        c.msix_pba = Some(window(0x3000));
+        assert_eq!(c.validate(), Err(PciError::InvalidBar));
+        // I/O-space MSI-X window: structures are MMIO only.
+        let mut c = caps();
+        c.msix_table = Some(Bar {
+            is_io: true,
+            ..window(0x3000)
+        });
+        c.msix_pba = Some(window(0x4000));
+        assert_eq!(c.validate(), Err(PciError::InvalidBar));
+        // Table aliasing the common config window: rejected by the
+        // same disjointness proof as the VirtIO windows.
+        let mut c = caps();
+        c.msix_table = Some(window(0x1000));
+        c.msix_pba = Some(window(0x4000));
+        assert_eq!(c.validate(), Err(PciError::InvalidBar));
+        // Table and PBA aliasing each other: rejected.
+        let mut c = caps();
+        c.msix_table = Some(window(0x3000));
+        c.msix_pba = Some(window(0x3020));
+        assert_eq!(c.validate(), Err(PciError::InvalidBar));
     }
 }

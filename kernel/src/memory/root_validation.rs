@@ -8,7 +8,8 @@
 //! backend and fails closed on any violation of the kernel root contract.
 //! The user half must be empty; all entries must remain supervisor-only;
 //! HUGE mappings are rejected; writable leaves must be non-executable and
-//! kernel text must remain read-only; every leaf must lie in a planned
+//! kernel text must remain read-only; device-MMIO leaves must carry the
+//! uncacheable device policy; every leaf must lie in a planned
 //! higher-half region; child frames must be aligned and representable; and
 //! shared/cyclic tables or a budget overrun are rejected.
 
@@ -57,6 +58,11 @@ pub enum RootValidationError {
     WritableTextLeaf { virtual_address: u64 },
     /// A leaf virtual address outside every planned kernel region.
     LeafOutsidePlannedRegion { virtual_address: u64 },
+    /// A leaf inside the device-MMIO region without the device policy
+    /// (writable, cache-disable; no write-through, no global), so a
+    /// cacheable or CR3-surviving device translation cannot be published
+    /// even if it bypassed the builder.
+    InvalidMmioLeaf { virtual_address: u64 },
 }
 
 /// Counts reported after a successful validation walk.
@@ -219,6 +225,15 @@ impl<'a, M: TableMemory> Walker<'a, M> {
                 return Err(RootValidationError::WritableTextLeaf { virtual_address });
             }
         }
+        if region == KernelRegionKind::KernelMmio
+            && (!entry.flags().contains(PageFlags::WRITABLE)
+                || !entry.flags().contains(PageFlags::NO_EXECUTE)
+                || !entry.flags().contains(PageFlags::CACHE_DISABLE)
+                || entry.flags().contains(PageFlags::WRITE_THROUGH)
+                || entry.flags().contains(PageFlags::GLOBAL))
+        {
+            return Err(RootValidationError::InvalidMmioLeaf { virtual_address });
+        }
         self.leaf_pages += 1;
         Ok(())
     }
@@ -227,7 +242,9 @@ impl<'a, M: TableMemory> Walker<'a, M> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::memory::kernel_map::{DIRECT_MAP_BASE, KERNEL_HEAP_BASE, KERNEL_TEXT_BASE};
+    use crate::memory::kernel_map::{
+        DIRECT_MAP_BASE, KERNEL_HEAP_BASE, KERNEL_MMIO_BASE, KERNEL_TEXT_BASE,
+    };
     use crate::memory::kernel_page_table_build::{KernelMapping, KernelPageTableBuilder};
     use crate::memory::paging::{PageTable, indices};
 
@@ -516,6 +533,39 @@ mod tests {
                 virtual_address: KERNEL_TEXT_BASE
             })
         );
+    }
+
+    #[test]
+    fn cacheable_mmio_leaf_is_rejected_and_device_leaf_passes() {
+        // Hand-built chain bypassing the builder: a cacheable (WNX)
+        // leaf in the MMIO region must not validate for publication.
+        let mut memory = FakeMemory::new();
+        let root = memory.install_chain(KERNEL_MMIO_BASE);
+        let idx = indices(KERNEL_MMIO_BASE);
+        let pd = memory.table(root).unwrap().get(idx[0]).unwrap().address();
+        let pt = memory
+            .table(memory.table(pd).unwrap().get(idx[1]).unwrap().address())
+            .unwrap()
+            .get(idx[2])
+            .unwrap()
+            .address();
+        memory.set_entry(pt, idx[3], PageTableEntry::new(0xfe00_0000, WNX));
+        assert_eq!(
+            RootValidator::with_default_budget().validate(root, &memory),
+            Err(RootValidationError::InvalidMmioLeaf {
+                virtual_address: KERNEL_MMIO_BASE
+            })
+        );
+        // The device policy (cache-disable added) validates.
+        memory.set_entry(
+            pt,
+            idx[3],
+            PageTableEntry::new(0xfe00_0000, WNX.union(PageFlags::CACHE_DISABLE)),
+        );
+        let report = RootValidator::with_default_budget()
+            .validate(root, &memory)
+            .expect("device-policy MMIO leaf is valid");
+        assert_eq!(report.leaf_pages, 1);
     }
 
     #[test]
