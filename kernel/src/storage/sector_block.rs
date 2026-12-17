@@ -1,4 +1,4 @@
-//! 512-byte-sector device to 4096-byte-block storage adapter.
+successfully downloaded text file (SHA: e94f845df0d4a28e7cea9b9afbb295f79f34e002)//! 512-byte-sector device to 4096-byte-block storage adapter.
 //!
 //! Bridges the `SectorDevice` hardware contract onto the storage core's
 //! `BlockDevice` (4096-byte blocks) so GPT scanning, AWEFS and storaged
@@ -102,10 +102,7 @@ impl<D: SectorDevice> SectorBlockAdapter<D> {
                 self.stats.full_sector_writes += 1;
             } else {
                 let mut raw = [0u8; SECTOR_SIZE];
-                self.device.read_sectors(sector, {
-                    let single = &mut raw[..SECTOR_SIZE];
-                    single
-                })?;
+                self.device.read_sectors(sector, &mut raw)?;
                 raw[offset_in_sector..offset_in_sector + chunk]
                     .copy_from_slice(&data[written..written + chunk]);
                 self.device.write_sectors(sector, &raw)?;
