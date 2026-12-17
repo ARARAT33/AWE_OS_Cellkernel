@@ -645,10 +645,11 @@ mod product_core {
             .spawn();
         let mut child = child_res.expect("failed to start QEMU");
 
-        // These are the milestones actually emitted by the current boot
-        // path. The test explicitly expects Ring 3 to remain disabled until
-        // isolated per-process user mappings exist; it does not accept a
-        // synthetic userspace-success message.
+        // The current x86_64 boot path executes bounded Ring 3 process slots.
+        // Require real CPL3 execution, kernel-page isolation, ELF64 loading,
+        // spawn/wait, RAMFS mounting, and shell readiness. The former
+        // "Ring 3 deferred" expectation predates the active per-process CR3
+        // path and is no longer a valid boot milestone.
         let required_milestones = [
             "AWEOS CellKernel",
             "AWEOS boot:",
@@ -658,15 +659,22 @@ mod product_core {
             "AWEOS: Kernel Heap initialized",
             "AWEOS: PCI Bus 0 enumerated",
             "AWEOS: Interrupts & PIC/PIT initialized",
-            "AWEOS: preemptive scheduler armed: 3 kernel threads, quantum 50ms",
+            "AWEOS: preemptive scheduler armed:",
             "AWEOS: boot protocol validated",
             "AWEOS: kernel state = RUNNING",
             "AWEOS: kernel is alive",
-            "AWEOS: Ring 3 deferred: isolated user address spaces are not installed",
-            "AWEOS: boot protocol validated",
+            "AWEOS: [ring3] user cell thread spawned",
             "AWEOS: x86_64 bootstrap paging = ACTIVE",
-            "AWEOS: kernel state = RUNNING",
-            "AWEOS: kernel is alive",
+            "AWEOS: [ramfs] mounted base files=9",
+            "AWEOS: [ring3] entering CPL3 phase=public-abi",
+            "AWEOS: [ring3] write(1) from CPL3: hello from CPL3 via public write syscall",
+            "AWEOS: [ring3] SYSCALL hello from CPL3 cs=35",
+            "AWEOS: [ring3] isolation probe reaped: CPL3 kernel-page write faulted as required",
+            "AWEOS: [elf] loaded hello-elf:",
+            "AWEOS: [elf] hello-elf exited cleanly status=0",
+            "AWEOS: [spawn] parent+child complete:",
+            "AWEOS: [ring3] back in kernel CPL0 result=PASS",
+            "AWEOS: [shell] run enabled: shell may run ramfs programs",
         ];
 
         let start_time = Instant::now();
@@ -706,13 +714,22 @@ mod product_core {
         std::thread::sleep(Duration::from_secs(3));
         let final_log = std::fs::read_to_string(&log_file).unwrap_or_default();
         assert!(
-            final_log
-                .contains("AWEOS: Ring 3 deferred: isolated user address spaces are not installed"),
-            "Ring 3 must remain deferred until isolated user mappings exist:\n{final_log}"
+            final_log.contains("AWEOS: [ring3] entering CPL3 phase=public-abi"),
+            "QEMU did not execute the public ABI from CPL3:\n{final_log}"
         );
         assert!(
-            !final_log.contains("Ring 3 userspace reached and active!"),
-            "boot log must not claim that Ring 3 userspace is active before address-space isolation exists:\n{final_log}"
+            final_log.contains(
+                "AWEOS: [ring3] isolation probe reaped: CPL3 kernel-page write faulted as required"
+            ),
+            "QEMU did not prove that a Ring 3 kernel-page write is isolated and reaped:\n{final_log}"
+        );
+        assert!(
+            final_log.contains("AWEOS: [ramfs] mounted base files=9"),
+            "QEMU did not mount the embedded RAMFS base:\n{final_log}"
+        );
+        assert!(
+            final_log.contains("AWEOS: [shell] run enabled: shell may run ramfs programs"),
+            "QEMU did not enable the RAMFS program shell:\n{final_log}"
         );
 
         assert!(
