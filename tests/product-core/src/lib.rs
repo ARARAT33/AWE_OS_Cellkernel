@@ -836,7 +836,9 @@ mod product_core {
         awefs.format().unwrap();
         let app_file = awefs.vfs.create(1, b"editor.awos", NodeKind::File).unwrap();
         let payload = b"AWEOS Text Editor Executable Package Data";
-        awefs.record_file_data_checksum(app_file.id, payload).unwrap();
+        awefs
+            .record_file_data_checksum(app_file.id, payload)
+            .unwrap();
 
         let file_id = storaged
             .store_package_file(100, vol_id, 0x1122_3344_5566_7788, payload.len() as u32)

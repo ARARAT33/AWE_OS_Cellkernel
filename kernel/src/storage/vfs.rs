@@ -555,7 +555,8 @@ mod tests {
         assert_eq!(first.id % 8, second.id % 8);
 
         let second_data = b"second inode data";
-        fs.record_file_data_checksum(second.id, second_data).unwrap();
+        fs.record_file_data_checksum(second.id, second_data)
+            .unwrap();
         assert_eq!(
             fs.verify_file_data(first.id, first_data),
             Ok(DataIntegrity::Match {
@@ -577,14 +578,23 @@ mod tests {
         let mut fs = AweFs::<8, 8>::new();
         fs.format().unwrap();
         let file = fs.vfs.create(1, b"overflow", NodeKind::File).unwrap();
-        let inode = fs.vfs.inodes.iter_mut().flatten().find(|inode| inode.id == file.id).unwrap();
+        let inode = fs
+            .vfs
+            .inodes
+            .iter_mut()
+            .flatten()
+            .find(|inode| inode.id == file.id)
+            .unwrap();
         inode.generation = u64::MAX;
 
         assert_eq!(
             fs.record_file_data_checksum(file.id, b"payload"),
             Err(FsError::NoSpace)
         );
-        assert_eq!(fs.verify_file_data(file.id, b"payload"), Ok(DataIntegrity::NoBaseline));
+        assert_eq!(
+            fs.verify_file_data(file.id, b"payload"),
+            Ok(DataIntegrity::NoBaseline)
+        );
         assert!(fs.vfs.journal.iter().all(Option::is_none));
     }
 }
