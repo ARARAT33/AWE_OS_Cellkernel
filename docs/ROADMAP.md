@@ -1,5 +1,15 @@
 # AWEOS Engineering Roadmap
 
+## Evidence update — 2026-12-17
+
+The current main head has a bounded Ring 3/syscall/RAMFS/shell slice and a UEFI signed-image/ELF64 transfer path in source. Quality Gate passed 1,144 tests across 59 targets; six workflow families passed, while VirtIO Runtime was still running. GRUB ISO boot and the OVMF fail-closed path passed. Neither the positive signed UEFI harness nor the broader Ring 3/RAMFS/VirtIO I/O smoke script is currently wired into CI.
+
+Immediate evidence priorities:
+1. Run scripts/qemu-uefi-test-boot.sh in CI with a test-only trust root; require valid signed handoff and tampered-image rejection before ExitBootServices.
+2. Run scripts/qemu-boot-smoke.sh in CI; require Ring 3, syscall, RAMFS, shell, VirtIO read/write, flush, read-back and restore markers.
+3. Integrate the VirtIO block path with the storage service/VFS and build a persistent filesystem with crash-consistency tests.
+4. Only then expand the general process manager, user-space service supervisor, NIC-backed networking, AYUI, packages, installer and recovery.
+
 ## Phase 0 — foundation
 - [x] `no_std` Rust kernel entry
 - [x] versioned BootInfo ABI

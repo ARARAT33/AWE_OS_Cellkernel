@@ -3,6 +3,16 @@
 **Project status:** Active development / long-term project #2  
 **Readiness policy:** evidence-based; no percentage is treated as release certification.
 
+## Current evidence boundary — 2026-12-17
+
+Exact main head: 8c6cfab18b5fa2570db56bd05081f76e77e06862. Quality Gate passed 1,144 tests across 59 targets with zero failures; formatting, workspace check/tests/Clippy passed. CI Pipeline, Quality Gate, Bootable Image Pipeline, Cloud Security, Multi-Architecture Images and all four AOSIN Linux/Windows GUI/CLI build jobs passed. VirtIO Runtime was still in progress and is not counted as a pass.
+
+The GRUB/Multiboot2 ISO reaches the kernel-alive marker. OVMF validates UEFI entry/allocator/memory map and then correctly rejects the current image because production trust material and a signed kernel are absent. The positive signed UEFI test script exists but is not yet run by CI.
+
+Source contains two bounded Ring 3 slots with per-process CR3 roots, a limited syscall/capability path, RAMFS and a serial shell, plus direct VirtIO block read/write/flush code. The dedicated QEMU smoke script that exercises Ring 3, RAMFS, shell and block I/O is not currently invoked by CI. RAMFS is volatile; VirtIO is not yet the durable VFS backing store. No complete network stack, AWOSA supervisor, AYUI desktop, physical-disk OS installation or physical-hardware validation is claimed.
+
+See the Run 58 engineering report for exact evidence and the next validation work.
+
 ## Current readiness position
 
 AWE_OS CellKernel is an **active development project**, not a finished daily-driver operating system. The repository contains substantial implementation foundations across boot, kernel execution, hardware contracts, storage, networking, userspace, native package admission, update/recovery, and CI.
@@ -14,12 +24,12 @@ The previous **90% implementation checkpoint** is retained as historical context
 The current tree contains foundations for:
 
 - AWE loader and versioned boot information contract.
-- x86_64 paging and early identity mapping, plus a fail-closed CR3/TLB activation precondition contract. No production CR3 write or TLB invalidation is enabled.
-- x86_64 CPUID MAXPHYADDR discovery from the extended-leaf range and leaf `0x80000008`, plus a `kernel-selftest` QEMU probe that passes the detected physical width into the shared CR3 root validator. The combined branch adds a required `root-check=PASS` serial assertion and checks that leaf `0x80000008` is supported before querying it. Exact code head `b6d408a74c3541d916920034262a5d419d68e783` passed 16/16 check-runs and 689/0 tests across 57 Rust test binaries, including the QEMU exception-injection self-test. This is detection/validation only, not CR3 activation.
-- Per-process x86_64 address-space metadata and a four-level user page-table builder; currently verified through a test-only `TableMemory` backend, not the live frame allocator.
-- Process, scheduler, syscall, IPC, capability and security foundations.
+- x86_64 paging and early identity mapping plus per-process CR3 activation for two fixed Ring 3 slots, with separate user mappings and W^X. A general dynamic address-space manager, page-table reclamation and SMP TLB shootdown are not complete.
+- x86_64 CPUID MAXPHYADDR discovery and physical-root validation remain part of the bootstrap checks. The current Ring 3 path activates only its two bounded process roots; it does not provide SMP TLB shootdown or a general address-space lifecycle.
+- Per-process x86_64 page-table roots for two fixed Ring 3 slots, backed by bounded static table storage and activated by the scheduler; not a general frame-backed process VM allocator.
+- A single-core scheduler with Ring 3 threads, syscall entry/dispatch, per-slot capability authorization, limited spawn/wait and fault-reaping paths; not a general-purpose process manager or complete userspace ABI.
 - PCI, ACPI, APIC/IOAPIC and VirtIO hardware contracts/execution primitives.
-- Bounded block-device, GPT, VFS, journaling and recovery foundations.
+- GPT/VFS/RAMFS foundations and a direct VirtIO block read/write/flush/read-back/restore path; no persistent native filesystem or crash-recovery guarantee.
 - IPv4/UDP/TCP transport and bounded socket foundations.
 - Versioned userspace service and identity contracts.
 - AWOSA runtime contracts and native `.asd` / `.awos` package admission/lifecycle foundations.
@@ -66,7 +76,7 @@ The current tree contains foundations for:
 - [ ] Hardware compatibility matrix is maintained.
 - [ ] No high/critical unresolved issue blocks release.
 
-## UEFI boot-chain progress (2026-12-14)
+## Historical UEFI boot-chain progress (2026-12-14; superseded by current source boundary)
 
 The source/code baseline for this checkpoint is `1f0b384192dbf08f3c1d10826916dd45c2a74b2a`. A documentation-only evidence reconciliation was committed to `main` as `11d205df34aeb5b94cc9ad7493f094947e3b5a74`; all seven push-triggered workflow families on that exact documentation commit completed successfully: CI Pipeline, Quality Gate, Bootable Image Pipeline, VirtIO Runtime, Multi-Architecture Images, Cloud Security Gate and AOSIN installers. The Quality Gate and UEFI loader jobs succeeded; the Bootable Image Pipeline's OVMF and GRUB/QEMU jobs succeeded. Exact run IDs and scope are recorded in `docs/AI-DEVELOPMENT-LOG-2026-12-14-run53.md`.
 

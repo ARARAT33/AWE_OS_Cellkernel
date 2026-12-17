@@ -2,9 +2,17 @@
 
 **Project track:** AWE development project #2  
 **Status:** Active development / preserved for continued work  
-**Date:** 2026-12-15  
+**Date:** 2026-12-17  
 **Primary branch:** `main`  
 **Preserved snapshot:** `archive/pre-restructure-2026-08-27`
+
+## Current verified checkpoint (2026-12-17)
+
+Exact main head: 8c6cfab18b5fa2570db56bd05081f76e77e06862. Quality Gate passed 1,144 tests across 59 test targets with zero failures; workspace formatting, check, tests and Clippy passed. CI Pipeline, Quality Gate, Bootable Image Pipeline, Cloud Security Gate, Multi-Architecture Images and AOSIN installer builds passed. VirtIO Runtime run 50095968170 was still running at the QEMU-tool installation step when this checkpoint was written and is not counted as a pass.
+
+The current source has advanced beyond the 2026-12-14 checkpoint: two bounded Ring 3 slots with per-process CR3 roots, a syscall entry and capability-authorized dispatcher, limited spawn/wait and RAMFS file operations, an embedded read-only RAMFS base plus volatile /tmp, a serial shell, a direct VirtIO block request path, GPT validation, and a UEFI signed-image/ELF64 load-and-transfer path are present. These are limited implementation slices, not a complete general-purpose OS.
+
+The OVMF workflow still validates the fail-closed negative path because production trust material and a signed kernel image are not provisioned. The positive signed UEFI harness and the broader Ring 3/RAMFS/VirtIO QEMU smoke script exist but are not currently invoked by CI. See the Run 58 engineering report for exact workflow IDs, test evidence and limitations.
 
 ## Purpose
 
@@ -25,7 +33,7 @@ The immediate focus is **engineering the bootable and testable AWE_OS core**, wi
 7. AYUI and first-party userspace
 8. recovery, validation and release evidence
 
-## Latest verified checkpoint (2026-12-14)
+## Historical checkpoint (2026-12-14; superseded by 2026-12-17)
 
 - Source/code baseline for this checkpoint: `1f0b384192dbf08f3c1d10826916dd45c2a74b2a`; its recursive repository tree contained 507 paths. The Rust workspace is split across boot protocol/loader, kernel/kernel-bin, system services, first-party apps, tools and product-core tests.
 - A documentation-only evidence reconciliation was committed to `main` as `11d205df34aeb5b94cc9ad7493f094947e3b5a74`. All seven push-triggered workflow families on that exact documentation commit completed successfully: CI Pipeline, Quality Gate, Bootable Image Pipeline, VirtIO Runtime, Multi-Architecture Images, Cloud Security Gate and AOSIN installers. The boot workflow's OVMF UEFI smoke and GRUB/Multiboot2 QEMU smoke jobs both passed. Exact run IDs and job-level evidence are in `docs/AI-DEVELOPMENT-LOG-2026-12-14-run53.md`.
@@ -67,7 +75,13 @@ The immediate focus is **engineering the bootable and testable AWE_OS core**, wi
 
 ### Explicitly not complete
 
-The live monotonic `PhysicalFrameAllocator` derives and batch-reserves the kernel image, BootInfo structure, memory-map descriptors, framebuffer and RSDP page before its first frame probe. PR #84 adds a reserved `TableArena` and a real `PhysicalTablePool` probe under the x86_64 `kernel-selftest` configuration; the probe is not retained as the production allocator. The normal boot path still does not install a permanent verified direct map or keep a reclaiming table-frame pool alive. Per-process CR3 switching, TLB invalidation/shootdown, integrated page-table lifetime/reclamation, Ring 3 entry and QEMU user/kernel isolation are not enabled. The scheduler remains single-core and kernel-thread-only. The checked user-copy helper is a contract over a supplied backend, not proof of live user-memory isolation. VirtIO PCI visibility and successful boot do not prove block I/O or durable storage. Do not describe the OS as having production process isolation, persistent VirtIO storage, a production network stack, or ARM64/RISC-V support.
+The kernel now has per-process CR3 switching for two fixed Ring 3 slots, separate user mappings and per-slot syscall kernel stacks. The scheduler can switch between the bootstrap and those Ring 3 roots, but remains single-core and does not provide a general dynamic process/address-space manager, page-table reclamation or SMP TLB shootdown. The syscall entry/dispatcher and capability checks cover a limited set of operations and embedded user images; they are not a complete stable userspace ABI.
+
+RAMFS is volatile: an embedded read-only base and bounded writable /tmp overlay do not provide durable files, journaling, crash recovery or encryption. The direct VirtIO block path contains a bounded QEMU read/write/flush/read-back/restore sequence, but it is not yet the persistent backing store for VFS or a production storage service.
+
+The UEFI source now contains signed KERNEL.EWI verification, ELF64 PT_LOAD planning, segment copy/BSS zeroing, ExitBootServices handling and x86 compatibility transfer. The production trust root is still unconfigured; the positive signed-image harness is not yet part of CI. The current OVMF workflow proves only the expected fail-closed path, not successful UEFI kernel handoff.
+
+The broader qemu-boot-smoke.sh and positive qemu-uefi-test-boot.sh scripts are not yet wired into CI. The current VirtIO workflow's device-exposure/boot check does not prove block read/write or durability. Networking is not NIC-backed; CellNet is not a proven multi-node runtime; AWOSA is not a complete service supervisor; AYUI is not a complete native desktop; AOSIN build success is not end-user disk installation. ARM64/RISC-V and physical hardware remain unvalidated.
 
 ## Project-state rules
 
@@ -92,7 +106,7 @@ Before the documentation/project-state restructuring on 2026-08-27, the `main` t
 
 That branch is the recovery point for the previous repository state and should not be deleted while the new development direction is being established.
 
-## Exact-main validation snapshot (2026-12-13)
+## Historical exact-main validation snapshot (2026-12-13)
 
 - Validated code head: `651252ffc53ba9abe7e6d9f998df77e9414ca1ab`.
 - All seven substantive workflow families passed: CI Pipeline, Quality Gate, Cloud Security, Multi-Architecture Images, AOSIN installers, VirtIO Runtime and Bootable Image Pipeline.
@@ -100,7 +114,7 @@ That branch is the recovery point for the previous repository state and should n
 - OVMF proves UEFI entry, allocator, memory-map and BootInfo setup, Simple File System lookup and the expected missing-kernel-file outcome. It then correctly refuses boot because the production trust root is empty.
 - The image pipeline still does not package a signed `KERNEL.EWI`; `ExitBootServices` and the final kernel transfer remain absent. VirtIO QEMU evidence is device exposure plus kernel boot, not durable block I/O. Multi-Architecture Images still emits x86_64 BIOS/UEFI only. No physical hardware was tested.
 
-## Next development cycle (updated 2026-12-13)
+## Historical next development cycle (updated 2026-12-13)
 
 Prioritize the next missing end-to-end boundary and use exact-main CI evidence:
 
@@ -118,7 +132,7 @@ Prioritize the next missing end-to-end boundary and use exact-main CI evidence:
 
 Build AWE_OS incrementally into a real, reproducible, security-oriented operating system while keeping CellKernel small, modular, auditable, and suitable for continued development over multiple project cycles.
 
-## Exact-main validation snapshot — 2026-12-15
+## Historical exact-main validation snapshot — 2026-12-15
 
 Validated source commit: `e4cd0e813841cfcfb13b9341e07e3f2652aa3a72`.
 
