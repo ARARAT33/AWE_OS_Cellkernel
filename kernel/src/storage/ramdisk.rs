@@ -69,6 +69,8 @@ impl BlockDevice for RamBlockDevice<'_> {
         Ok(())
     }
 
+    /// Clear the test device's dirty indicator. This in-memory device has no
+    /// hardware cache or durable-media guarantee.
     fn flush(&mut self) -> Result<(), StorageError> {
         self.dirty = false;
         Ok(())

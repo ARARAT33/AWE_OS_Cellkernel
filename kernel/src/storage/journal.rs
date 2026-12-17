@@ -1,6 +1,8 @@
-//! Crash-safe storage transaction state machine.
-//! This is the policy layer used by journaling/recovery services; it never
-//! assumes that a write reached durable media until `Committed` is observed.
+//! Volatile transaction-state policy for a future persistent storage engine.
+//!
+//! This module performs no block-device I/O and stores no journal records on
+//! media. A backend may call `durable_commit` only after the corresponding
+//! data and commit record have been successfully flushed to its device.
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum JournalState {
@@ -56,6 +58,8 @@ impl JournalTxn {
         Ok(())
     }
 
+    /// Record that an external backend has completed its durable flush
+    /// protocol. This state transition does not perform the flush itself.
     pub fn durable_commit(&mut self) -> Result<(), JournalError> {
         if self.state != JournalState::Committing {
             return Err(JournalError::InvalidTransition);
@@ -72,6 +76,8 @@ impl JournalTxn {
         Ok(())
     }
 
+    /// Classify volatile transaction state after a simulated crash. This does
+    /// not read a device journal or replay/rollback any data.
     pub const fn recover_after_crash(self) -> JournalState {
         match self.state {
             JournalState::Committing | JournalState::Prepared => JournalState::NeedsRecovery,
@@ -86,6 +92,7 @@ pub struct RecoveryDecision {
     pub replay: bool,
 }
 
+/// Return the recovery action implied by a transaction state; no I/O occurs.
 pub const fn decide_recovery(txn: JournalTxn) -> RecoveryDecision {
     match txn.recover_after_crash() {
         JournalState::NeedsRecovery => RecoveryDecision {

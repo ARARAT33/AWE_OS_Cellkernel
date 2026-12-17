@@ -265,7 +265,7 @@ mod product_core {
     }
 
     #[test]
-    fn persistent_storage_runtime_round_trip_and_recovery() {
+    fn ramdisk_block_io_and_volatile_vfs_journal_policy() {
         let mut backing = vec![0u8; RAMDISK_BYTES];
         let storage: &mut [u8; RAMDISK_BYTES] = backing
             .as_mut_slice()
@@ -275,15 +275,17 @@ mod product_core {
         let mut block = [0u8; BLOCK_SIZE];
         block[0] = 0xA5;
         block[BLOCK_SIZE - 1] = 0x5A;
-        disk.write_block(7, &block).expect("persistent write");
+        disk.write_block(7, &block).expect("RAM block write");
         assert!(disk.is_dirty());
 
         let mut readback = [0u8; BLOCK_SIZE];
         disk.read_block(7, &mut readback).expect("persistent read");
         assert_eq!(readback, block);
-        disk.flush().expect("flush");
+        disk.flush().expect("RAM block flush");
         assert!(!disk.is_dirty());
 
+        // The VFS journal below is an in-memory policy model only. It does not
+        // persist the file metadata or replay/rollback the block above.
         let mut vfs = Vfs::<16, 8>::new();
         vfs.format().expect("format");
         let file = vfs

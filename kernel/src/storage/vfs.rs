@@ -206,6 +206,8 @@ impl<const N: usize, const J: usize> Vfs<N, J> {
         Ok(seq)
     }
 
+    /// Mark a volatile in-memory journal record committed. This does not flush
+    /// a block device or make the record durable.
     pub fn commit(&mut self, sequence: u64) -> Result<(), FsError> {
         for record in self.journal.iter_mut().flatten() {
             if record.sequence == sequence {
@@ -216,6 +218,8 @@ impl<const N: usize, const J: usize> Vfs<N, J> {
         Err(FsError::NotFound)
     }
 
+    /// Return a policy hint from the in-memory journal only. This method does
+    /// not replay or roll back blocks and is not crash-recovery evidence.
     pub fn recovery_action(&self) -> RecoveryAction {
         if self.journal.iter().all(Option::is_none) {
             return RecoveryAction::Clean;
@@ -494,6 +498,7 @@ mod tests {
     }
 
     #[test]
+    #[allow(deprecated)]
     fn awefs_detects_corruption_without_claiming_repair() {
         let mut fs = AweFs::<16, 8>::new();
         fs.format().unwrap();
@@ -518,7 +523,6 @@ mod tests {
                 actual_length: corrupt_data.len() as u64,
             })
         );
-        #[allow(deprecated)]
         assert_eq!(
             fs.detect_and_self_heal(file.id, corrupt_data),
             Err(FsError::RecoverySourceUnavailable)
