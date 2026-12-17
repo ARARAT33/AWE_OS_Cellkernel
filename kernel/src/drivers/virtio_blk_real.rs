@@ -343,6 +343,14 @@ mod hw {
     /// on read, absent on flush), poll for its used-ring completion,
     /// and verify used_id/used_len/status_byte exactly. Returns the
     /// verified `used_len`, or the fail-closed stage name.
+    ///
+    /// # Safety
+    /// `dma` must point to an exclusively owned, page-aligned DMA page that
+    /// remains valid until the used-ring completion is observed. `notify_addr`
+    /// must be the writable queue-0 notification register for the negotiated
+    /// device, mapped with device memory attributes. The device must be in
+    /// `DRIVER_OK`, the queue size must match the negotiated queue, and no
+    /// other context may mutate the queue or `avail_idx` during this call.
     #[allow(clippy::too_many_arguments)]
     #[inline(never)]
     unsafe fn run_request(
@@ -452,6 +460,12 @@ mod hw {
     /// capability-parse code and this sequence do not inflate one
     /// giant function (BIOS staging window is size-tight).
     /// Returns the fail-closed stage name on error.
+    ///
+    /// # Safety
+    /// The caller must have negotiated queue 0, transitioned the device to
+    /// `DRIVER_OK`, and provide an exclusively owned, page-aligned DMA page
+    /// plus the device-mapped queue-0 notification register for the entire
+    /// request sequence. No other context may access the queue or DMA page.
     #[inline(never)]
     #[allow(clippy::too_many_arguments)]
     unsafe fn exercise_block_layer(
@@ -489,15 +503,19 @@ mod hw {
         }
 
         // Sector 0 read (the original bring-up proof).
-        let used_len = match run_request(
-            &mut layer,
-            dma,
-            notify_addr,
-            queue_size,
-            &mut avail_idx,
-            BlockOp::Read,
-            0,
-        ) {
+        let used_len = match unsafe {
+            // SAFETY: this function is called only after DRIVER_OK; the probe
+            // owns the static DMA page and queue 0 exclusively until completion.
+            run_request(
+                &mut layer,
+                dma,
+                notify_addr,
+                queue_size,
+                &mut avail_idx,
+                BlockOp::Read,
+                0,
+            )
+        } {
             Ok(used_len) => used_len,
             Err(stage) => return Err(stage),
         };
