@@ -862,7 +862,7 @@ mod tests {
         assert_eq!(pdpt[1], 0x30_2000 | USER_CELL_TABLE_FLAGS);
         // Kernel identity leaves: present, huge, supervisor-only.
         for (index, entry) in pd.iter().enumerate() {
-            assert_eq!(*entry, (index as u64) * 0x20_0000 | BOOTSTRAP_LEAF_FLAGS);
+            assert_eq!(*entry, ((index as u64) * 0x20_0000) | BOOTSTRAP_LEAF_FLAGS);
             assert_eq!(entry & PageFlags::USER.0, 0);
         }
         // User leaves keep W^X; nothing else is mapped anywhere.
@@ -887,7 +887,7 @@ mod tests {
         assert_eq!(USER_STACK_TOP, USER_WINDOW_END);
         // Window stays inside PDPT slot 1 / one PT (512 entries).
         assert_eq!((USER_WINDOW_END - 1) >> 30, 1);
-        assert!(USER_WINDOW_PAGES <= ENTRIES);
+        const { assert!(USER_WINDOW_PAGES <= ENTRIES); }
         // RO+X text, R rodata, RW+NX data/stack.
         assert_eq!(user_leaf_flags(false, true), USER_CELL_CODE_FLAGS);
         assert_eq!(user_leaf_flags(true, false), USER_CELL_STACK_FLAGS);
