@@ -4746,6 +4746,7 @@ mod tests {
 
     const BAR_SIZES: [u64; 6] = [0, 0, 0x2000, 0, 0x1000, 0];
 
+    #[allow(clippy::too_many_arguments)]
     fn put_cap(
         config: &mut [u8; 256],
         at: usize,
@@ -5438,7 +5439,7 @@ mod tests {
         }; 6];
         assert_eq!(plans.kernel_mappings(&mut mappings), 4);
         for mapping in &mappings[..4] {
-            assert_eq!(validate_kernel_mapping(&mapping), Ok(()));
+            assert_eq!(validate_kernel_mapping(mapping), Ok(()));
             assert!(mapping.flags.contains(PageFlags::CACHE_DISABLE));
             assert!(mapping.flags.contains(PageFlags::NO_EXECUTE));
             assert!(!mapping.flags.contains(PageFlags::USER));
@@ -5501,7 +5502,7 @@ mod tests {
         }; 6];
         assert_eq!(plans.kernel_mappings(&mut mappings), 6);
         for mapping in mappings {
-            assert_eq!(validate_kernel_mapping(&mapping), Ok(()));
+            assert_eq!(validate_kernel_mapping(mapping), Ok(()));
             assert!(mapping.flags.contains(PageFlags::CACHE_DISABLE));
             assert!(mapping.flags.contains(PageFlags::NO_EXECUTE));
             assert!(!mapping.flags.contains(PageFlags::USER));
