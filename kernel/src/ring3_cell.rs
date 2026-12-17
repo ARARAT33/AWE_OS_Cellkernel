@@ -1835,7 +1835,9 @@ mod tests {
         // Inside the 0..1 GiB kernel identity branch, page-aligned,
         // and outside the user window.
         assert_eq!(ISOLATION_KERNEL_PAGE_VA & 0xfff, 0);
-        const { assert!(ISOLATION_KERNEL_PAGE_VA < 0x4000_0000); }
+        const {
+            assert!(ISOLATION_KERNEL_PAGE_VA < 0x4000_0000);
+        }
         assert_eq!(ISOLATION_FAULT_ERROR, 0x07);
     }
 
