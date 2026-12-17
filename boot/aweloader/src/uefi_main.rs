@@ -582,8 +582,8 @@ struct IdentityMappedMemory;
 
 impl PhysicalMemory for IdentityMappedMemory {
     fn write(&mut self, physical: u64, bytes: &[u8]) -> Result<(), PhysicalMemoryError> {
-        let destination = usize::try_from(physical)
-            .map_err(|_| PhysicalMemoryError::AccessFailed)? as *mut u8;
+        let destination =
+            usize::try_from(physical).map_err(|_| PhysicalMemoryError::AccessFailed)? as *mut u8;
         unsafe {
             core::ptr::copy_nonoverlapping(bytes.as_ptr(), destination, bytes.len());
         }
@@ -591,10 +591,9 @@ impl PhysicalMemory for IdentityMappedMemory {
     }
 
     fn zero(&mut self, physical: u64, length: u64) -> Result<(), PhysicalMemoryError> {
-        let destination = usize::try_from(physical)
-            .map_err(|_| PhysicalMemoryError::AccessFailed)? as *mut u8;
-        let length = usize::try_from(length)
-            .map_err(|_| PhysicalMemoryError::AccessFailed)?;
+        let destination =
+            usize::try_from(physical).map_err(|_| PhysicalMemoryError::AccessFailed)? as *mut u8;
+        let length = usize::try_from(length).map_err(|_| PhysicalMemoryError::AccessFailed)?;
         unsafe {
             core::ptr::write_bytes(destination, 0, length);
         }

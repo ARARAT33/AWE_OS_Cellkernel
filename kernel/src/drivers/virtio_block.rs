@@ -468,7 +468,7 @@ mod tests {
         VirtioBlockQueue<N>,
     ) {
         let mut transport = VirtioTransportState::new(VirtioFeatures::VERSION_1);
-        let mut mmio = VirtioMmioRegisters::new(2, 1, VirtioFeatures::VERSION_1);
+        let mmio = VirtioMmioRegisters::new(2, 1, VirtioFeatures::VERSION_1);
         transport.acknowledge().unwrap();
         transport.set_driver().unwrap();
         transport.negotiate(VirtioFeatures::VERSION_1).unwrap();

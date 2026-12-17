@@ -7013,7 +7013,7 @@ mod tests {
     #[test]
     fn msix_session_premature_clear_and_duplicate_entries_fail_closed() {
         let (function, config, plans) = msix_probe_fixture();
-        let mut session = msix_session::<'static>(&function, &config, &plans);
+        let mut session = msix_session(&function, &config, &plans);
         let mut config_sink = FakeMsixConfig::new(0x0003);
         session.execute_masked_enable(&mut config_sink).unwrap();
         let mut table_sink =
@@ -7126,7 +7126,7 @@ mod tests {
         // Masked enable over CF8: test builds perform no port
         // I/O, so the first live re-read fails closed and the
         // session is quarantined — no entry programming.
-        let mut session = msix_session::<'static>(&function, &config, &plans);
+        let mut session = msix_session(&function, &config, &plans);
         assert!(matches!(
             session.execute_masked_enable_cf8(),
             Err(ProbeError::ConfigAccessFailed)
@@ -7143,7 +7143,7 @@ mod tests {
         // Function-mask clear over CF8 on a complete session:
         // same fail-closed first re-read, no clear claimed,
         // session quarantined afterwards.
-        let mut session = msix_session::<'static>(&function, &config, &plans);
+        let mut session = msix_session(&function, &config, &plans);
         session
             .execute_masked_enable(&mut FakeMsixConfig::new(0x0003))
             .unwrap();
@@ -7212,7 +7212,7 @@ mod tests {
     #[test]
     fn msix_session_verified_programming_requires_exact_readback() {
         let (function, config, plans) = msix_probe_fixture();
-        let mut session = msix_session::<'static>(&function, &config, &plans);
+        let mut session = msix_session(&function, &config, &plans);
         session
             .execute_masked_enable(&mut FakeMsixConfig::new(0x0003))
             .unwrap();
@@ -7274,7 +7274,7 @@ mod tests {
                 })
             }
         }
-        let mut session = msix_session::<'static>(&function, &config, &plans);
+        let mut session = msix_session(&function, &config, &plans);
         session
             .execute_masked_enable(&mut FakeMsixConfig::new(0x0003))
             .unwrap();
@@ -7635,7 +7635,7 @@ mod tests {
     #[test]
     fn msix_session_pba_snapshot_bound_to_enable_and_own_window() {
         let (function, config, plans) = msix_probe_fixture();
-        let mut session = msix_session::<'static>(&function, &config, &plans);
+        let mut session = msix_session(&function, &config, &plans);
         let mut sink = MsixPbaWindowSink::new(
             plans.msix_pba.unwrap(),
             4,
@@ -7675,7 +7675,7 @@ mod tests {
     #[test]
     fn msix_session_pba_gated_clear_refuses_pending_then_clears_when_quiet() {
         let (function, config, plans) = msix_probe_fixture();
-        let mut session = msix_session::<'static>(&function, &config, &plans);
+        let mut session = msix_session(&function, &config, &plans);
         let mut config_sink = FakeMsixConfig::new(0x0003);
         session.execute_masked_enable(&mut config_sink).unwrap();
         let mut table_sink =
@@ -7744,7 +7744,7 @@ mod tests {
     #[test]
     fn msix_session_full_clear_flow_gates_then_snapshots_after_clear() {
         let (function, config, plans) = msix_probe_fixture();
-        let mut session = msix_session::<'static>(&function, &config, &plans);
+        let mut session = msix_session(&function, &config, &plans);
         let mut config_sink = FakeMsixConfig::new(0x0003);
         session.execute_masked_enable(&mut config_sink).unwrap();
         let mut table_sink =
@@ -7803,7 +7803,7 @@ mod tests {
     #[test]
     fn msix_session_full_clear_flow_post_snapshot_failure_remasks_and_quarantines() {
         let (function, config, plans) = msix_probe_fixture();
-        let mut session = msix_session::<'static>(&function, &config, &plans);
+        let mut session = msix_session(&function, &config, &plans);
         let mut config_sink = FakeMsixConfig::new(0x0003);
         session.execute_masked_enable(&mut config_sink).unwrap();
         let mut table_sink =
@@ -7883,7 +7883,7 @@ mod tests {
                 self.0.write_config16(offset, value, token)
             }
         }
-        let mut session = msix_session::<'static>(&function, &config, &plans);
+        let mut session = msix_session(&function, &config, &plans);
         let mut config_sink = RemaskRefusingConfig(FakeMsixConfig::new(0x0003));
         session.execute_masked_enable(&mut config_sink).unwrap();
         let mut table_sink =
@@ -7957,7 +7957,7 @@ mod tests {
                 self.inner.write_config16(offset, value, token)
             }
         }
-        let mut session = msix_session::<'static>(&function, &config, &plans);
+        let mut session = msix_session(&function, &config, &plans);
         let mut config_sink = RemaskDroppingConfig {
             inner: FakeMsixConfig::new(0x0003),
             dropped_remask_writes: 0,
