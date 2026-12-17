@@ -14,11 +14,12 @@
 //!   whose SHA-256 digest and Ed25519-authenticated manifest are verified
 //!   against the immutable boot trust store before handoff.
 //!
-//! The UEFI entry consumes this contract and then requires a validated
-//! transfer plan (see transfer_plan) before ExitBootServices. No
-//! production trust root is provisioned yet, and QEMU
-//! unsigned/tampered-image rejection assertions remain explicit future
-//! work. Nothing here claims end-to-end Secure Boot.
+//! The UEFI entry consumes this contract and requires a validated transfer
+//! plan (see transfer_plan) before ExitBootServices. CI now exercises both
+//! the positive path with an ephemeral test-only trust root and tampered-image
+//! rejection before ExitBootServices under OVMF. Production trust arrays
+//! remain empty; this is not a provisioned production root or firmware
+//! Secure Boot claim.
 
 use crate::LoaderState;
 use crate::security::{Manifest, SIGNATURE_BLOCK_SIZE, SignatureBlock, parse_signature_block};

@@ -48,11 +48,18 @@ The UEFI source now contains a full signed-image handoff path at the code level:
 4. The transfer plan reserves the kernel segments and stack guard. The loader obtains the final firmware memory map and performs the retry-safe ExitBootServices transaction.
 5. The physical-memory backend copies segment bytes and zeroes BSS, then the x86 compatibility transfer enters the kernel bootstrap path.
 
-The positive test harness scripts/qemu-uefi-test-boot.sh creates a test-only trust root, boots a signed image under OVMF, checks the kernel-alive marker, then tampers with the image and requires rejection before ExitBootServices. That script is not yet invoked by the current CI workflow.
+The positive test harness `scripts/qemu-uefi-test-boot.sh` is now invoked by the Bootable Image Pipeline. It builds a separate test loader with an ephemeral public key; the production loader artifact is not given that key. On OVMF the valid image reports:
 
-The current Bootable Image Pipeline runs a separate negative OVMF smoke: it validates UEFI entry, allocator and initial memory-map handling, then requires fail-closed rejection because the production trust root and signed kernel image are absent. On this path EBS:DONE must remain absent. This is not positive UEFI-to-kernel boot evidence. The separate GRUB/Multiboot2 ISO smoke reaches the kernel-alive marker but does not validate UEFI handoff.
+- `KERNEL:VERIFIED` and `PLAN:PASS segments=5`, with entry at physical `0x101000`;
+- `EBS:DONE` and `BOOTINFO:FINAL:PASS regions=116 descriptors=116`;
+- `KERNEL:COPY:PASS steps=5 copied=531981 zeroed=864288`;
+- `KERNEL:TRANSFER:COMPAT`, followed by the serial markers `AWEOS boot: x86_64 UEFI entry`, `kernel state = RUNNING` and `kernel is alive`.
 
-The source path is therefore implemented in stages, but positive OVMF handoff is pending CI integration and runtime evidence. Production signing keys/trust roots are not provisioned, and no physical UEFI hardware has been tested.
+The same harness flips a byte in the signed payload and requires `KERNEL:VERIFY:REJECTED` before `EBS:DONE`; the tampered serial log contains no kernel-entry/alive marker. The test trust root reports `production_trust=0`. This validates AWEOS's own test-image signature gate, not firmware Secure Boot or a provisioned production key.
+
+The extended `scripts/qemu-boot-smoke.sh` is also run by CI and passes direct kernel boot, BIOS stage1, GRUB/Multiboot2 ISO, production UEFI fail-closed, interactive serial-shell/RAMFS operations and VirtIO block read/write/flush/readback/restore. The production OVMF path still requires `KERNEL:FILE_NOT_FOUND` / `TRUST_ROOT_NOT_CONFIGURED` and must not reach `EBS:DONE`.
+
+The x86_64 boot path is therefore emulator-tested through a positive test-signed UEFI handoff and a separate production fail-closed path. Production trust arrays remain empty; no physical UEFI hardware or firmware Secure Boot configuration has been tested.
 
 ## Design requirement
 

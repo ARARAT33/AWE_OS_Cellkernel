@@ -2413,3 +2413,16 @@ Next: inspect the current direct-GPT OVMF run and its uploaded debug/serial/host
 - Sixteen host unit tests cover the acceptance path and every rejection class, including a hand-built minimal image that plans successfully.
 - No local cargo, rustc or QEMU was available; validation is exact-head GitHub Actions CI (Quality Gate tests/Clippy/rustfmt, UEFI-target check/Clippy). The planner is unit-tested only and is not yet called from the UEFI entry path, so no emulator-boot or control-transfer claim is made.
 - Detailed evidence: [Run 56 report](AI-DEVELOPMENT-LOG-2026-12-15-run56.md).
+
+
+## 2026-12-17 — Run 59: QEMU boot evidence and positive UEFI handoff
+
+- Corrected the QEMU automated boot test to match the active bounded Ring 3 path instead of the obsolete “Ring 3 deferred” state and exact scheduler thread count. It now requires public CPL3 syscall execution, kernel-page isolation, ELF64, spawn/wait, RAMFS and shell readiness.
+- Wired `scripts/qemu-boot-smoke.sh` and `scripts/qemu-uefi-test-boot.sh` into the Bootable Image Pipeline. The first now passes direct kernel, BIOS stage1, GRUB ISO, production UEFI fail-closed, interactive serial shell/RAMFS and VirtIO block read/write/flush/readback/restore. A false-negative ISO check was fixed: GRUB does not emit the BIOS stage1 banner.
+- Added a CI-only ephemeral trust root for the positive OVMF test. The valid signed KERNEL.EWI reaches verification, ELF64 plan, ExitBootServices, final BootInfo, five segment copies/BSS zeroing, x86 compatibility transfer and kernel-alive/Ring 3 markers. A tampered payload is rejected before ExitBootServices. The test log reports `production_trust=0`; production trust arrays remain empty.
+- Strengthened VirtIO Runtime to require modern VERSION_1 negotiation, bounded read, out-of-range refusal, write/flush/readback/restore and a raw-disk SHA-256 identical to the pre-test manifest.
+- All seven workflow families passed on validated implementation/workflow head `bc3d361738b7267f549f5a85d0f01774094778be`: Quality Gate 1,144/0 across 59 targets; CI Pipeline 1,133/0 across 57 targets; VirtIO Runtime 1,133/0 across 30 test-result targets; Bootable Image Pipeline, Cloud Security, Multi-Architecture Images and AOSIN installers all passed.
+- Production UEFI trust, physical hardware, persistent filesystem, NIC-backed networking, complete AWOSA/AYUI and end-user disk installation remain unproven. Next priority is a persistent storage vertical slice from VirtIO block device through GPT/AWEFS/storaged to shell/file manager, with reboot and crash-recovery tests.
+- Main-only policy was preserved: no branch/PR was created or modified; no force push, history rewrite or ref deletion occurred.
+
+See [Run 59 detailed engineering report](AI-DEVELOPMENT-LOG-2026-12-17-run59.md).

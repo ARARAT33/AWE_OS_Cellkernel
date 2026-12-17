@@ -11,8 +11,10 @@
 //! - revoked key IDs are removed from trust even while still enrolled.
 //!
 //! Keys come from immutable loader configuration, never from the image being
-//! verified. The UEFI adapter does not yet wire this store into the boot
-//! path; that integration remains explicit future work.
+//! verified. The UEFI adapter builds this store from compile-time key
+//! configuration. Production trust arrays remain empty until a reviewed
+//! production root is provisioned; the CI-only `test-trust-root` feature
+//! injects one ephemeral public key and is not a production configuration.
 
 use crate::security::{Manifest, SignatureBlock, TrustedKey, verify_signed_image};
 use awe_boot_protocol::Architecture;

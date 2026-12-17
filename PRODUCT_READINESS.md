@@ -5,13 +5,11 @@
 
 ## Current evidence boundary — 2026-12-17
 
-Exact main head: 8c6cfab18b5fa2570db56bd05081f76e77e06862. Quality Gate passed 1,144 tests across 59 targets with zero failures; formatting, workspace check/tests/Clippy passed. CI Pipeline, Quality Gate, Bootable Image Pipeline, Cloud Security, Multi-Architecture Images and all four AOSIN Linux/Windows GUI/CLI build jobs passed. VirtIO Runtime was still in progress and is not counted as a pass.
+Validated implementation/workflow head: `bc3d361738b7267f549f5a85d0f01774094778be`. All seven workflow families passed on that exact main commit. Quality Gate: 1,144/0 across 59 targets; CI Pipeline: 1,133/0 across 57 targets; VirtIO Runtime: 1,133/0 across 30 test-result targets. See the [Quality Gate](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/50102078178), [CI Pipeline](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/50102078137), [Bootable Image Pipeline](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/50102078102), [VirtIO Runtime](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/50102078029), [Cloud Security](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/50102078063), [Multi-Architecture Images](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/50102078117) and [AOSIN installers](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/50102078382) runs.
 
-The GRUB/Multiboot2 ISO reaches the kernel-alive marker. OVMF validates UEFI entry/allocator/memory map and then correctly rejects the current image because production trust material and a signed kernel are absent. The positive signed UEFI test script exists but is not yet run by CI.
+The Bootable Image Pipeline now runs the extended QEMU smoke: direct kernel, BIOS stage1, GRUB/Multiboot2 ISO, production OVMF fail-closed, interactive serial shell/RAMFS, and VirtIO block read/write/flush/readback/restore all pass. The positive OVMF test uses a CI-only ephemeral trust root: a valid signed `KERNEL.EWI` is verified, planned, copied and transferred after `ExitBootServices`; the kernel reaches `RUNNING`/alive and the bounded Ring 3 path. A tampered image is rejected before `ExitBootServices`. The test log explicitly reports `production_trust=0`; production trust arrays remain empty. This is test-only AWEOS image authentication, not a provisioned production root or firmware Secure Boot.
 
-Source contains two bounded Ring 3 slots with per-process CR3 roots, a limited syscall/capability path, RAMFS and a serial shell, plus direct VirtIO block read/write/flush code. The dedicated QEMU smoke script that exercises Ring 3, RAMFS, shell and block I/O is not currently invoked by CI. RAMFS is volatile; VirtIO is not yet the durable VFS backing store. No complete network stack, AWOSA supervisor, AYUI desktop, physical-disk OS installation or physical-hardware validation is claimed.
-
-See the Run 58 engineering report for exact evidence and the next validation work.
+The VirtIO Runtime workflow asserts the modern block request path and confirms the raw 64 MiB QEMU disk SHA-256 is identical after the bounded write/flush/readback/restore sequence. That proves the tested QEMU block I/O path, not a persistent filesystem. RAMFS remains volatile; VirtIO is not yet the durable VFS backing store. No complete network stack, AWOSA supervisor, AYUI desktop, end-user disk installer or physical-hardware validation is claimed.
 
 ## Current readiness position
 
@@ -40,22 +38,22 @@ The current tree contains foundations for:
 
 ### Gate A — Boot
 
-- [ ] UEFI/QEMU image boots reliably from the current `main` tree.
-- [ ] Boot protocol validation is exercised in runtime.
-- [ ] CellKernel reaches a deterministic initialized state.
-- [ ] Timer/interrupt execution is demonstrated.
+- [ ] Production-trusted UEFI image boots from the current `main` tree; the positive OVMF path currently uses only a CI test trust root.
+- [x] Boot protocol validation is exercised in QEMU/OVMF runtime.
+- [x] CellKernel reaches its deterministic early `RUNNING`/alive state in QEMU/OVMF.
+- [x] x86_64 timer/interrupt execution and scheduler heartbeat are demonstrated in QEMU.
 
 ### Gate B — Kernel execution
 
-- [ ] Memory/paging operations are exercised beyond static unit tests.
-- [ ] Scheduler/process execution is demonstrated.
-- [ ] Syscall and capability enforcement are exercised end-to-end.
-- [ ] IPC behavior is exercised with bounded failure handling.
+- [x] Bounded per-process CR3/Ring 3 mappings and the kernel-page isolation fault are exercised in QEMU.
+- [x] Bounded scheduler/process execution and spawn/wait are demonstrated in QEMU.
+- [x] The limited syscall/capability path is exercised end-to-end in QEMU.
+- [ ] General IPC behavior is exercised with bounded failure handling.
 
 ### Gate C — Hardware and I/O
 
-- [ ] VirtIO device execution is demonstrated in QEMU.
-- [ ] Persistent storage path is exercised.
+- [x] VirtIO block execution is demonstrated in QEMU, including read/write/flush/readback/restore.
+- [ ] Persistent storage and filesystem recovery are exercised.
 - [ ] Network runtime path is exercised.
 - [ ] Input/display paths are exercised where supported.
 

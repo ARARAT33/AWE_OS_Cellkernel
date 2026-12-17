@@ -2,13 +2,13 @@
 
 ## Evidence update — 2026-12-17
 
-The current main head has a bounded Ring 3/syscall/RAMFS/shell slice and a UEFI signed-image/ELF64 transfer path in source. Quality Gate passed 1,144 tests across 59 targets; six workflow families passed, while VirtIO Runtime was still running. GRUB ISO boot and the OVMF fail-closed path passed. Neither the positive signed UEFI harness nor the broader Ring 3/RAMFS/VirtIO I/O smoke script is currently wired into CI.
+Validated implementation/workflow head `bc3d361738b7267f549f5a85d0f01774094778be`: all seven workflow families passed. The extended QEMU smoke passes direct kernel, BIOS stage1, GRUB/Multiboot2 ISO, production OVMF fail-closed, interactive serial shell/RAMFS and VirtIO block read/write/flush/readback/restore. The signed UEFI test passes under OVMF with a CI-only ephemeral key: valid image verification, ELF64 plan, ExitBootServices, final BootInfo, five segment copies/BSS zeroing, compatibility transfer and kernel-alive marker; a tampered image is rejected before ExitBootServices. The test root reports `production_trust=0`; production trust remains unconfigured. Quality Gate passed 1,144/0 across 59 targets; CI Pipeline 1,133/0 across 57; VirtIO Runtime 1,133/0 across 30 test-result targets.
 
-Immediate evidence priorities:
-1. Run scripts/qemu-uefi-test-boot.sh in CI with a test-only trust root; require valid signed handoff and tampered-image rejection before ExitBootServices.
-2. Run scripts/qemu-boot-smoke.sh in CI; require Ring 3, syscall, RAMFS, shell, VirtIO read/write, flush, read-back and restore markers.
-3. Integrate the VirtIO block path with the storage service/VFS and build a persistent filesystem with crash-consistency tests.
-4. Only then expand the general process manager, user-space service supervisor, NIC-backed networking, AYUI, packages, installer and recovery.
+Immediate engineering priorities:
+1. Turn the boot-time VirtIO probe into a general bounded block-device interface and register it with storage services.
+2. Implement GPT partition discovery and a persistent AWEFS volume with superblock, durable journal/flush ordering, integrity checks and power-cut/crash-recovery tests.
+3. Mount the persistent filesystem through the storage service and expose real file operations to the shell/file manager; prove data survives a QEMU reboot.
+4. Expand the general process/service manager, NIC-backed networking, AWOSA, AYUI, packages, installer and recovery as integrated vertical slices.
 
 ## Phase 0 — foundation
 - [x] `no_std` Rust kernel entry
@@ -19,19 +19,19 @@ Immediate evidence priorities:
 - [x] memory-region primitives
 
 ## Phase 1 — bootable kernel
-- [ ] reproducible BIOS image
-- [ ] UEFI application loader
-- [ ] ELF/AWE image loading
-- [ ] signed image verification
-- [ ] x86 protected/long mode handoff
-- [ ] x86_64 GDT/IDT
+- [ ] reproducible BIOS image (QEMU boot passes; reproducibility gate remains open)
+- [x] UEFI application loader (OVMF-tested)
+- [x] ELF/AWE image loading (test-signed ELF64 KERNEL.EWI)
+- [x] signed image verification (CI-only ephemeral trust root; production root empty)
+- [x] x86 protected/long mode handoff (OVMF kernel-alive evidence)
+- [x] x86_64 GDT/IDT (QEMU runtime evidence)
 - [ ] AArch64 exception vectors
 - [ ] ARM exception vectors
 - [ ] RISC-V trap vectors
 
 ### Phase 1 evidence boundary (2026-12-14)
 
-The x86_64 UEFI entry, bounded firmware file loader, signed-image verifier call path and retry-safe ExitBootServices transaction now exist in source. OVMF currently validates only entry, allocator and initial memory-map handling, then stops because the ESP contains no `KERNEL.EWI` and the production trust store is empty. The workflow explicitly asserts that ExitBootServices has not succeeded. Do not mark the UEFI boot milestone complete until a CI-only test-signed image reaches `EBS:DONE` under OVMF and a separate, reviewed ELF loader transfers control to CellKernel. The existing GRUB/Multiboot2 QEMU smoke is separate evidence.
+The x86_64 UEFI path now has positive OVMF evidence using a separate CI-only loader build with an ephemeral public key. The valid image passes signature verification and ELF64 planning, reaches `EBS:DONE`, builds final BootInfo, copies five PT_LOAD segments and zeroes BSS, then transfers to CellKernel; the kernel reaches `RUNNING`/alive. A tampered image is rejected before `ExitBootServices`. The production loader remains fail-closed because its trust arrays are empty; the test key is not a production root. The GRUB/Multiboot2 ISO and BIOS stage1 are separately tested by the extended QEMU smoke. No physical UEFI hardware is claimed.
 
 ## Phase 2 — memory and CPU
 - [ ] physical frame allocator
