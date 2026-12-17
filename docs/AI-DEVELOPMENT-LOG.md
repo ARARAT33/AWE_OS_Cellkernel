@@ -2426,3 +2426,19 @@ Next: inspect the current direct-GPT OVMF run and its uploaded debug/serial/host
 - Main-only policy was preserved: no branch/PR was created or modified; no force push, history rewrite or ref deletion occurred.
 
 See [Run 59 detailed engineering report](AI-DEVELOPMENT-LOG-2026-12-17-run59.md).
+
+
+## Run 60 — AWEFS integrity semantics and storage-evidence correction (2026-12-17)
+
+- Audited the exact main tree (566 paths, 30 Cargo workspace members), Run 59 report, current status/readiness/roadmap/release evidence, storage VFS/journal/RAM-disk, VirtIO block driver, storaged, file manager and current QEMU workflows.
+- Found that `AweFs::detect_and_self_heal` did not restore file bytes or read a durable recovery source: it copied a checksum from a volatile in-memory journal record and incremented a `healed_block_count`. The previous test therefore reported a repair that never happened. The checksum table also indexed by `inode_id % N`, allowing live inode IDs to collide after deletion/recreation.
+- Added `DataIntegrity::{NoBaseline, Match, Mismatch}`; added inode-keyed checksum records; compare both CRC32 and length; clear checksum entries on delete; and reject inode-generation overflow before mutating journal/checksum state.
+- Added `record_file_data_checksum` with explicit metadata-only semantics. The legacy `write_file_data` wrapper is deprecated. The legacy `detect_and_self_heal` wrapper is deprecated and returns `RecoverySourceUnavailable` on mismatch instead of claiming success. CRC32 is documented as accidental-corruption detection only, not authentication.
+- Updated kernel VFS tests and product-core integration to assert corruption detection without repair. Added regression coverage for modulo-collision inode IDs and generation overflow.
+- Renamed the misleading `persistent_storage_runtime_round_trip_and_recovery` product-core test to `ramdisk_block_io_and_volatile_vfs_journal_policy`. Clarified that RAM-disk flush only clears a volatile dirty flag and that VFS/JournalTxn recovery helpers perform no device I/O or replay.
+- Intermediate CI findings were corrected before the final source head: `7dee6b9` first failed Rust formatting; `d8f20f9` passed formatting/tests but Clippy rejected the intentional deprecated-API regression call; `9759eca` adds the test-level deprecation allowance and passed the final Quality Gate.
+- On source head `9759eca9788c8e1d4f66c74cd910abefa59b779c`, Quality Gate run 50106736319 passed 1,146 tests across 59 targets; CI Pipeline run 50106736223 passed 1,135 across 57 targets; VirtIO Runtime run 50106736452 passed 1,135 across 30 targets; Cloud Security run 50106736117, Multi-Architecture Images run 50106736216 and AOSIN installers run 50106736268 also passed. The exact-head Bootable Image Pipeline run 50106736391 was still in progress when this log entry was written; do not mark it passed until it completes.
+- The VirtIO QEMU test confirms actual raw-sector read/write/flush/readback/restore and unchanged disk SHA-256. It remains a boot-time single-queue, one-outstanding-request exercise; it does not provide a mounted filesystem or reboot persistence.
+- Main-only policy was preserved: commits were made only as fast-forward children of `main`; no branch was created, checked out, pushed or deleted; existing branches and open PRs were left untouched; no force push or history rewrite occurred.
+
+See [Run 60 detailed engineering report](AI-DEVELOPMENT-LOG-2026-12-17-run60.md).

@@ -279,7 +279,7 @@ mod product_core {
         assert!(disk.is_dirty());
 
         let mut readback = [0u8; BLOCK_SIZE];
-        disk.read_block(7, &mut readback).expect("persistent read");
+        disk.read_block(7, &mut readback).expect("RAM block read");
         assert_eq!(readback, block);
         disk.flush().expect("RAM block flush");
         assert!(!disk.is_dirty());

@@ -88,6 +88,21 @@ Compatibility is implemented progressively and tested per API family. “Support
 
 
 
-## Phase 1 evidence note — 2026-12-15
+## Phase 1 evidence note — 2026-12-17 (supersedes the 2026-12-15 note)
 
-UEFI volume discovery now scans the available Simple File System handles with explicit file-handle ownership rules, and its seven pure contract tests run in the workspace test harness. This does not complete the boot milestone: the current OVMF path still finds no `KERNEL.EWI`, has no production trust root, and does not reach `ExitBootServices` or the kernel entry point.
+The latest prior successful boot evidence on main `82427f4032c0ebdb42786a19ca5301bd04f437af` includes the CI-only signed OVMF path: valid `KERNEL.EWI` verification, ELF64 planning, `ExitBootServices`, final BootInfo, five PT_LOAD copies/BSS zeroing, kernel transfer and a tampered-image rejection before `ExitBootServices`. The production UEFI image remains fail-closed because the production trust arrays are empty; the ephemeral CI test key is not a production trust root. No physical UEFI hardware is claimed.
+
+Run 60's source head `9759eca9788c8e1d4f66c74cd910abefa59b779c` has passed six workflow families. Its Bootable Image Pipeline rerun was still in progress at the time of this note; keep that exact-head gate pending until it completes.
+
+
+## Phase 3 storage evidence — 2026-12-17 (Run 60)
+
+The current `AweFs` implementation is an in-memory metadata/checksum model only. It does not persist file bytes, inode metadata or journal records to a block device. `JournalTxn` and `Vfs::recovery_action` are volatile policy/state helpers; they do not replay or roll back media. The old `detect_and_self_heal` path has been deprecated and now fails closed on a mismatch because no independent recovery source exists.
+
+The VirtIO Runtime QEMU gate proves a bounded raw-sector read/write/flush/readback/restore path, including an unchanged raw-disk SHA-256 after restoration. It is not evidence of filesystem persistence or reboot recovery.
+
+Next storage milestones:
+1. Extract a reusable bounded block-device API from the current boot-time VirtIO probe and test a 512-byte-sector to 4096-byte-block adapter with safe read-modify-write and flush ordering.
+2. Implement an on-disk AWEFS superblock, versioned metadata, allocation map and mount/format validation on the real block-device path.
+3. Add a durable journal whose commit ordering is tied to successful device flushes; test crash points, remount, fsck and QEMU reboot persistence.
+4. Connect the mounted volume through `storaged` and replace the file manager's static entries with real directory/file operations.
