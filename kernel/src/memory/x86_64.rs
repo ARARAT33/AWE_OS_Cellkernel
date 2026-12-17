@@ -887,7 +887,9 @@ mod tests {
         assert_eq!(USER_STACK_TOP, USER_WINDOW_END);
         // Window stays inside PDPT slot 1 / one PT (512 entries).
         assert_eq!((USER_WINDOW_END - 1) >> 30, 1);
-        const { assert!(USER_WINDOW_PAGES <= ENTRIES); }
+        const {
+            assert!(USER_WINDOW_PAGES <= ENTRIES);
+        }
         // RO+X text, R rodata, RW+NX data/stack.
         assert_eq!(user_leaf_flags(false, true), USER_CELL_CODE_FLAGS);
         assert_eq!(user_leaf_flags(true, false), USER_CELL_STACK_FLAGS);
