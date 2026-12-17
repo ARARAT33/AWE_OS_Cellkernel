@@ -210,7 +210,9 @@ run_kernel "qemu-kernel-direct" "$OUT/kernel-serial.log" "" \
     -kernel "$ROOT/target/x86_64-unknown-none/release/aweos"
 run_kernel "bios-stage1-img" "$OUT/bios-serial.log" "Booting AWEOS..." \
     -drive "if=ide,format=raw,file=$ROOT/dist/aweos-bios.img" -boot order=c
-run_kernel "iso-stage1" "$OUT/iso-serial.log" "Booting AWEOS..." \
+# GRUB owns the ISO boot banner; the BIOS stage1 text is not emitted here.
+# The shared kernel/Ring 3 milestones below are the ISO boot acceptance evidence.
+run_kernel "iso-stage1" "$OUT/iso-serial.log" "" \
     -cdrom "$ROOT/dist/aweos-x86_64.iso" -boot order=d
 
 OVMF_CODE=""; OVMF_VARS=""
