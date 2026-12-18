@@ -14,8 +14,8 @@
 //! block (the leftover tail would otherwise be silently unusable, so it
 //! is refused instead).
 
-use super::sector_device::{validate_sector_range, SECTOR_SIZE, SectorDevice};
-use super::{BlockDevice, BLOCK_SIZE, StorageError};
+use super::sector_device::{SECTOR_SIZE, SectorDevice, validate_sector_range};
+use super::{BLOCK_SIZE, BlockDevice, StorageError};
 
 /// Whole 512-byte sectors covered by one 4096-byte storage block.
 pub const SECTORS_PER_BLOCK: usize = BLOCK_SIZE / SECTOR_SIZE;
@@ -137,8 +137,10 @@ impl<D: SectorDevice> BlockDevice for SectorBlockAdapter<D> {
                 1,
                 SECTOR_SIZE,
             )?;
-            self.device
-                .read_sectors(first_sector + index as u64, &mut out[offset..offset + SECTOR_SIZE])?;
+            self.device.read_sectors(
+                first_sector + index as u64,
+                &mut out[offset..offset + SECTOR_SIZE],
+            )?;
         }
         self.stats.block_reads += 1;
         Ok(())
@@ -212,7 +214,12 @@ mod tests {
             self.sectors.len() as u64
         }
         fn read_sectors(&mut self, sector: u64, out: &mut [u8]) -> Result<(), StorageError> {
-            validate_sector_range(self.capacity_sectors(), sector, out.len() / SECTOR_SIZE, out.len())?;
+            validate_sector_range(
+                self.capacity_sectors(),
+                sector,
+                out.len() / SECTOR_SIZE,
+                out.len(),
+            )?;
             let base = sector as usize;
             for (index, chunk) in out.chunks_mut(SECTOR_SIZE).enumerate() {
                 chunk.copy_from_slice(&self.sectors[base + index]);
@@ -221,7 +228,12 @@ mod tests {
             Ok(())
         }
         fn write_sectors(&mut self, sector: u64, data: &[u8]) -> Result<(), StorageError> {
-            validate_sector_range(self.capacity_sectors(), sector, data.len() / SECTOR_SIZE, data.len())?;
+            validate_sector_range(
+                self.capacity_sectors(),
+                sector,
+                data.len() / SECTOR_SIZE,
+                data.len(),
+            )?;
             let base = sector as usize;
             for (index, chunk) in data.chunks(SECTOR_SIZE).enumerate() {
                 self.sectors[base + index].copy_from_slice(chunk);
@@ -298,7 +310,9 @@ mod tests {
     #[test]
     fn whole_sector_coverage_skips_rmw() {
         let mut adapter = adapter(8);
-        adapter.write_bytes(0, &[0x5Au8; SECTOR_SIZE]).expect("one full sector");
+        adapter
+            .write_bytes(0, &[0x5Au8; SECTOR_SIZE])
+            .expect("one full sector");
         let stats = adapter.stats();
         assert_eq!(stats.full_sector_writes, 1);
         assert_eq!(stats.read_modify_writes, 0);

@@ -202,8 +202,7 @@ mod hw {
     use crate::drivers::block_layer::{BlockLayer, BlockOp, write_test_pattern};
     use crate::memory::x86_64::{MmioMapError, map_bootstrap_mmio};
     use crate::storage::sector_block::SectorBlockAdapter;
-    use crate::storage::sector_device::{SectorDevice, validate_sector_range};
-    use crate::storage::sector_device::SECTOR_SIZE;
+    use crate::storage::sector_device::{SECTOR_SIZE, SectorDevice, validate_sector_range};
     use crate::storage::{StorageError, scan_gpt};
     use core::sync::atomic::{Ordering, fence};
 
@@ -474,9 +473,7 @@ mod hw {
     /// request sequence. No other context may access the queue or DMA page.
     #[inline(never)]
     #[allow(clippy::too_many_arguments)]
-    unsafe fn exercise_block_layer(
-        runtime: &mut VirtioBlockRuntime,
-    ) -> Result<(), &'static str> {
+    unsafe fn exercise_block_layer(runtime: &mut VirtioBlockRuntime) -> Result<(), &'static str> {
         let capacity = runtime.capacity_sectors();
         let read_only = runtime.read_only();
         serial_write_str("AWEOS: [block] layer capacity_sectors=");
@@ -505,15 +502,12 @@ mod hw {
         let used_len = match unsafe {
             // SAFETY: this function is called only after DRIVER_OK; the probe
             // owns the static DMA page and queue 0 exclusively until completion.
-            runtime.request(
-                BlockOp::Read,
-                0,
-            )
+            runtime.request(BlockOp::Read, 0)
         } {
             Ok(used_len) => used_len,
             Err(stage) => return Err(stage),
         };
-        let data = copy_out_data(runtime.dma);
+        let data = unsafe { copy_out_data(runtime.dma) };
         serial_write_str("AWEOS: [virtio-blk] read sector=0 used_id=0 used_len=");
         serial_write_u64(used_len as u64);
         serial_write_str(" status_byte=0 checksum=");
@@ -542,13 +536,10 @@ mod hw {
         // contents afterwards so the exercise is net
         // non-destructive.
         let scratch = capacity - 1;
-        if let Err(stage) = runtime.request(
-            BlockOp::Read,
-            scratch,
-        ) {
+        if let Err(stage) = unsafe { runtime.request(BlockOp::Read, scratch) } {
             return Err(stage);
         }
-        let original = copy_out_data(runtime.dma);
+        let original = unsafe { copy_out_data(runtime.dma) };
         serial_write_str("AWEOS: [virtio-blk] scratch sector=");
         serial_write_u64(scratch);
         serial_write_str(" original_checksum=");
@@ -556,11 +547,8 @@ mod hw {
         serial_write_str("\r\n");
 
         let pattern = write_test_pattern();
-        copy_in_data(runtime.dma, &pattern);
-        let used_len = match runtime.request(
-            BlockOp::Write,
-            scratch,
-        ) {
+        unsafe { copy_in_data(runtime.dma, &pattern) };
+        let used_len = match unsafe { runtime.request(BlockOp::Write, scratch) } {
             Ok(used_len) => used_len,
             Err(stage) => return Err(stage),
         };
@@ -574,10 +562,7 @@ mod hw {
 
         // Flush after write when negotiated; honest skip otherwise.
         if runtime.flush_supported() {
-            if let Err(stage) = runtime.request(
-                BlockOp::Flush,
-                0,
-            ) {
+            if let Err(stage) = unsafe { runtime.request(BlockOp::Flush, 0) } {
                 return Err(stage);
             }
             serial_write_str("AWEOS: [virtio-blk] flush status_byte=0\r\n");
@@ -588,14 +573,11 @@ mod hw {
         }
 
         // Zero the buffer first so the read-back must refill it.
-        copy_in_data(runtime.dma, &[0u8; SECTOR_BYTES]);
-        if let Err(stage) = runtime.request(
-            BlockOp::Read,
-            scratch,
-        ) {
+        unsafe { copy_in_data(runtime.dma, &[0u8; SECTOR_BYTES]) };
+        if let Err(stage) = unsafe { runtime.request(BlockOp::Read, scratch) } {
             return Err(stage);
         }
-        let readback = copy_out_data(runtime.dma);
+        let readback = unsafe { copy_out_data(runtime.dma) };
         let readback_match = readback == pattern;
         serial_write_str("AWEOS: [virtio-blk] readback sector=");
         serial_write_u64(scratch);
@@ -606,30 +588,21 @@ mod hw {
         serial_write_str("\r\n");
 
         // Restore the original sector even if read-back mismatched.
-        copy_in_data(runtime.dma, &original);
-        if let Err(stage) = runtime.request(
-            BlockOp::Write,
-            scratch,
-        ) {
+        unsafe { copy_in_data(runtime.dma, &original) };
+        if let Err(stage) = unsafe { runtime.request(BlockOp::Write, scratch) } {
             return Err(stage);
         }
         if runtime.flush_supported() {
-            if let Err(stage) = runtime.request(
-                BlockOp::Flush,
-                0,
-            ) {
+            if let Err(stage) = unsafe { runtime.request(BlockOp::Flush, 0) } {
                 return Err(stage);
             }
             serial_write_str("AWEOS: [virtio-blk] flush status_byte=0\r\n");
         }
-        copy_in_data(runtime.dma, &[0u8; SECTOR_BYTES]);
-        if let Err(stage) = runtime.request(
-            BlockOp::Read,
-            scratch,
-        ) {
+        unsafe { copy_in_data(runtime.dma, &[0u8; SECTOR_BYTES]) };
+        if let Err(stage) = unsafe { runtime.request(BlockOp::Read, scratch) } {
             return Err(stage);
         }
-        let restored = copy_out_data(runtime.dma);
+        let restored = unsafe { copy_out_data(runtime.dma) };
         let restore_match = restored == original;
         serial_write_str("AWEOS: [virtio-blk] restore sector=");
         serial_write_u64(scratch);
@@ -661,7 +634,6 @@ mod hw {
         );
         Ok(())
     }
-
 
     /// Runtime sector-device handle over the booted virtio-blk
     /// device. Owns the DMA page pointer, the notify address, the
@@ -794,8 +766,10 @@ mod hw {
 
     /// Take the runtime block device published by the boot probe,
     /// if any. Single-shot: the caller owns the device afterwards.
-    pub fn take_runtime_block_device() -> Option<VirtioBlockRuntime> {
-        unsafe { RUNTIME_DEVICE.take() }
+    fn take_runtime_block_device() -> Option<VirtioBlockRuntime> {
+        // SAFETY: the boot probe is the only writer and this take runs
+        // before the scheduler starts, with interrupts masked.
+        unsafe { core::ptr::replace(core::ptr::addr_of_mut!(RUNTIME_DEVICE), None) }
     }
 
     /// Post-probe storage bring-up: wrap the published virtio-blk
@@ -1142,7 +1116,7 @@ mod hw {
 }
 
 #[cfg(all(target_arch = "x86_64", target_os = "none"))]
-pub use hw::{probe_block_device, scan_boot_gpt, take_runtime_block_device};
+pub use hw::{probe_block_device, scan_boot_gpt};
 
 #[cfg(test)]
 mod tests {
