@@ -46,7 +46,7 @@ impl<D: SectorDevice> SectorBlockAdapter<D> {
         if capacity_sectors == 0 {
             return Err(StorageError::InvalidBlock);
         }
-        if capacity_sectors % SECTORS_PER_BLOCK as u64 != 0 {
+        if !capacity_sectors.is_multiple_of(SECTORS_PER_BLOCK as u64) {
             return Err(StorageError::InvalidBlock);
         }
         Ok(Self {
@@ -289,7 +289,7 @@ mod tests {
     fn partial_write_preserves_neighbouring_bytes_across_sectors() {
         let mut adapter = adapter(8);
         // Fill the whole device with a known pattern.
-        let mut block = [0xA5u8; BLOCK_SIZE];
+        let block = [0xA5u8; BLOCK_SIZE];
         adapter.write_block(0, &block).expect("fill");
         // Patch three bytes straddling the sector 0/1 boundary.
         adapter.write_bytes(510, &[0x11, 0x22, 0x33]).expect("rmw");
