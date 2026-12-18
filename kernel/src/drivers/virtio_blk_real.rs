@@ -640,15 +640,15 @@ mod hw {
         serial_write_str("\r\n");
 
         serial_write_str("AWEOS: [block] stats submitted=");
-        serial_write_u64(layer.submitted());
+        serial_write_u64(runtime.layer.submitted());
         serial_write_str(" completed=");
-        serial_write_u64(layer.completed());
+        serial_write_u64(runtime.layer.completed());
         serial_write_str(" failed=");
-        serial_write_u64(layer.failed());
+        serial_write_u64(runtime.layer.failed());
         serial_write_str(" refused=");
-        serial_write_u64(layer.refused());
+        serial_write_u64(runtime.layer.refused());
         serial_write_str(" queued=");
-        serial_write_u64(layer.queued() as u64);
+        serial_write_u64(runtime.layer.queued() as u64);
         serial_write_str("\r\n");
         if !readback_match {
             return Err("readback-verify");
