@@ -355,9 +355,9 @@ mod tests {
 
     #[test]
     fn flush_forwards_and_propagates_device_errors() {
-        let mut adapter = adapter(8);
-        adapter.flush().expect("flush ok");
-        assert_eq!(adapter.stats().read_modify_writes, 0);
+        let mut first = adapter(8);
+        first.flush().expect("flush ok");
+        assert_eq!(first.stats().read_modify_writes, 0);
         let mut failing = adapter(8);
         failing.device.fail_flush = true;
         assert_eq!(failing.flush(), Err(StorageError::Io));
