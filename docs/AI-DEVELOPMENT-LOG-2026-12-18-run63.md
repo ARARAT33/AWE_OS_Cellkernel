@@ -29,6 +29,7 @@ The relevant exact-head runs are linked in the report's evidence list below.
 
 - Removed the accidental tool-status prefix from `sector_block.rs`, restoring valid Rust module syntax.
 - Changed the adapter's whole-block capacity check to use checked-width-compatible `u64` modulo rather than truncating the device capacity to `usize`.
+- Implemented the required `BlockDevice::block_count` method as `capacity_sectors / SECTORS_PER_BLOCK`; the existing adapter round-trip test checks the 16-sector → 2-block mapping.
 - Added the shared `SECTOR_SIZE` import in the VirtIO runtime module.
 - Reworked `exercise_block_layer` to read capacity/read-only/flush properties from `VirtioBlockRuntime` and access the block layer only for the bounded admission check. This removes the stale identifiers and avoids holding a mutable borrow of the block layer across calls that mutably borrow the whole runtime.
 - Updated the master development log, project status, product-readiness boundary and roadmap so the failed Run 62 head is not presented as a validated checkpoint.
@@ -45,7 +46,7 @@ The relevant exact-head runs are linked in the report's evidence list below.
 ## 5. Validation state
 
 - No local Rust toolchain or repository checkout was available in this run; no local Cargo/QEMU result is claimed.
-- The new main commit triggers exact-head GitHub Actions validation. Until those runs finish, this repair is **committed but not yet CI-validated**.
+- The first Run 63 commit's workspace build exposed the missing `block_count` method and failed before tests. A follow-up commit adds the implementation; exact-head GitHub Actions validation of that follow-up is still pending, so this repair is **committed but not yet CI-validated**.
 - A previous successful CI run on an older source head is not substituted for validation of this commit.
 
 ## 6. Remaining architecture limits

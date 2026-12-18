@@ -117,6 +117,10 @@ impl<D: SectorDevice> SectorBlockAdapter<D> {
 }
 
 impl<D: SectorDevice> BlockDevice for SectorBlockAdapter<D> {
+    fn block_count(&self) -> u64 {
+        self.capacity_sectors / SECTORS_PER_BLOCK as u64
+    }
+
     fn read_block(&mut self, block: u64, out: &mut [u8]) -> Result<(), StorageError> {
         if out.len() != BLOCK_SIZE {
             return Err(StorageError::BufferTooSmall);
