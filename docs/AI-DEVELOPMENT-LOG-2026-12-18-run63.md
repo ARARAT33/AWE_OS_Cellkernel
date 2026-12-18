@@ -11,7 +11,7 @@
 - Inspected the latest commit history, the recursive repository tree (571 paths), the 30-member Cargo workspace, storage and driver sources, previous Run 62 report, status/readiness/roadmap documents, workflow definitions and exact-head GitHub Actions jobs/logs.
 - The workspace already has a 512-byte `SectorDevice`, a 512→4096 `SectorBlockAdapter`, GPT parsing/scanning and a boot-time `VirtioBlockRuntime`. Run 62 explicitly records that the runtime handle is consumed single-shot by the GPT scan and that no filesystem is mounted or persistent yet.
 
-## 2. Critical blockers found on Run 62 main
+## 2. CI failures found on Run 62 main
 
 The seven push-triggered workflow families on `7225573a` did not pass as a group:
 
