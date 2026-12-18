@@ -1,4 +1,4 @@
-successfully downloaded text file (SHA: e94f845df0d4a28e7cea9b9afbb295f79f34e002)//! 512-byte-sector device to 4096-byte-block storage adapter.
+//! 512-byte-sector device to 4096-byte-block storage adapter.
 //!
 //! Bridges the `SectorDevice` hardware contract onto the storage core's
 //! `BlockDevice` (4096-byte blocks) so GPT scanning, AWEFS and storaged
@@ -46,7 +46,7 @@ impl<D: SectorDevice> SectorBlockAdapter<D> {
         if capacity_sectors == 0 {
             return Err(StorageError::InvalidBlock);
         }
-        if capacity_sectors as usize % SECTORS_PER_BLOCK != 0 {
+        if capacity_sectors % SECTORS_PER_BLOCK as u64 != 0 {
             return Err(StorageError::InvalidBlock);
         }
         Ok(Self {

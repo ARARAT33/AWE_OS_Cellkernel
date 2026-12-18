@@ -203,6 +203,7 @@ mod hw {
     use crate::memory::x86_64::{MmioMapError, map_bootstrap_mmio};
     use crate::storage::sector_block::SectorBlockAdapter;
     use crate::storage::sector_device::{SectorDevice, validate_sector_range};
+    use crate::storage::sector_device::SECTOR_SIZE;
     use crate::storage::{StorageError, scan_gpt};
     use core::sync::atomic::{Ordering, fence};
 
@@ -476,19 +477,20 @@ mod hw {
     unsafe fn exercise_block_layer(
         runtime: &mut VirtioBlockRuntime,
     ) -> Result<(), &'static str> {
-        let layer = &mut runtime.layer;
+        let capacity = runtime.capacity_sectors();
+        let read_only = runtime.read_only();
         serial_write_str("AWEOS: [block] layer capacity_sectors=");
-        serial_write_u64(layer.capacity_sectors());
+        serial_write_u64(capacity);
         serial_write_str(" queue_depth=");
         serial_write_u64(crate::drivers::block_layer::BLOCK_QUEUE_DEPTH as u64);
         serial_write_str(" read_only=");
-        serial_write_u64(layer.read_only() as u64);
+        serial_write_u64(read_only as u64);
         serial_write_str(" flush_supported=");
-        serial_write_u64(layer.flush_supported() as u64);
+        serial_write_u64(runtime.flush_supported() as u64);
         serial_write_str("\r\n");
         // Fail-closed evidence: a read at sector == capacity must
         // be refused by the layer, device untouched.
-        match layer.submit(BlockOp::Read, capacity, 1) {
+        match runtime.layer.submit(BlockOp::Read, capacity, 1) {
             Err(error) => {
                 serial_write_str("AWEOS: [block] refused op=read sector=");
                 serial_write_u64(capacity);
@@ -571,7 +573,7 @@ mod hw {
         serial_write_str("\r\n");
 
         // Flush after write when negotiated; honest skip otherwise.
-        if layer.flush_supported() {
+        if runtime.flush_supported() {
             if let Err(stage) = runtime.request(
                 BlockOp::Flush,
                 0,
@@ -611,7 +613,7 @@ mod hw {
         ) {
             return Err(stage);
         }
-        if layer.flush_supported() {
+        if runtime.flush_supported() {
             if let Err(stage) = runtime.request(
                 BlockOp::Flush,
                 0,

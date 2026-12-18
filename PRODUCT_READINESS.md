@@ -3,7 +3,13 @@
 **Project status:** Active development / long-term project #2  
 **Readiness policy:** evidence-based; no percentage is treated as release certification.
 
-## Current evidence boundary — 2026-12-17
+## Latest CI checkpoint — 2026-12-18 (Run 63)
+
+Run 62 main head `7225573a5ee11fe79943b430bf989d613f9b6e8a` had six failed push-triggered workflow families and one pass (AOSIN installers). The common formatting/workspace failure was an invalid non-Rust prefix in `kernel/src/storage/sector_block.rs`; the bare-metal boot builds additionally exposed unresolved runtime references and a missing sector-size import in `virtio_blk_real.rs`. Run 63 fixes those defects on main. Exact-head validation for the repair is pending; no new passing test count or boot claim is made until those workflows complete.
+
+Run 62's GPT scan is read-only and consumes the runtime VirtIO handle. It does not mount a filesystem. Durable AWEFS, storaged-backed device ownership, journal replay, reboot persistence and crash recovery remain unimplemented/unverified.
+
+## Previous evidence boundary — Run 60 (2026-12-17)
 
 Validated source/code head: `9759eca9788c8e1d4f66c74cd910abefa59b779c`. Six workflow families have passed on this exact main source head: Quality Gate 1,146/0 across 59 test targets; CI Pipeline 1,135/0 across 57 targets; VirtIO Runtime 1,135/0 across 30 targets; Cloud Security, Multi-Architecture Images and AOSIN installers also passed. The [Bootable Image Pipeline](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/50106736391) was still in progress at the time of this update, so the seven-family gate is not yet fully green on this head.
 

@@ -1,6 +1,12 @@
 # AWEOS Engineering Roadmap
 
-## Evidence update — 2026-12-17
+## Latest evidence update — 2026-12-18 (Run 63)
+
+Run 62 added a runtime VirtIO-backed `SectorDevice`, a 512→4096 adapter and a read-only GPT scan. Its exact main-head CI was not green: six of seven push workflow families failed. The logs identified a non-Rust prefix accidentally committed at the beginning of `sector_block.rs`, plus stale identifiers and a missing sector-size import in the bare-metal VirtIO exercise. Run 63 repairs these defects; exact-head validation is pending. Do not treat the Run 62 adapter/GPT scan as persistent filesystem support.
+
+Next storage sequence after the repair validates: (1) explicit long-lived exclusive ownership for the runtime block device, (2) bounded on-disk AWEFS superblock and allocation metadata, (3) flush-ordered durable journal, (4) QEMU remount and crash-recovery evidence, and only then (5) real storaged and file-manager integration.
+
+## Previous evidence update — Run 60 (2026-12-17)
 
 Validated implementation/workflow head `bc3d361738b7267f549f5a85d0f01774094778be`: all seven workflow families passed. The extended QEMU smoke passes direct kernel, BIOS stage1, GRUB/Multiboot2 ISO, production OVMF fail-closed, interactive serial shell/RAMFS and VirtIO block read/write/flush/readback/restore. The signed UEFI test passes under OVMF with a CI-only ephemeral key: valid image verification, ELF64 plan, ExitBootServices, final BootInfo, five segment copies/BSS zeroing, compatibility transfer and kernel-alive marker; a tampered image is rejected before ExitBootServices. The test root reports `production_trust=0`; production trust remains unconfigured. Quality Gate passed 1,144/0 across 59 targets; CI Pipeline 1,133/0 across 57; VirtIO Runtime 1,133/0 across 30 test-result targets.
 

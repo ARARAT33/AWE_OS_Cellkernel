@@ -2,11 +2,11 @@
 
 **Project track:** AWE development project #2  
 **Status:** Active development / preserved for continued work  
-**Date:** 2026-12-17  
+**Date:** 2026-12-18  
 **Primary branch:** `main`  
 **Preserved snapshot:** `archive/pre-restructure-2026-08-27`
 
-## Current verified checkpoint (2026-12-17)
+## Previous verified checkpoint — Run 60 (2026-12-17)
 
 Validated source/code head: `9759eca9788c8e1d4f66c74cd910abefa59b779c` (2026-12-17, Run 60). Six of the seven push-triggered workflow families have completed successfully on this exact source head: Quality Gate, CI Pipeline, VirtIO Runtime, Cloud Security Gate, Multi-Architecture Images and AOSIN installers. Quality Gate: 1,146 passed / 0 failed across 59 test targets; CI Pipeline: 1,135 / 0 across 57 targets; VirtIO Runtime: 1,135 / 0 across 30 targets. Formatting, workspace check, tests, product-core evidence, Clippy and UEFI application check/Clippy passed. Exact runs: [Quality Gate](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/50106736319), [CI Pipeline](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/50106736223), [VirtIO Runtime](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/50106736452), [Cloud Security Gate](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/50106736117), [Multi-Architecture Images](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/50106736216) and [AOSIN installers](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/50106736268). The [Bootable Image Pipeline](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/50106736391) was still running when this checkpoint was written; do not count it as passed yet.
 
@@ -15,6 +15,15 @@ The boot/driver source still contains the limited x86_64 UEFI/BIOS/GRUB paths, t
 Run 60 corrected a false storage claim: `AweFs` is an in-memory metadata/checksum model, not a persistent filesystem. `record_file_data_checksum` does not write file bytes to a `BlockDevice`; `verify_file_data` only reports match/mismatch; the deprecated `detect_and_self_heal` now fails closed on mismatch because no independent recovery source exists. Checksum records are keyed by inode identity rather than modulo slots, and generation overflow is rejected before mutation. The RAM block-device and VFS journal tests are explicitly labelled volatile/policy-only. Durable AWEFS, on-disk journal replay, crash recovery and file-manager integration remain open.
 
 The positive UEFI kernel handoff evidence remains CI-test-only: a separately signed image and ephemeral test trust root reached `ExitBootServices`, copied five PT_LOAD segments, zeroed BSS and transferred to the kernel on the previously validated main head. The production trust arrays remain empty and the production UEFI path must fail closed. No physical hardware was tested.
+
+
+
+## Latest checkpoint — Run 63 (2026-12-18)
+
+Starting source head: `7225573a5ee11fe79943b430bf989d613f9b6e8a` (Run 62). The seven push-triggered workflow families on that head had one pass (AOSIN installers) and six failures. CI logs identified an invalid tool-status prefix in `kernel/src/storage/sector_block.rs`, plus unresolved `capacity`/`read_only` references and a missing `SECTOR_SIZE` import in the bare-metal VirtIO runtime path. Run 63 removes these source blockers and corrects the storage-capacity width check. Validation of the new Run 63 main commit is pending; do not mark it buildable, booted or release-ready until its exact-head workflows finish.
+
+Run 62 did add a runtime `SectorDevice` implementation over the QEMU VirtIO block path and a read-only adapter-backed GPT scan. The runtime handle is still taken single-shot and dropped after the scan. This is not a mounted volume or persistent filesystem. No on-disk AWEFS metadata, durable journal, reboot persistence, storaged/device integration or physical-hardware test is claimed.
+
 
 ## Purpose
 

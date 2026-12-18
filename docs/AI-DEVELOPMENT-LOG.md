@@ -1,3 +1,14 @@
+## 2026-12-18 — Run 63: repair Run 62 storage integration regressions
+
+- Resumed from exact `main` head `7225573a5ee11fe79943b430bf989d613f9b6e8a` and inspected the 571-path tree, 30-member workspace, latest commits, Run 62 report, storage/driver implementation, CI workflows and exact-head job logs.
+- Found that six of seven push-triggered workflow families failed on Run 62. The primary syntax blocker was accidental non-Rust download-status text at the start of `kernel/src/storage/sector_block.rs`. The bare-metal build also exposed stale `capacity`/`read_only` references in `exercise_block_layer` and a missing `SECTOR_SIZE` import in `virtio_blk_real.rs`.
+- Removed the invalid prefix, made the adapter capacity alignment check operate directly in `u64`, imported the shared sector-size constant, and changed the VirtIO exercise to obtain its values from the runtime handle without keeping a mutable subfield borrow across runtime requests.
+- Updated `PROJECT_STATUS.md`, `PRODUCT_READINESS.md`, `docs/ROADMAP.md` and this master log to distinguish the failed Run 62 head from the Run 63 repair awaiting exact-head validation.
+- No local Rust/QEMU toolchain was available; no local test result is claimed. New exact-head GitHub Actions runs are the acceptance gate and remain pending at commit time.
+- Honest limits remain: the VirtIO handle is single-shot, GPT scan is read-only, storaged is not backed by durable block I/O, and AWEFS has no persistent on-disk format/journal/reboot-recovery proof.
+- Next objective: validate this exact main commit, then give storaged an explicit long-lived device ownership boundary and build a tested persistent AWEFS vertical slice.
+- Detailed report: [Run 63 engineering report](docs/AI-DEVELOPMENT-LOG-2026-12-18-run63.md).
+
 ## 2026-12-17 — Run 58: Ring 3 / syscall / RAMFS / VirtIO / UEFI integration audit
 
 - Started from main commit 0589570852ccc96824331303440dc6cf9b6589ac and reviewed the updated workspace, kernel, UEFI loader, memory/paging, syscall entry, RAMFS, shell, VirtIO block path, GPT validation, boot scripts, CI workflows and prior status documents.
