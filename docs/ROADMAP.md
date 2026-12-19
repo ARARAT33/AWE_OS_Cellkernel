@@ -1,10 +1,12 @@
 # AWEOS Engineering Roadmap
 
-## Latest evidence update — 2026-12-18 (Run 63)
+## Latest evidence update — 2026-12-19 (Run 65)
 
-Run 62 added a runtime VirtIO-backed `SectorDevice`, a 512→4096 adapter and a read-only GPT scan. Its exact main-head CI was not green: six of seven push workflow families failed. The logs identified a non-Rust prefix accidentally committed at the beginning of `sector_block.rs`, plus stale identifiers and a missing sector-size import in the bare-metal VirtIO exercise. Run 63 repairs these defects; exact-head validation is pending. Do not treat the Run 62 adapter/GPT scan as persistent filesystem support.
+Run 64 added an on-disk AWEFS prototype, but the exact main-head CI is red: six of seven workflow families failed and only AOSIN installer binary builds passed. Formatting failed in AWEFS/storage exports; compilation failed on undefined `seq` and a non-mutable device binding in `AwefsVolume::mount`. The storage, image and QEMU test steps did not complete on this head. See [Run 65 report](AI-DEVELOPMENT-LOG-2026-12-19-run65.md).
 
-Next storage sequence after the repair validates: (1) explicit long-lived exclusive ownership for the runtime block device, (2) bounded on-disk AWEFS superblock and allocation metadata, (3) flush-ordered durable journal, (4) QEMU remount and crash-recovery evidence, and only then (5) real storaged and file-manager integration.
+Source audit found that the superblock CRC overwrites part of `data_blocks`, the bitmap is not persisted or loaded at mount, and writes do not enforce allocation. Journal header integrity is incomplete. AWEFS is not connected to storaged or the boot GPT result. It must not be counted as a persistent filesystem or crash-recovery implementation.
+
+Next storage sequence: (1) fix and test a versioned non-overlapping superblock, (2) persist/recover allocation metadata with explicit flush/crash ordering, (3) validate journal headers and reject writes to unallocated blocks, (4) pass host fault-injection/remount tests and exact-head CI, (5) connect an exclusive block-device owner to storaged, then (6) prove QEMU format/write/reboot/remount/read persistence.
 
 ## Previous evidence update — Run 60 (2026-12-17)
 

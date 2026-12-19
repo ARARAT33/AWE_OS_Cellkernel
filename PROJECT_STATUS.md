@@ -2,11 +2,19 @@
 
 **Project track:** AWE development project #2  
 **Status:** Active development / preserved for continued work  
-**Date:** 2026-12-18  
+**Date:** 2026-12-19  
 **Primary branch:** `main`  
 **Preserved snapshot:** `archive/pre-restructure-2026-08-27`
 
-## Previous verified checkpoint — Run 60 (2026-12-17)
+## Latest main-head checkpoint — Run 65 (2026-12-19)
+
+Current main/source head at audit start: `77ad2c12c601a7b46b1190b1117f169920320105` (Run 64 AWEFS commit). The exact-head GitHub Actions results are six failures and one pass: Quality Gate, Cloud Security Gate, Multi-Architecture Images, VirtIO Runtime, Bootable Image Pipeline and CI Pipeline failed; AOSIN Installers passed. The failures are not a successful storage milestone: formatting failed in AWEFS/storage exports, and the kernel build reports E0425 (`seq` undefined at `kernel/src/storage/awefs.rs:292`) and E0596 (mutable read through non-mutable `device` at line 221). The passing installer workflow only builds/packages installer binaries; it does not install AWEOS to a disk.
+
+Source review found additional AWEFS correctness blockers: the superblock CRC overlaps the serialized `data_blocks` field, the allocation bitmap is neither loaded nor persisted, and `write_block` does not reject unallocated targets. The journal header also lacks its own integrity validation. AWEFS is not wired to the boot GPT result or storaged. Therefore no persistent-filesystem, remount, or crash-recovery readiness gate is checked.
+
+The Run 65 environment had no Rust toolchain or QEMU executable. No local format/build/test/Clippy/boot result is claimed and no uncompiled source changes were pushed. This was a documentation-only audit on `main`; no other branch or PR was used. See [Run 65 report](docs/AI-DEVELOPMENT-LOG-2026-12-19-run65.md) and the exact workflow links in that report.
+
+## Historical verified checkpoint — Run 60 (2026-12-17)
 
 Validated source/code head: `9759eca9788c8e1d4f66c74cd910abefa59b779c` (2026-12-17, Run 60). Six of the seven push-triggered workflow families have completed successfully on this exact source head: Quality Gate, CI Pipeline, VirtIO Runtime, Cloud Security Gate, Multi-Architecture Images and AOSIN installers. Quality Gate: 1,146 passed / 0 failed across 59 test targets; CI Pipeline: 1,135 / 0 across 57 targets; VirtIO Runtime: 1,135 / 0 across 30 targets. Formatting, workspace check, tests, product-core evidence, Clippy and UEFI application check/Clippy passed. Exact runs: [Quality Gate](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/50106736319), [CI Pipeline](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/50106736223), [VirtIO Runtime](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/50106736452), [Cloud Security Gate](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/50106736117), [Multi-Architecture Images](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/50106736216) and [AOSIN installers](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/50106736268). The [Bootable Image Pipeline](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/50106736391) was still running when this checkpoint was written; do not count it as passed yet.
 
@@ -18,7 +26,7 @@ The positive UEFI kernel handoff evidence remains CI-test-only: a separately sig
 
 
 
-## Latest checkpoint — Run 63 (2026-12-18)
+## Historical checkpoint — Run 63 (2026-12-18; superseded by Run 65)
 
 Starting source head: `7225573a5ee11fe79943b430bf989d613f9b6e8a` (Run 62). The seven push-triggered workflow families on that head had one pass (AOSIN installers) and six failures. CI logs identified an invalid tool-status prefix in `kernel/src/storage/sector_block.rs`, plus unresolved `capacity`/`read_only` references and a missing `SECTOR_SIZE` import in the bare-metal VirtIO runtime path. Run 63 removes these source blockers and corrects the storage-capacity width check. Validation of the new Run 63 main commit is pending; do not mark it buildable, booted or release-ready until its exact-head workflows finish.
 

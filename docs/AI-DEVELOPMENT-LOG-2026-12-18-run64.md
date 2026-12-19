@@ -83,3 +83,12 @@
 - Wire the AWEFS slice to the boot GPT scan result (AWEOS-type partition) and
   `storaged`, then extend the QEMU smoke to format, write, reboot and remount
   a persistent volume, with a crash-injection variant.
+
+
+## Run 65 validation correction — 2026-12-19
+
+The exact Run 64 main-head CI results are now available and supersede the pending-validation wording above. Six of seven workflow families failed; only AOSIN installer binary builds passed. The common formatting failures are in `awefs.rs` and `storage/mod.rs`; kernel compilation reports E0425 for undefined `seq` at line 292 and E0596 for the non-mutable `device` binding at line 221.
+
+A further source audit found a superblock serialization defect: the CRC is stored at bytes 60..64, which overlaps the `data_blocks` field at bytes 56..64. The allocation bitmap is not loaded or written to media, and `write_block` does not require the target to be allocated. These issues mean the current source does not prove a working remount or persistent allocation map. Journal header integrity and storaged/GPT integration also remain open.
+
+No local Rust/QEMU toolchain was available in Run 65, so no local tests or boot were run. See [Run 65 engineering report](AI-DEVELOPMENT-LOG-2026-12-19-run65.md) for exact CI links, source findings and acceptance criteria.

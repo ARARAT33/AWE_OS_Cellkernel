@@ -3,7 +3,15 @@
 **Project status:** Active development / long-term project #2  
 **Readiness policy:** evidence-based; no percentage is treated as release certification.
 
-## Latest CI checkpoint — 2026-12-18 (Run 63)
+## Latest exact-main CI checkpoint — 2026-12-19 (Run 65)
+
+The current source head at audit start is `77ad2c12c601a7b46b1190b1117f169920320105` (Run 64). Exact-head Actions results: six of seven workflow families failed; only AOSIN Installers passed. Quality Gate and VirtIO Runtime failed formatting; Cloud Security failed formatting; CI Pipeline, Multi-Architecture Images and Bootable Image Pipeline failed compilation/boot-build steps. The same compiler errors are reported by multiple jobs: undefined `seq` at `kernel/src/storage/awefs.rs:292` and a non-mutable `device` binding used for mutable I/O at line 221. No workspace test total or successful boot claim is available for this head. AOSIN success is installer-binary build/package evidence only.
+
+Static source review additionally found that the 64-byte AWEFS superblock stores the CRC over bytes 60..64, overlapping the `data_blocks` field at bytes 56..64; the allocation bitmap is cleared on format but never loaded/persisted; and data writes do not enforce allocation. Journal header integrity and storaged/GPT integration are also incomplete. These findings keep persistent storage and crash recovery gates unchecked.
+
+The audit environment had no `rustc`, `cargo` or QEMU, so no local test or boot result is claimed and no uncompiled source change was pushed. See [Run 65 engineering report](docs/AI-DEVELOPMENT-LOG-2026-12-19-run65.md) for exact workflow IDs and acceptance criteria.
+
+## Previous CI checkpoint — 2026-12-18 (Run 63)
 
 Run 62 main head `7225573a5ee11fe79943b430bf989d613f9b6e8a` had six failed push-triggered workflow families and one pass (AOSIN installers). The common formatting/workspace failure was an invalid non-Rust prefix in `kernel/src/storage/sector_block.rs`; the bare-metal boot builds additionally exposed unresolved runtime references and a missing sector-size import in `virtio_blk_real.rs`. Run 63 fixes those defects on main. Exact-head validation for the repair is pending; no new passing test count or boot claim is made until those workflows complete.
 

@@ -1,3 +1,18 @@
+## 2026-12-19 — Run 65: Run 64 CI failure triage and AWEFS format audit
+
+- Resumed from exact `main` head `77ad2c12c601a7b46b1190b1117f169920320105`; confirmed `main` is the default/active branch, the tree has 574 paths, the Rust workspace has 30 members, and 11 Actions workflow definitions are present.
+- Queried all seven push-triggered workflow families for the exact Run 64 commit: six failed and AOSIN Installers passed. Quality Gate and VirtIO Runtime stopped at formatting; Cloud Security stopped at formatting; CI Pipeline, Multi-Architecture Images, Bootable Image Pipeline and the exception-injection job exposed the same two kernel compile errors. No test totals are claimed for this head.
+- Exact compiler blockers: undefined `seq` in `kernel/src/storage/awefs.rs:292` (E0425), and a non-mutable device binding used for a mutable block read in `kernel/src/storage/awefs.rs:221` (E0596). Rustfmt also reports differences in AWEFS tests and the storage module exports.
+- Source review found deeper correctness defects: the superblock CRC overwrites the upper half of the `data_blocks` field; the on-disk allocation bitmap is never loaded or updated; `write_block` does not require allocation; and journal header fields lack their own integrity marker/checksum. AWEFS is not connected to storaged or the boot-time GPT result.
+- The available container has no `rustc`, `cargo` or QEMU. No local build, test, Clippy or boot result is claimed. To avoid pushing uncompiled storage changes, this run made no kernel/service/CI source edits.
+- Updated project-state, product-readiness, roadmap and master-log documentation to supersede Run 64's pending-validation wording with the observed exact-head failures and source-review blockers.
+- No branch was created/checked out, no PR was opened, and no non-main ref was written. The documentation-only update is committed directly to `main`.
+- Next objective: repair AWEFS serialization and durable bitmap semantics, add header-integrity and allocation-enforcement tests, then prove host fault-injection remount recovery before storaged/QEMU integration.
+
+See [Run 65 engineering report](docs/AI-DEVELOPMENT-LOG-2026-12-19-run65.md).
+
+---
+
 ## 2026-12-18 — Run 63: repair Run 62 storage integration regressions
 
 - Resumed from exact `main` head `7225573a5ee11fe79943b430bf989d613f9b6e8a` and inspected the 571-path tree, 30-member workspace, latest commits, Run 62 report, storage/driver implementation, CI workflows and exact-head job logs.
