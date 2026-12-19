@@ -12,7 +12,9 @@ pub mod sector_block;
 pub mod sector_device;
 pub mod vfs;
 
-pub use awefs::{AwefsError, AwefsVolume, JOURNAL_SLOTS, MAX_DATA_BLOCKS, RecoveryReport, VolumeLayout};
+pub use awefs::{
+    AwefsError, AwefsVolume, JOURNAL_SLOTS, MAX_DATA_BLOCKS, RecoveryReport, VolumeLayout,
+};
 pub use gpt::{
     GptError, GptHeader, GptPartition, crc32, parse_header, parse_partition,
     validate_partition_array_crc,
