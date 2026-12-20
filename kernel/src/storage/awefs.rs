@@ -21,7 +21,7 @@
 //! own magic, version, length and CRC so torn or forged records are cleared
 //! instead of replayed.
 
-use super::{crc32, BlockDevice, StorageError, BLOCK_SIZE};
+use super::{BLOCK_SIZE, BlockDevice, StorageError, crc32};
 
 /// Format magic stored at the start of the superblock.
 pub const AWEFS_MAGIC: [u8; 4] = *b"AWE1";
@@ -42,6 +42,10 @@ pub const JOURNAL_VERSION: u16 = 1;
 pub const JOURNAL_HEADER_SIZE: usize = 32;
 /// Maximum number of data blocks a single volume may manage.
 pub const MAX_DATA_BLOCKS: u64 = 4096;
+/// Number of 64-bit words in the in-memory allocation bitmap. The on-disk
+/// bitmap blocks are wider than this; words beyond the capacity are zero
+/// padding and are never stored in memory.
+pub const BITMAP_WORDS: usize = (MAX_DATA_BLOCKS as usize) / 64;
 /// Smallest acceptable volume in 4 KiB blocks.
 pub const MIN_VOLUME_BLOCKS: u64 = 32;
 
@@ -243,7 +247,7 @@ pub struct AwefsVolume<D> {
     device: D,
     layout: VolumeLayout,
     /// One bit per data block; capacity is bounded by the layout check.
-    bitmap: [u64; (MAX_DATA_BLOCKS as usize) / 64],
+    bitmap: [u64; BITMAP_WORDS],
     next_seq: u64,
 }
 
@@ -276,7 +280,7 @@ impl<D: BlockDevice> AwefsVolume<D> {
         let mut volume = Self {
             device,
             layout,
-            bitmap: [0u64; (MAX_DATA_BLOCKS as usize) / 64],
+            bitmap: [0u64; BITMAP_WORDS],
             next_seq: 1,
         };
         volume.load_bitmap()?;
@@ -387,16 +391,16 @@ impl<D: BlockDevice> AwefsVolume<D> {
     }
 
     /// Read the on-disk allocation bitmap into memory, failing closed when
-    /// any bit outside the managed data region is set.
+    /// any bit outside the managed data region is set. On-disk words beyond
+    /// the fixed in-memory capacity are padding: they must be zero (any set
+    /// bit there is already rejected as out-of-region) and are never stored.
     fn load_bitmap(&mut self) -> Result<(), AwefsError> {
         let words_per_block = (BLOCK_SIZE / 8) as u64;
         let mut block = [0u8; BLOCK_SIZE];
         for bitmap_block in 0..self.layout.bitmap_blocks {
             self.device.read_block(self.layout.bitmap_start + bitmap_block, &mut block)?;
-            for (word_index, raw) in block.chunks_exact(8).enumerate() {
-                let mut bytes = [0u8; 8];
-                bytes.copy_from_slice(raw);
-                let word = u64::from_le_bytes(bytes);
+            for (word_index, raw) in block.as_chunks::<8>().0.iter().enumerate() {
+                let word = u64::from_le_bytes(*raw);
                 let global = bitmap_block * words_per_block + word_index as u64;
                 let start = global * 64;
                 let valid = if start >= self.layout.data_blocks {
@@ -408,21 +412,26 @@ impl<D: BlockDevice> AwefsVolume<D> {
                 if word & !valid != 0 {
                     return Err(AwefsError::BitmapCorrupt);
                 }
-                self.bitmap[global as usize] = word;
+                if (global as usize) < BITMAP_WORDS {
+                    self.bitmap[global as usize] = word;
+                }
             }
         }
         Ok(())
     }
 
     /// Write the bitmap block covering `index` back to the device and
-    /// flush, making the allocation state durable.
+    /// flush, making the allocation state durable. Words the in-memory
+    /// bitmap does not represent are serialized as zero padding.
     fn sync_bitmap(&mut self, index: u64) -> Result<(), AwefsError> {
         let words_per_block = (BLOCK_SIZE / 8) as u64;
         let bitmap_block = index / words_per_block;
         let mut block = [0u8; BLOCK_SIZE];
-        for (word_index, slot) in block.chunks_exact_mut(8).enumerate() {
+        let (words, _) = block.as_chunks_mut::<8>();
+        for (word_index, slot) in words.iter_mut().enumerate() {
             let global = (bitmap_block * words_per_block) as usize + word_index;
-            slot.copy_from_slice(&self.bitmap[global].to_le_bytes());
+            let word = if global < BITMAP_WORDS { self.bitmap[global] } else { 0 };
+            slot.copy_from_slice(&word.to_le_bytes());
         }
         self.device.write_block(self.layout.bitmap_start + bitmap_block, &block)?;
         self.device.flush()?;
@@ -682,7 +691,8 @@ mod tests {
     fn mount_rejects_unformatted_media() {
         let mut disk = ram_disk();
         let result = AwefsVolume::mount(FaultyDisk::new(&mut disk));
-        assert_eq!(result.unwrap_err(), AwefsError::BadSuperblock);
+        let error = result.err().expect("mount should fail");
+        assert_eq!(error, AwefsError::BadSuperblock);
     }
 
     #[test]
@@ -727,10 +737,10 @@ mod tests {
             AwefsVolume::format(&mut device).expect("format");
         }
         disk[0] ^= 0xff;
-        assert_eq!(
-            AwefsVolume::mount(FaultyDisk::new(&mut disk)).unwrap_err(),
-            AwefsError::BadSuperblock
-        );
+        let error = AwefsVolume::mount(FaultyDisk::new(&mut disk))
+            .err()
+            .expect("mount should fail");
+        assert_eq!(error, AwefsError::BadSuperblock);
     }
 
     #[test]
@@ -741,10 +751,10 @@ mod tests {
             AwefsVolume::format(&mut device).expect("format");
         }
         disk[20] ^= 0x01; // inside bitmap_start, covered by the CRC
-        assert_eq!(
-            AwefsVolume::mount(FaultyDisk::new(&mut disk)).unwrap_err(),
-            AwefsError::BadSuperblock
-        );
+        let error = AwefsVolume::mount(FaultyDisk::new(&mut disk))
+            .err()
+            .expect("mount should fail");
+        assert_eq!(error, AwefsError::BadSuperblock);
     }
 
     #[test]
@@ -758,10 +768,10 @@ mod tests {
         disk[6] = 71;
         disk[7] = 0;
         reseat_superblock_crc(&mut disk);
-        assert_eq!(
-            AwefsVolume::mount(FaultyDisk::new(&mut disk)).unwrap_err(),
-            AwefsError::BadSuperblock
-        );
+        let error = AwefsVolume::mount(FaultyDisk::new(&mut disk))
+            .err()
+            .expect("mount should fail");
+        assert_eq!(error, AwefsError::BadSuperblock);
     }
 
     #[test]
@@ -773,10 +783,10 @@ mod tests {
         }
         disk[4..6].copy_from_slice(&99u16.to_le_bytes());
         reseat_superblock_crc(&mut disk);
-        assert_eq!(
-            AwefsVolume::mount(FaultyDisk::new(&mut disk)).unwrap_err(),
-            AwefsError::BadSuperblock
-        );
+        let error = AwefsVolume::mount(FaultyDisk::new(&mut disk))
+            .err()
+            .expect("mount should fail");
+        assert_eq!(error, AwefsError::BadSuperblock);
     }
 
     #[test]
@@ -858,10 +868,50 @@ mod tests {
         // Set the first bit past the managed data region on the media.
         let byte = (layout.data_blocks / 8) as usize;
         disk[layout.bitmap_start as usize * BLOCK_SIZE + byte] |= 1 << (layout.data_blocks % 8);
-        assert_eq!(
-            AwefsVolume::mount(FaultyDisk::new(&mut disk)).unwrap_err(),
-            AwefsError::BitmapCorrupt
-        );
+        let error = AwefsVolume::mount(FaultyDisk::new(&mut disk))
+            .err()
+            .expect("mount should fail");
+        assert_eq!(error, AwefsError::BitmapCorrupt);
+    }
+
+    #[test]
+    fn nonzero_bitmap_word_beyond_capacity_is_rejected() {
+        let mut disk = ram_disk();
+        let layout = {
+            let mut device = FaultyDisk::new(&mut disk);
+            AwefsVolume::format(&mut device).expect("format")
+        };
+        // The on-disk bitmap block holds far more 64-bit words than the
+        // in-memory bitmap. A nonzero word beyond the managed data region
+        // must fail mount instead of overflowing the in-memory array.
+        let base = layout.bitmap_start as usize * BLOCK_SIZE;
+        let last_word = base + BLOCK_SIZE - 8;
+        disk[last_word..last_word + 8].copy_from_slice(&1u64.to_le_bytes());
+        let error = AwefsVolume::mount(FaultyDisk::new(&mut disk))
+            .err()
+            .expect("mount should fail");
+        assert_eq!(error, AwefsError::BitmapCorrupt);
+    }
+
+    #[test]
+    fn bitmap_padding_beyond_capacity_stays_zero_on_disk() {
+        let mut disk = ram_disk();
+        let layout = {
+            let mut device = FaultyDisk::new(&mut disk);
+            AwefsVolume::format(&mut device).expect("format")
+        };
+        {
+            let (mut volume, _) = AwefsVolume::mount(FaultyDisk::new(&mut disk)).expect("mount");
+            let first = volume.alloc_block().expect("alloc");
+            volume.write_block(first, &pattern_block(6)).expect("write");
+        }
+        // Serialization must zero-pad every word the in-memory bitmap does
+        // not represent instead of indexing out of bounds, and a fresh
+        // mount must still accept and reload the resulting media.
+        let base = layout.bitmap_start as usize * BLOCK_SIZE;
+        let padding = &disk[base + BITMAP_WORDS * 8..base + BLOCK_SIZE];
+        assert!(padding.iter().all(|byte| *byte == 0));
+        AwefsVolume::mount(FaultyDisk::new(&mut disk)).expect("remount with padding");
     }
 
     #[test]
