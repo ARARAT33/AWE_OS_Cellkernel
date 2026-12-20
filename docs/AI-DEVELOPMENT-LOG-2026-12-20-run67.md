@@ -53,7 +53,20 @@ Required correction: validate that every on-disk word beyond the 64-word in-memo
 
 This is a source review finding, not a runtime panic observed in a test; the test suite did not execute on Run 66.
 
-## 4. Work performed in this run
+## 4. Full-OS vertical-slice spot-check
+
+A focused read of the user-space crates confirms that the remaining gap is not only the AWEFS compile issue:
+
+- `services/storaged` explicitly describes itself as bounded metadata/cache management and states that it does not perform device I/O, durable filesystem writes or copy-on-write snapshots. Its `mount_volume` records metadata; it is not a VFS mount. This means the new kernel AWEFS block-volume is not yet reachable through a real storage service.
+- `services/initd` has bounded service lifecycle tables and restart policy. `start_core_manager` changes table states from Declared to Starting to Running; it does not load or execute a service process. A real executable loader/supervisor/IPC path remains required.
+- `services/netd` contains bounded interface, socket and firewall tables, but this source path does not provide NIC-backed packet transmission/reception. `services/cellnetd` explicitly calls itself transport-neutral and says it does not open sockets; authenticated remote cell IPC is therefore a protocol/state-machine foundation, not a live distributed network.
+- `services/ayui` contains a software framebuffer, compositor, window and input-event primitives. The inspected code does not establish a hardware-backed display/input driver and desktop event loop.
+- `apps/filemanager` initializes a fixed five-entry list, a constant `awefs://system/root` path and `awefs_mounted: true`; it does not call storaged or enumerate a mounted filesystem. This is UI demonstration data, not real file management.
+- The generic `kernel::syscall::SyscallContext` explicitly returns `ERR_NOT_IMPLEMENTED` for all known calls. A separate bounded CPL3 cell dispatch path exists and has QEMU smoke evidence for selected process/file operations, but that does not make the full syscall ABI available.
+
+These findings are based on the inspected source, not inferred from product labels. The immediate dependency order is: make the AWEFS block layer safe and tested → give storaged exclusive device ownership and durable I/O → expose real VFS operations to the live syscall/service path → replace static file-manager data → prove the complete path in QEMU. In parallel, initd process execution, NIC-backed netd, AYUI hardware input/display integration and package/update/recovery workflows need their own executable end-to-end tests.
+
+## 5. Work performed in this run
 
 - Completed exact-head repository, workflow and job-log inspection.
 - Identified the six test-compilation errors, two Clippy errors and rustfmt differences from GitHub Actions logs.
@@ -62,7 +75,7 @@ This is a source review finding, not a runtime panic observed in a test; the tes
 - No Rust source was changed. This execution environment has no `cargo`, `rustc`, `rustfmt` or QEMU executable. To avoid pushing uncompiled kernel changes, source remediation is held until a Rust-capable validation environment is available.
 - No branch or PR was created; no other ref was updated; no force-push, history rewrite or deletion occurred.
 
-## 5. Next acceptance criteria
+## 6. Next acceptance criteria
 
 1. Make `load_bitmap()` bounds-safe: reject nonzero words beyond the fixed 64-word capacity and never index the array for zero padding.
 2. Make `sync_bitmap()` write zero for all on-disk words not represented in the in-memory bitmap.
@@ -72,6 +85,6 @@ This is a source review finding, not a runtime panic observed in a test; the tes
 6. Run exact-main `cargo fmt`, workspace tests, Clippy, bare-metal kernel build, exception-injection test and the relevant QEMU/UEFI storage smoke. Record test counts only from completed logs.
 7. After the block-volume tests pass, design the exclusive long-lived block-device ownership boundary in `storaged`, connect GPT partition selection, and add a QEMU format → allocate/write → flush → reboot → remount → read test. Do not call this a user filesystem until file/directory/inode semantics and end-user file-manager integration exist.
 
-## 6. Readiness boundary
+## 7. Readiness boundary
 
 Run 66 added a versioned on-disk AWEFS block-volume prototype with a persistent allocation bitmap, journal-header CRC and crash-injection tests in source. It is not yet validated on this main head, is not integrated with `storaged` or boot-time GPT discovery, and does not provide a complete file/directory filesystem. The end-user OS remains in active development; a kernel/ISO smoke pass does not establish an installable daily-driver OS.

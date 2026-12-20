@@ -11,6 +11,8 @@ The Run 67 source audit identified an additional AWEFS bounds defect. The in-mem
 
 Persistent-storage readiness remains unchecked. Run 66 added a versioned block-volume superblock, bitmap persistence, journal header integrity and crash-injection tests in source, but those tests did not compile on the exact main head. AWEFS is not connected to storaged or boot-time GPT discovery, does not yet expose file/directory/inode semantics, and has no QEMU reboot/remount/read proof. The image/boot smoke does not establish filesystem durability or a user-installable OS.
 
+A source-level full-stack check also found that storaged is still metadata/cache-only, initd does not execute service processes, netd/cellnetd do not have live NIC/socket transport, AYUI is at framebuffer/compositor primitive level, and the file manager uses static entries rather than a mounted VFS. The generic syscall context fails closed for known calls; only a separate bounded CPL3 path has selected QEMU evidence. These are end-user integration gaps, not merely documentation gaps.
+
 The execution environment had no `cargo`, `rustc`, `rustfmt` or QEMU, so no local format/build/test/boot result is claimed. See [Run 67 report](docs/AI-DEVELOPMENT-LOG-2026-12-20-run67.md) for exact workflow IDs and failure details.
 
 ## Previous implementation update — 2026-12-19 (Run 66)
