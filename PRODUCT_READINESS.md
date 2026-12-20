@@ -3,15 +3,21 @@
 **Project status:** Active development / long-term project #2  
 **Readiness policy:** evidence-based; no percentage is treated as release certification.
 
-## Latest exact-main CI checkpoint — 2026-12-19 (Run 65)
+## Latest exact-main CI checkpoint — 2026-12-20 (Run 67)
 
-The current source head at audit start is `77ad2c12c601a7b46b1190b1117f169920320105` (Run 64). Exact-head Actions results: six of seven workflow families failed; only AOSIN Installers passed. Quality Gate and VirtIO Runtime failed formatting; Cloud Security failed formatting; CI Pipeline, Multi-Architecture Images and Bootable Image Pipeline failed compilation/boot-build steps. The same compiler errors are reported by multiple jobs: undefined `seq` at `kernel/src/storage/awefs.rs:292` and a non-mutable `device` binding used for mutable I/O at line 221. No workspace test total or successful boot claim is available for this head. AOSIN success is installer-binary build/package evidence only.
+Source baseline: `54b68d3beab90ea8acb1b309b0a20b750396d719` (Run 66). The seven push-triggered workflow families produced five overall failures and two passes. CI Pipeline failed test compilation on six E0277 `unwrap_err()` assertions; Quality Gate, VirtIO Runtime and Cloud Security failed rustfmt; Bootable Image Pipeline failed its exception-injection Clippy job. Multi-Architecture Images and AOSIN installer build/package jobs passed. The Bootable Image Pipeline's separate image job passed BIOS/GRUB ISO, extended QEMU, OVMF entry and CI-only signed UEFI handoff/tamper-rejection smoke tests. That is not production Secure Boot evidence: the production trust root remains unconfigured. No workspace test totals are available because test compilation did not complete.
 
-Static source review additionally found that the 64-byte AWEFS superblock stores the CRC over bytes 60..64, overlapping the `data_blocks` field at bytes 56..64; the allocation bitmap is cleared on format but never loaded/persisted; and data writes do not enforce allocation. Journal header integrity and storaged/GPT integration are also incomplete. These findings keep persistent storage and crash recovery gates unchecked.
+The Run 67 source audit identified an additional AWEFS bounds defect. The in-memory allocation bitmap has 64 `u64` words, but each on-disk bitmap block contains 512 words. The current load and sync loops index the in-memory array for all 512 entries; zero padding beyond the supported capacity is not skipped/zero-filled safely. Mount/allocation can therefore panic before the AWEFS tests can establish persistence. This is a source-level finding, not an observed runtime test result.
 
-The audit environment had no `rustc`, `cargo` or QEMU, so no local test or boot result is claimed and no uncompiled source change was pushed. See [Run 65 engineering report](docs/AI-DEVELOPMENT-LOG-2026-12-19-run65.md) for exact workflow IDs and acceptance criteria.
+Persistent-storage readiness remains unchecked. Run 66 added a versioned block-volume superblock, bitmap persistence, journal header integrity and crash-injection tests in source, but those tests did not compile on the exact main head. AWEFS is not connected to storaged or boot-time GPT discovery, does not yet expose file/directory/inode semantics, and has no QEMU reboot/remount/read proof. The image/boot smoke does not establish filesystem durability or a user-installable OS.
 
-## Previous CI checkpoint — 2026-12-18 (Run 63)
+The execution environment had no `cargo`, `rustc`, `rustfmt` or QEMU, so no local format/build/test/boot result is claimed. See [Run 67 report](docs/AI-DEVELOPMENT-LOG-2026-12-20-run67.md) for exact workflow IDs and failure details.
+
+## Previous implementation update — 2026-12-19 (Run 66)
+
+Run 66 added an on-disk AWEFS block-volume prototype: a versioned 72-byte superblock with non-overlapping CRC, persistent allocation bitmap, allocation enforcement, and versioned/CRC-protected journal headers. It also added crash-injection/remount tests. The exact-head CI findings and the newly discovered bitmap-array bounds issue mean none of these additions is yet validated as a working persistent filesystem.
+
+## Previous CI checkpoint — 2026-12-18 (Run 63)## Previous CI checkpoint — 2026-12-18 (Run 63)
 
 Run 62 main head `7225573a5ee11fe79943b430bf989d613f9b6e8a` had six failed push-triggered workflow families and one pass (AOSIN installers). The common formatting/workspace failure was an invalid non-Rust prefix in `kernel/src/storage/sector_block.rs`; the bare-metal boot builds additionally exposed unresolved runtime references and a missing sector-size import in `virtio_blk_real.rs`. Run 63 fixes those defects on main. Exact-head validation for the repair is pending; no new passing test count or boot claim is made until those workflows complete.
 

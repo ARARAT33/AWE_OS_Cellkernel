@@ -1,3 +1,17 @@
+## 2026-12-20 — Run 67: Run 66 CI triage and AWEFS bitmap bounds audit
+
+- Resumed from exact `main` source head `54b68d3beab90ea8acb1b309b0a20b750396d719` (Run 66); inspected the recursive 576-entry tree, 30-member Rust workspace, 11 workflow definitions, latest commits, branches, open PRs, previous Run 66 report and exact-head Actions job logs.
+- Five of seven push-triggered workflow families failed overall and two passed. CI Pipeline failed test compilation on six E0277 `unwrap_err()` assertions; Quality Gate, VirtIO Runtime and Cloud Security failed rustfmt; Bootable Image Pipeline failed its exception-injection Clippy job. Its separate image job passed BIOS/GRUB ISO, extended QEMU, OVMF entry and CI-only signed UEFI handoff/tamper-rejection smoke. Multi-Architecture Images and AOSIN installer build/package jobs passed.
+- Clippy identified `chunks_exact_to_as_chunks` in `kernel/src/storage/awefs.rs` at the bitmap load/sync loops. Rustfmt identified import ordering, iterator formatting, bitmap serialization and long test calls.
+- Source review found that the in-memory bitmap has 64 `u64` words while an on-disk 4096-byte bitmap block has 512 words. Both bitmap loops index the in-memory array for all disk words, so zero-padded words beyond index 63 can cause an out-of-bounds panic during mount/allocation. This is a source-level finding; the Run 66 tests did not compile and did not exercise it.
+- The execution container has no `cargo`, `rustc`, `rustfmt` or QEMU. No local format/build/test/boot result is claimed, and no uncompiled kernel changes were pushed. Updated status/readiness/roadmap documentation with exact CI evidence and the new acceptance criteria.
+- No branch was created/checked out or pushed; open PRs #107, #64 and #55 were left untouched. No force-push, history rewrite or ref deletion.
+- Next objective: fix bitmap bounds and the six test assertions, pass exact-head formatting/workspace tests/Clippy, then integrate storaged and prove QEMU reboot/remount persistence. AWEFS remains a block-volume prototype, not a complete user filesystem.
+
+See [Run 67 engineering report](docs/AI-DEVELOPMENT-LOG-2026-12-20-run67.md).
+
+---
+
 ## 2026-12-19 — Run 65: Run 64 CI failure triage and AWEFS format audit
 
 - Resumed from exact `main` head `77ad2c12c601a7b46b1190b1117f169920320105`; confirmed `main` is the default/active branch, the tree has 574 paths, the Rust workspace has 30 members, and 11 Actions workflow definitions are present.

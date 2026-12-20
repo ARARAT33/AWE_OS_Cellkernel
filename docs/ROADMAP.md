@@ -1,14 +1,20 @@
 # AWEOS Engineering Roadmap
 
-## Latest evidence update — 2026-12-19 (Run 65)
+## Latest evidence update — 2026-12-20 (Run 67)
 
-Run 64 added an on-disk AWEFS prototype, but the exact main-head CI is red: six of seven workflow families failed and only AOSIN installer binary builds passed. Formatting failed in AWEFS/storage exports; compilation failed on undefined `seq` and a non-mutable device binding in `AwefsVolume::mount`. The storage, image and QEMU test steps did not complete on this head. See [Run 65 report](AI-DEVELOPMENT-LOG-2026-12-19-run65.md).
+Run 66's source head `54b68d3beab90ea8acb1b309b0a20b750396d719` added an on-disk AWEFS block-volume prototype, but exact-head CI is not green. CI Pipeline test compilation fails on six `unwrap_err()` assertions whose success type does not implement `Debug`; Quality Gate, VirtIO Runtime and Cloud Security fail rustfmt; the Bootable Image Pipeline's exception-injection job fails Clippy on two `chunks_exact` calls. The separate image job did pass BIOS/GRUB ISO, extended QEMU, OVMF entry and CI-only signed UEFI smoke. Multi-Architecture Images and AOSIN installer build/package workflows passed, but neither proves alternate-architecture runtime or disk installation. See [Run 67 report](AI-DEVELOPMENT-LOG-2026-12-20-run67.md).
 
-Source audit found that the superblock CRC overwrites part of `data_blocks`, the bitmap is not persisted or loaded at mount, and writes do not enforce allocation. Journal header integrity is incomplete. AWEFS is not connected to storaged or the boot GPT result. It must not be counted as a persistent filesystem or crash-recovery implementation.
+Run 67's source audit found a further bounds defect: one 4096-byte bitmap block contains 512 64-bit words, while the in-memory bitmap is fixed at 64 words. `load_bitmap()` and `sync_bitmap()` currently index beyond that array for zero-padded words. Fix this before treating the AWEFS code as operational.
 
-Next storage sequence: (1) fix and test a versioned non-overlapping superblock, (2) persist/recover allocation metadata with explicit flush/crash ordering, (3) validate journal headers and reject writes to unallocated blocks, (4) pass host fault-injection/remount tests and exact-head CI, (5) connect an exclusive block-device owner to storaged, then (6) prove QEMU format/write/reboot/remount/read persistence.
+Next storage sequence:
+1. Make bitmap load bounds-safe: reject nonzero words beyond the supported 4096 data-block capacity and skip zero padding.
+2. Make bitmap writes zero-fill disk words not represented in memory.
+3. Replace the six test-only `unwrap_err()` calls, apply rustfmt and resolve both Clippy findings.
+4. Add regression tests for padding, allocation, free, remount and invalid high bits; pass exact-head workspace tests and Clippy.
+5. Integrate a single-owner persistent block handle with storaged and the validated GPT partition path.
+6. Prove QEMU format → allocate/write → flush → reboot → remount → read. Do not call this a complete filesystem until file/directory/inode semantics and file-manager integration exist.
 
-## Previous evidence update — Run 60 (2026-12-17)
+## Previous evidence update — Run 60 (2026-12-17)## Previous evidence update — Run 60 (2026-12-17)
 
 Validated implementation/workflow head `bc3d361738b7267f549f5a85d0f01774094778be`: all seven workflow families passed. The extended QEMU smoke passes direct kernel, BIOS stage1, GRUB/Multiboot2 ISO, production OVMF fail-closed, interactive serial shell/RAMFS and VirtIO block read/write/flush/readback/restore. The signed UEFI test passes under OVMF with a CI-only ephemeral key: valid image verification, ELF64 plan, ExitBootServices, final BootInfo, five segment copies/BSS zeroing, compatibility transfer and kernel-alive marker; a tampered image is rejected before ExitBootServices. The test root reports `production_trust=0`; production trust remains unconfigured. Quality Gate passed 1,144/0 across 59 targets; CI Pipeline 1,133/0 across 57; VirtIO Runtime 1,133/0 across 30 test-result targets.
 
