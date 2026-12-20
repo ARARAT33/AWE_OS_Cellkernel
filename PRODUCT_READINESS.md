@@ -17,7 +17,7 @@ The execution environment had no `cargo`, `rustc`, `rustfmt` or QEMU, so no loca
 
 Run 66 added an on-disk AWEFS block-volume prototype: a versioned 72-byte superblock with non-overlapping CRC, persistent allocation bitmap, allocation enforcement, and versioned/CRC-protected journal headers. It also added crash-injection/remount tests. The exact-head CI findings and the newly discovered bitmap-array bounds issue mean none of these additions is yet validated as a working persistent filesystem.
 
-## Previous CI checkpoint — 2026-12-18 (Run 63)## Previous CI checkpoint — 2026-12-18 (Run 63)
+## Previous CI checkpoint — 2026-12-18 (Run 63)
 
 Run 62 main head `7225573a5ee11fe79943b430bf989d613f9b6e8a` had six failed push-triggered workflow families and one pass (AOSIN installers). The common formatting/workspace failure was an invalid non-Rust prefix in `kernel/src/storage/sector_block.rs`; the bare-metal boot builds additionally exposed unresolved runtime references and a missing sector-size import in `virtio_blk_real.rs`. Run 63 fixes those defects on main. Exact-head validation for the repair is pending; no new passing test count or boot claim is made until those workflows complete.
 

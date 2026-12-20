@@ -14,7 +14,7 @@ Next storage sequence:
 5. Integrate a single-owner persistent block handle with storaged and the validated GPT partition path.
 6. Prove QEMU format → allocate/write → flush → reboot → remount → read. Do not call this a complete filesystem until file/directory/inode semantics and file-manager integration exist.
 
-## Previous evidence update — Run 60 (2026-12-17)## Previous evidence update — Run 60 (2026-12-17)
+## Previous evidence update — Run 60 (2026-12-17)
 
 Validated implementation/workflow head `bc3d361738b7267f549f5a85d0f01774094778be`: all seven workflow families passed. The extended QEMU smoke passes direct kernel, BIOS stage1, GRUB/Multiboot2 ISO, production OVMF fail-closed, interactive serial shell/RAMFS and VirtIO block read/write/flush/readback/restore. The signed UEFI test passes under OVMF with a CI-only ephemeral key: valid image verification, ELF64 plan, ExitBootServices, final BootInfo, five segment copies/BSS zeroing, compatibility transfer and kernel-alive marker; a tampered image is rejected before ExitBootServices. The test root reports `production_trust=0`; production trust remains unconfigured. Quality Gate passed 1,144/0 across 59 targets; CI Pipeline 1,133/0 across 57; VirtIO Runtime 1,133/0 across 30 test-result targets.
 
