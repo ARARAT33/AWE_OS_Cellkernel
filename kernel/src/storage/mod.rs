@@ -93,6 +93,10 @@ impl DeviceGeometry {
 pub struct GptScanSummary {
     pub header: GptHeader,
     pub partitions: u16,
+    /// First present, validated partition from the LBA-ordered scan,
+    /// if any. Its LBAs were checked against the header, the disk size
+    /// and the whole partition set before this summary was produced.
+    pub first_partition: Option<GptPartition>,
 }
 
 pub fn scan_gpt<D: BlockDevice>(device: &mut D) -> Result<GptScanSummary, StorageError> {
@@ -167,7 +171,12 @@ pub fn scan_gpt<D: BlockDevice>(device: &mut D) -> Result<GptScanSummary, Storag
     }
     gpt::validate_partition_set(&present[..partitions])?;
     let partitions = partitions as u16;
-    Ok(GptScanSummary { header, partitions })
+    let first_partition = found.iter().flatten().next().copied();
+    Ok(GptScanSummary {
+        header,
+        partitions,
+        first_partition,
+    })
 }
 
 #[cfg(test)]

@@ -1141,3 +1141,173 @@ mod product_core {
         let _ = std::fs::remove_dir_all(&iso_root);
     }
 }
+
+#[cfg(test)]
+mod storaged_exclusive_device {
+    use awe_storaged::device::{
+        DeviceCapabilities, DeviceError, ExclusivePartitionDevice, OwnerToken, PartitionBounds,
+        SectorIo, SECTOR_SIZE,
+    };
+    use awe_storaged::{StorageDaemon, VolumeType};
+
+    const OWNER: OwnerToken = OwnerToken::new(0x5354_4F52);
+
+    /// 512-byte-sector fake backend with a recording of the last
+    /// absolute sector touched, mirroring the storaged unit-test fake.
+    struct FakeDevice {
+        data: std::vec::Vec<u8>,
+        last_read_sector: Option<u64>,
+        last_write_sector: Option<u64>,
+        flushes: u32,
+    }
+
+    impl FakeDevice {
+        const SECTORS: u64 = 64;
+
+        fn new() -> Self {
+            Self {
+                data: std::vec![0u8; (Self::SECTORS as usize) * SECTOR_SIZE],
+                last_read_sector: None,
+                last_write_sector: None,
+                flushes: 0,
+            }
+        }
+
+        fn word(&self, sector: u64) -> u64 {
+            let base = (sector as usize) * SECTOR_SIZE;
+            let mut value = [0u8; 8];
+            value.copy_from_slice(&self.data[base..base + 8]);
+            u64::from_le_bytes(value)
+        }
+
+        fn set_word(&mut self, sector: u64, value: u64) {
+            let base = (sector as usize) * SECTOR_SIZE;
+            self.data[base..base + 8].copy_from_slice(&value.to_le_bytes());
+        }
+    }
+
+    impl SectorIo for FakeDevice {
+        fn capacity_sectors(&self) -> u64 {
+            Self::SECTORS
+        }
+
+        fn read_sectors(&mut self, sector: u64, out: &mut [u8]) -> Result<(), DeviceError> {
+            if out.len() % SECTOR_SIZE != 0
+                || (sector as usize) * SECTOR_SIZE + out.len() > self.data.len()
+            {
+                return Err(DeviceError::OutOfBounds);
+            }
+            self.last_read_sector = Some(sector);
+            let base = (sector as usize) * SECTOR_SIZE;
+            out.copy_from_slice(&self.data[base..base + out.len()]);
+            Ok(())
+        }
+
+        fn write_sectors(&mut self, sector: u64, data: &[u8]) -> Result<(), DeviceError> {
+            if data.len() % SECTOR_SIZE != 0
+                || (sector as usize) * SECTOR_SIZE + data.len() > self.data.len()
+            {
+                return Err(DeviceError::OutOfBounds);
+            }
+            self.last_write_sector = Some(sector);
+            let base = (sector as usize) * SECTOR_SIZE;
+            self.data[base..base + data.len()].copy_from_slice(data);
+            Ok(())
+        }
+
+        fn flush(&mut self) -> Result<(), DeviceError> {
+            self.flushes += 1;
+            Ok(())
+        }
+    }
+
+    fn full_capabilities() -> DeviceCapabilities {
+        DeviceCapabilities::READ
+            .union(DeviceCapabilities::WRITE)
+            .union(DeviceCapabilities::FLUSH)
+    }
+
+    #[test]
+    fn exclusive_partition_device_enforces_owner_capability_and_bounds() {
+        let mut device = FakeDevice::new();
+        // Simulated validated GPT partition: LBAs 8..=39 on a 64-sector disk.
+        let bounds = PartitionBounds::from_gpt_partition(8, 39, 64).expect("valid partition");
+        assert_eq!(bounds.start_lba(), 8);
+        assert_eq!(bounds.sector_count(), 32);
+        let mut handle = ExclusivePartitionDevice::new(device, bounds, full_capabilities(), OWNER);
+
+        // Write relative sector 0 and read it back through the handle.
+        let mut data = [0u8; SECTOR_SIZE];
+        data[0..8].copy_from_slice(&0xA9E1u64.to_le_bytes());
+        handle.write(OWNER, 0, &data).expect("in-bounds write");
+        let mut out = [0u8; SECTOR_SIZE];
+        handle.read(OWNER, 0, &mut out).expect("in-bounds read");
+        assert_eq!(&out[0..8], &data[0..8]);
+
+        // Relative sector 31 is the last partition sector; relative 32
+        // lies outside the grant even though the disk continues.
+        assert_eq!(
+            handle.read(OWNER, 32, &mut out),
+            Err(DeviceError::OutOfBounds)
+        );
+        assert_eq!(
+            handle.write(OWNER, 32, &data),
+            Err(DeviceError::OutOfBounds)
+        );
+
+        // A different owner is denied before any I/O happens.
+        let other = OwnerToken::new(OWNER.id() + 1);
+        assert_eq!(handle.read(other, 0, &mut out), Err(DeviceError::NotOwner));
+        assert_eq!(handle.flush(other), Err(DeviceError::NotOwner));
+
+        // Hand the device back and confirm exactly the partition sectors
+        // were touched: absolute 8 carries the pattern, 7 and 40 do not.
+        let device = handle.into_device();
+        assert_eq!(device.last_write_sector, Some(8));
+        assert_eq!(device.word(8), 0xA9E1);
+        assert_eq!(device.word(7), 0);
+        assert_eq!(device.word(40), 0);
+        device.flush().expect("direct flush after handback");
+        assert_eq!(device.flushes, 1);
+    }
+
+    #[test]
+    fn read_only_capability_grant_refuses_writes_but_reads_and_flushes() {
+        let device = FakeDevice::new();
+        let bounds = PartitionBounds::new(0, 16, 64).expect("valid bounds");
+        let caps = DeviceCapabilities::READ.union(DeviceCapabilities::FLUSH);
+        assert!(caps.read_only());
+        let mut handle = ExclusivePartitionDevice::new(device, bounds, caps, OWNER);
+        let mut out = [0u8; SECTOR_SIZE];
+        handle.read(OWNER, 0, &mut out).expect("read allowed");
+        handle.flush(OWNER).expect("flush allowed");
+        assert_eq!(
+            handle.write(OWNER, 0, &out),
+            Err(DeviceError::NotPermitted)
+        );
+    }
+
+    #[test]
+    fn daemon_registers_the_service_partition_volume() {
+        let mut daemon = StorageDaemon::new();
+        // The boot-published handle's bounds, as storaged would see them.
+        let bounds = PartitionBounds::from_gpt_partition(34, 65, 128).expect("valid partition");
+        let volume_id = daemon
+            .register_volume(
+                OWNER.id(),
+                VolumeType::GptPartition,
+                bounds.sector_count(),
+                bounds.start_lba(),
+                false,
+            )
+            .expect("volume registration");
+        let mount_id = daemon
+            .mount_volume(OWNER.id(), volume_id, 0xFEED)
+            .expect("mount registration");
+        assert!(mount_id > 0);
+        // A foreign owner cannot mount the volume.
+        assert!(daemon
+            .mount_volume(OWNER.id() + 1, volume_id, 0xFEED)
+            .is_err());
+    }
+}

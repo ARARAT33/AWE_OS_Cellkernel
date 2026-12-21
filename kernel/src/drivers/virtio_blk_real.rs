@@ -39,10 +39,13 @@
 //! CR3 only (the MMIO mapping is not inherited by per-process
 //! roots), one sector per request, boot-time exercise plus a published
 //! runtime SectorDevice handle: scan_boot_gpt() takes the device,
-//! wraps it in the 512→4096 storage adapter and runs the storage
-//! layer's GPT scan against real device sectors. A crash between
-//! the pattern write and the restore would leave the last
-//! sector holding the pattern.
+//! wraps it in the 512→4096 storage adapter, runs the storage
+//! layer's GPT scan against real device sectors and then publishes
+//! one exclusive, capability-checked storaged device handle bounded
+//! to the first validated GPT partition (whole-disk bounds only
+//! when the disk has no partitions). A crash between the pattern
+//! write and the restore would leave the last sector holding the
+//! pattern.
 
 #[cfg(all(target_arch = "x86_64", target_os = "none"))]
 use super::pci::{ConfigSpace, Enumerator, PortConfigSpace};
@@ -203,7 +206,11 @@ mod hw {
     use crate::memory::x86_64::{MmioMapError, map_bootstrap_mmio};
     use crate::storage::sector_block::SectorBlockAdapter;
     use crate::storage::sector_device::{SECTOR_SIZE, SectorDevice, validate_sector_range};
-    use crate::storage::{StorageError, scan_gpt};
+    use crate::storage::{GptScanSummary, StorageError, scan_gpt};
+    use awe_storaged::device::{
+        DeviceCapabilities, DeviceError, ExclusivePartitionDevice, OwnerToken, PartitionBounds,
+        SectorIo,
+    };
     use core::sync::atomic::{Ordering, fence};
 
     /// Static DMA page: descriptor table, avail ring, used ring,
@@ -757,6 +764,48 @@ mod hw {
         }
     }
 
+    /// Map the kernel storage layer's typed sector errors onto
+    /// storaged's device contract. InvalidMetadata is not reachable
+    /// from device I/O; it maps to a generic I/O error rather than
+    /// inventing a device-side metadata category.
+    const fn map_storage_error(error: StorageError) -> DeviceError {
+        match error {
+            StorageError::InvalidBlock => DeviceError::OutOfBounds,
+            StorageError::BufferTooSmall => DeviceError::BufferTooSmall,
+            StorageError::ReadOnly => DeviceError::ReadOnly,
+            StorageError::Io => DeviceError::Io,
+            StorageError::Unsupported => DeviceError::Unsupported,
+            StorageError::InvalidMetadata => DeviceError::Io,
+            StorageError::TooLarge => DeviceError::TooLarge,
+        }
+    }
+
+    /// storaged-side `SectorIo` backend over the booted virtio-blk
+    /// runtime. Pure delegation: the runtime keeps its own bounded,
+    /// fail-closed sector validation, and storaged adds the owner,
+    /// capability and partition-bounds checks on top.
+    pub struct VirtioSectorIo {
+        runtime: VirtioBlockRuntime,
+    }
+
+    impl SectorIo for VirtioSectorIo {
+        fn capacity_sectors(&self) -> u64 {
+            self.runtime.capacity_sectors()
+        }
+
+        fn read_sectors(&mut self, sector: u64, out: &mut [u8]) -> Result<(), DeviceError> {
+            SectorDevice::read_sectors(&mut self.runtime, sector, out).map_err(map_storage_error)
+        }
+
+        fn write_sectors(&mut self, sector: u64, data: &[u8]) -> Result<(), DeviceError> {
+            SectorDevice::write_sectors(&mut self.runtime, sector, data).map_err(map_storage_error)
+        }
+
+        fn flush(&mut self) -> Result<(), DeviceError> {
+            SectorDevice::flush(&mut self.runtime).map_err(map_storage_error)
+        }
+    }
+
     /// Runtime device slot published by `probe_block_device` once
     /// the device is initialized, exercised and verified. The probe
     /// runs before the scheduler with interrupts masked, so the
@@ -770,6 +819,26 @@ mod hw {
         // SAFETY: the boot probe is the only writer and this take runs
         // before the scheduler starts, with interrupts masked.
         unsafe { core::ptr::replace(core::ptr::addr_of_mut!(RUNTIME_DEVICE), None) }
+    }
+
+    /// Owner token storaged presents on every handle operation. A
+    /// plain identifier for now: there is no trusted IPC/supervisor
+    /// boundary yet, so this is an in-service consistency check, not
+    /// caller authentication (see storaged::device docs).
+    pub const SERVICE_STORAGE_OWNER: OwnerToken = OwnerToken::new(0x5354_4F52); // "STOR"
+
+    /// Exclusive storaged-owned device handle published by
+    /// `scan_boot_gpt` after a validated GPT scan. Written once by the
+    /// boot path (before the scheduler, interrupts masked) and taken
+    /// single-shot by the storage service.
+    static mut SERVICE_STORAGE: Option<ExclusivePartitionDevice<VirtioSectorIo>> = None;
+
+    /// Take the exclusive storaged device handle, if one was published
+    /// this boot. Single-shot: the caller owns the device afterwards.
+    pub fn take_service_storage() -> Option<ExclusivePartitionDevice<VirtioSectorIo>> {
+        // SAFETY: the boot path is the only writer and this take runs
+        // before the scheduler starts, with interrupts masked.
+        unsafe { core::ptr::replace(core::ptr::addr_of_mut!(SERVICE_STORAGE), None) }
     }
 
     /// Post-probe storage bring-up: wrap the published virtio-blk
@@ -797,6 +866,8 @@ mod hw {
                 serial_write_str("AWEOS: [storage] GPT scan OK partitions=");
                 serial_write_u64(summary.partitions as u64);
                 serial_write_str("\r\n");
+                let device = adapter.into_inner();
+                publish_service_storage(&summary, device);
             }
             Err(error) => {
                 serial_write_str("AWEOS: [storage] GPT scan error=");
@@ -812,6 +883,76 @@ mod hw {
                 serial_write_str("\r\n");
             }
         }
+    }
+
+    /// Derive validated partition bounds from the GPT scan summary and
+    /// publish one exclusive, capability-checked storaged device handle.
+    ///
+    /// Fail-closed: an invalid partition bounds derivation publishes
+    /// nothing (the device is dropped and stays unreachable through
+    /// this path). With no partitions at all the handle covers the
+    /// whole validated disk; with partitions, the first validated
+    /// partition is granted and nothing outside its LBAs is reachable.
+    #[inline(never)]
+    fn publish_service_storage(summary: &GptScanSummary, device: VirtioBlockRuntime) {
+        let capacity = device.capacity_sectors();
+        let bounds = match summary.first_partition {
+            Some(partition) => PartitionBounds::from_gpt_partition(
+                partition.first_lba,
+                partition.last_lba,
+                capacity,
+            ),
+            None => PartitionBounds::new(0, capacity, capacity),
+        };
+        let bounds = match bounds {
+            Ok(bounds) => bounds,
+            Err(_) => {
+                serial_write_str(
+                    "AWEOS: [storage] service handle refused: partition bounds invalid\r\n",
+                );
+                return;
+            }
+        };
+        let mut capabilities = DeviceCapabilities::READ;
+        if !device.read_only() {
+            capabilities = capabilities.union(DeviceCapabilities::WRITE);
+        }
+        if device.flush_supported() {
+            capabilities = capabilities.union(DeviceCapabilities::FLUSH);
+        }
+        // Single-shot publish: refuse to overwrite an occupied slot
+        // rather than silently replacing a live owner's device.
+        // SAFETY: boot context, single writer, interrupts masked.
+        unsafe {
+            if (*core::ptr::addr_of_mut!(SERVICE_STORAGE)).is_some() {
+                serial_write_str(
+                    "AWEOS: [storage] service handle slot occupied; publish refused\r\n",
+                );
+                return;
+            }
+        }
+        let handle = ExclusivePartitionDevice::new(
+            VirtioSectorIo { runtime: device },
+            bounds,
+            capabilities,
+            SERVICE_STORAGE_OWNER,
+        );
+        // SAFETY: slot occupancy was checked above in the same
+        // interrupt-masked boot context; no other writer exists.
+        unsafe {
+            *core::ptr::addr_of_mut!(SERVICE_STORAGE) = Some(handle);
+        }
+        serial_write_str("AWEOS: [storage] service handle published start_lba=");
+        serial_write_u64(bounds.start_lba());
+        serial_write_str(" sectors=");
+        serial_write_u64(bounds.sector_count());
+        serial_write_str(" read_only=");
+        serial_write_u64(capabilities.read_only() as u64);
+        serial_write_str(" flush=");
+        serial_write_u64(capabilities.contains(DeviceCapabilities::FLUSH) as u64);
+        serial_write_str(" owner=");
+        serial_write_u64(SERVICE_STORAGE_OWNER.id());
+        serial_write_str("\r\n");
     }
 
     #[inline(never)]
@@ -1116,7 +1257,7 @@ mod hw {
 }
 
 #[cfg(all(target_arch = "x86_64", target_os = "none"))]
-pub use hw::{probe_block_device, scan_boot_gpt};
+pub use hw::{probe_block_device, scan_boot_gpt, take_service_storage};
 
 #[cfg(test)]
 mod tests {

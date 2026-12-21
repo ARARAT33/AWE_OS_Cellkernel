@@ -1,10 +1,17 @@
 //! AWEOS User-Space Storage Service (storaged).
 //!
-//! This crate currently provides bounded metadata tables and a block cache.
-//! It does not yet perform device I/O, durable filesystem writes, or
-//! copy-on-write snapshots.
+//! This crate provides the exclusive, capability-checked device-ownership
+//! layer ([device]), bounded metadata tables and a block cache. It does not
+//! yet perform durable filesystem writes or copy-on-write snapshots.
 
 #![no_std]
+
+pub mod device;
+
+pub use device::{
+    DeviceCapabilities, DeviceError, ExclusivePartitionDevice, OwnerToken, PartitionBounds,
+    SectorIo, SECTOR_SIZE,
+};
 
 pub const MAX_VOLUMES: usize = 16;
 pub const MAX_MOUNTS: usize = 16;
