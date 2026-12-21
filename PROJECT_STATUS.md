@@ -21,7 +21,7 @@ Six of seven push-triggered workflow families completed successfully on this exa
 - [Multi-Architecture Images](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/50834105714) passed its image build/artifact job; it is not alternate-architecture runtime evidence.
 - [AOSIN Installers](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/50834105608) passed all four Linux/Windows GUI/CLI build jobs; this is not an end-user disk-installation test.
 
-The [Bootable Image Pipeline](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/50834105686) was pending when this checkpoint was written and is not counted as passed. The VirtIO QEMU job exercises the existing boot-time raw-device path, not a mounted AWEFS volume or filesystem reboot-persistence sequence.
+The [Bootable Image Pipeline](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/50834105686) was cancelled before any job ran and is not counted as passed. The VirtIO QEMU job exercises the existing boot-time raw-device path, not a mounted AWEFS volume or filesystem reboot-persistence sequence.
 
 Storage and end-user integration remain incomplete. `storaged` still owns metadata/cache records rather than the runtime block device; the boot-time VirtIO handle is consumed by the read-only GPT scan; AWEFS is still a whole-block volume without inode/directory/file semantics or a mounted VFS; the file manager still renders fixed demo entries. The service manager has lifecycle state but not general process execution, network services lack a complete NIC-backed transport, and AYUI is not yet a full hardware-backed interactive desktop.
 

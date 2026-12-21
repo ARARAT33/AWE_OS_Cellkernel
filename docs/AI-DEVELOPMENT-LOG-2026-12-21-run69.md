@@ -38,7 +38,7 @@ Both are fast-forward commits on `main`; the second update used an expected-head
 
 ## 4. Exact-head CI evidence for 47c2a1d
 
-Six of seven workflow families completed successfully:
+Six of seven workflow families completed successfully; the remaining Bootable Image Pipeline run was cancelled before starting:
 
 | Workflow | Run | Result and evidence |
 |---|---:|---|
@@ -48,7 +48,7 @@ Six of seven workflow families completed successfully:
 | VirtIO Runtime | [50834106066](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/50834106066) | Passed: 1,166 tests, 0 failed, 30 targets; storage/driver contracts, kernel build/ELF validation, QEMU VirtIO device exposure and QEMU boot passed. |
 | Multi-Architecture Images | [50834105714](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/50834105714) | Passed its image build and artifact verification job; this is not ARM64/RISC-V runtime proof. |
 | AOSIN Installers | [50834105608](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/50834105608) | Passed all four Linux/Windows GUI/CLI build jobs; this is not proof of an end-user disk installation. |
-| Bootable Image Pipeline | [50834105686](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/50834105686) | Pending when this report was written; not counted as passed. |
+| Bootable Image Pipeline | [50834105686](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/50834105686) | Cancelled before any job ran; not counted as passed. |
 
 The three new AWEFS regression tests were individually logged as `... ok` in the Quality Gate job. The VirtIO QEMU success is still a boot-time raw-device/driver test; it does not mount AWEFS or prove format/write/reboot/remount/read persistence on a QEMU disk.
 
