@@ -3,7 +3,8 @@
 **Date:** 2026-12-21  
 **Repository:** `ARARAT33/AWE_OS_Cellkernel`  
 **Starting main:** `d0e06994cc4fa1dcd899d197854b5e286fb37296`  
-**Final source/documentation head:** `47c2a1d3b12cf4f204d589aa1aec1bd5485f31ad`  
+**Final source-code head:** `47c2a1d3b12cf4f204d589aa1aec1bd5485f31ad`  
+**Documentation-only main head:** `959d5801f131a3015344cc047a8de2a3bcfe1da9`  
 **Policy:** main only; no branch, PR, force-push, history rewrite or ref deletion.
 
 ## 1. Baseline and previous CI triage
@@ -34,7 +35,7 @@ The three new tests were observed as passing in the exact-head Quality Gate logs
 - `49b57c9fecce795bce4bd111505e4353ab507d12` — `fix(storage): poison AWEFS after uncertain durable I/O`.
 - `47c2a1d3b12cf4f204d589aa1aec1bd5485f31ad` — `style(storage): apply rustfmt to AWEFS durability changes`.
 
-Both are fast-forward commits on `main`; the second update used an expected-head check. No other ref was written.
+Both are fast-forward commits on `main`; the second update used an expected-head check. The status/readiness/report updates were also committed on `main` as docs-only follow-ups. No other ref was written.
 
 ## 4. Exact-head CI evidence for 47c2a1d
 

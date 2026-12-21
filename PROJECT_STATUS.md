@@ -8,7 +8,7 @@
 
 ## Latest main-head checkpoint — Run 69 (2026-12-21)
 
-Final source/documentation head: `47c2a1d3b12cf4f204d589aa1aec1bd5485f31ad`. The repository tree contains 578 entries, the Cargo workspace has 30 members, and 11 workflow definitions are present. `main` is the default, unprotected branch and the connected identity has push permission.
+Final source-code head: `47c2a1d3b12cf4f204d589aa1aec1bd5485f31ad`; current documentation-only main head: `959d5801f131a3015344cc047a8de2a3bcfe1da9`. The repository tree contains 578 entries, the Cargo workspace has 30 members, and 11 workflow definitions are present. `main` is the default, unprotected branch and the connected identity has push permission.
 
 Run 69 fixed AWEFS's handling of uncertain durable I/O. Failed bitmap allocation/free flushes now roll back the in-memory bitmap word and poison the mounted volume; subsequent I/O is refused until remount. Journal write I/O errors also poison the volume. Journal replay now rejects records aimed at unallocated data blocks. Three regression tests cover these cases and all three passed in the final-head Quality Gate.
 
@@ -21,7 +21,7 @@ Six of seven push-triggered workflow families completed successfully on this exa
 - [Multi-Architecture Images](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/50834105714) passed its image build/artifact job; it is not alternate-architecture runtime evidence.
 - [AOSIN Installers](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/50834105608) passed all four Linux/Windows GUI/CLI build jobs; this is not an end-user disk-installation test.
 
-The [Bootable Image Pipeline](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/50834105686) was cancelled before any job ran and is not counted as passed. The VirtIO QEMU job exercises the existing boot-time raw-device path, not a mounted AWEFS volume or filesystem reboot-persistence sequence.
+The [Bootable Image Pipeline](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/50834105686) on the source-code head was cancelled before any job ran. A docs-only follow-up main head has a fresh [Bootable Image Pipeline](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/50834898449) pending; it is not counted as passed. The VirtIO QEMU job exercises the existing boot-time raw-device path, not a mounted AWEFS volume or filesystem reboot-persistence sequence.
 
 Storage and end-user integration remain incomplete. `storaged` still owns metadata/cache records rather than the runtime block device; the boot-time VirtIO handle is consumed by the read-only GPT scan; AWEFS is still a whole-block volume without inode/directory/file semantics or a mounted VFS; the file manager still renders fixed demo entries. The service manager has lifecycle state but not general process execution, network services lack a complete NIC-backed transport, and AYUI is not yet a full hardware-backed interactive desktop.
 

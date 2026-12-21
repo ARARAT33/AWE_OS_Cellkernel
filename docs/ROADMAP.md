@@ -2,7 +2,7 @@
 
 ## Latest evidence update — 2026-12-21 (Run 69)
 
-Final source head `47c2a1d3b12cf4f204d589aa1aec1bd5485f31ad` has six of seven workflow families passed: Quality Gate 1,177/0 across 59 targets; CI Pipeline 1,166/0 across 57; Cloud Security 1,200/0 across 66; VirtIO Runtime 1,166/0 across 30; Multi-Architecture image build passed; and all four AOSIN Linux/Windows GUI/CLI build jobs passed. Bootable Image Pipeline run 50834105686 was cancelled before any job ran and is not counted as passed. See [Run 69 engineering report](AI-DEVELOPMENT-LOG-2026-12-21-run69.md).
+Final source-code head `47c2a1d3b12cf4f204d589aa1aec1bd5485f31ad` (current docs-only main head `959d5801f131a3015344cc047a8de2a3bcfe1da9`) has six of seven workflow families passed: Quality Gate 1,177/0 across 59 targets; CI Pipeline 1,166/0 across 57; Cloud Security 1,200/0 across 66; VirtIO Runtime 1,166/0 across 30; Multi-Architecture image build passed; and all four AOSIN Linux/Windows GUI/CLI build jobs passed. Bootable Image Pipeline run 50834105686 on the source-code head was cancelled before any job ran; the docs-only follow-up main-head run 50834898449 is pending and not counted as passed. See [Run 69 engineering report](AI-DEVELOPMENT-LOG-2026-12-21-run69.md).
 
 Run 69 made AWEFS fail closed after uncertain durable I/O: allocation/free restore the in-memory bitmap on flush error and poison the volume; journal write I/O failures poison it; recovery refuses journal records whose target block is not allocated. Three new regression tests passed in the exact-head Quality Gate. This is host-level block-volume validation, not mounted filesystem persistence on QEMU.
 
