@@ -70,6 +70,8 @@ pub enum AwefsError {
     InvalidBlock,
     /// No free data block remains.
     OutOfSpace,
+    /// A prior durable write/flush failed; remount before further access.
+    VolumePoisoned,
 }
 
 impl From<StorageError> for AwefsError {
@@ -249,6 +251,9 @@ pub struct AwefsVolume<D> {
     /// One bit per data block; capacity is bounded by the layout check.
     bitmap: [u64; BITMAP_WORDS],
     next_seq: u64,
+    /// A failed write/flush may have partially reached the device. All
+    /// subsequent operations fail closed until the volume is remounted.
+    poisoned: bool,
 }
 
 impl<D: BlockDevice> AwefsVolume<D> {
@@ -282,6 +287,7 @@ impl<D: BlockDevice> AwefsVolume<D> {
             layout,
             bitmap: [0u64; BITMAP_WORDS],
             next_seq: 1,
+            poisoned: false,
         };
         volume.load_bitmap()?;
         let report = volume.recover_journal()?;
@@ -297,28 +303,44 @@ impl<D: BlockDevice> AwefsVolume<D> {
         &self.layout
     }
 
+    fn ensure_healthy(&self) -> Result<(), AwefsError> {
+        if self.poisoned {
+            Err(AwefsError::VolumePoisoned)
+        } else {
+            Ok(())
+        }
+    }
+
     pub fn free_blocks(&self) -> u64 {
         self.layout.data_blocks - self.used_blocks()
     }
 
     pub fn used_blocks(&self) -> u64 {
-        self.bitmap.iter().map(|word| word.count_ones() as u64).sum()
+        self.bitmap
+            .iter()
+            .map(|word| word.count_ones() as u64)
+            .sum()
     }
 
     /// Allocate one data block, or fail closed when the volume is full.
     /// The bitmap update is made durable (written and flushed) before the
     /// block number is handed out, so an allocation survives a crash.
     pub fn alloc_block(&mut self) -> Result<u64, AwefsError> {
-        for (word, bits) in self.bitmap.iter_mut().enumerate() {
-            let free = !*bits;
+        self.ensure_healthy()?;
+        for (word, current) in self.bitmap.iter().copied().enumerate() {
+            let free = !current;
             if free != 0 {
                 let bit = free.trailing_zeros() as u64;
                 let index = word as u64 * 64 + bit;
                 if index >= self.layout.data_blocks {
                     return Err(AwefsError::OutOfSpace);
                 }
-                *bits |= 1 << bit;
-                self.sync_bitmap(index)?;
+                self.bitmap[word] = current | (1u64 << bit);
+                if let Err(error) = self.sync_bitmap(index) {
+                    self.bitmap[word] = current;
+                    self.poisoned = true;
+                    return Err(error);
+                }
                 return Ok(self.layout.data_start + index);
             }
         }
@@ -329,14 +351,21 @@ impl<D: BlockDevice> AwefsVolume<D> {
     /// allocated blocks are refused rather than silently ignored. The
     /// bitmap update is made durable before returning.
     pub fn free_block(&mut self, block: u64) -> Result<(), AwefsError> {
+        self.ensure_healthy()?;
         let index = self.data_index(block)?;
         let word = (index / 64) as usize;
         let bit = index % 64;
-        if self.bitmap[word] & (1 << bit) == 0 {
+        let current = self.bitmap[word];
+        if current & (1u64 << bit) == 0 {
             return Err(AwefsError::InvalidBlock);
         }
-        self.bitmap[word] &= !(1 << bit);
-        self.sync_bitmap(index)
+        self.bitmap[word] = current & !(1u64 << bit);
+        if let Err(error) = self.sync_bitmap(index) {
+            self.bitmap[word] = current;
+            self.poisoned = true;
+            return Err(error);
+        }
+        Ok(())
     }
 
     /// Durably write one data block through the journal. The block must be
@@ -344,10 +373,23 @@ impl<D: BlockDevice> AwefsVolume<D> {
     /// can never be mistaken for live data. The write is only considered
     /// complete after the final journal-clear flush succeeds.
     pub fn write_block(&mut self, block: u64, data: &[u8; BLOCK_SIZE]) -> Result<(), AwefsError> {
+        self.ensure_healthy()?;
         self.data_index(block)?;
         if !self.is_allocated(block) {
             return Err(AwefsError::InvalidBlock);
         }
+        let result = self.write_block_inner(block, data);
+        if result.is_err() {
+            self.poisoned = true;
+        }
+        result
+    }
+
+    fn write_block_inner(
+        &mut self,
+        block: u64,
+        data: &[u8; BLOCK_SIZE],
+    ) -> Result<(), AwefsError> {
         let seq = self.next_seq;
         self.next_seq = self.next_seq.wrapping_add(1).max(1);
         let slot = seq % JOURNAL_SLOTS;
@@ -377,6 +419,7 @@ impl<D: BlockDevice> AwefsVolume<D> {
     /// Read one allocated data block. Reading an unallocated block is
     /// refused so callers cannot mistake stale media for live data.
     pub fn read_block(&mut self, block: u64, out: &mut [u8; BLOCK_SIZE]) -> Result<(), AwefsError> {
+        self.ensure_healthy()?;
         self.data_index(block)?;
         if !self.is_allocated(block) {
             return Err(AwefsError::InvalidBlock);
@@ -387,7 +430,12 @@ impl<D: BlockDevice> AwefsVolume<D> {
 
     /// Durably flush all pending device state.
     pub fn sync(&mut self) -> Result<(), AwefsError> {
-        Ok(self.device.flush()?)
+        self.ensure_healthy()?;
+        if let Err(error) = self.device.flush() {
+            self.poisoned = true;
+            return Err(error.into());
+        }
+        Ok(())
     }
 
     /// Read the on-disk allocation bitmap into memory, failing closed when
@@ -398,7 +446,8 @@ impl<D: BlockDevice> AwefsVolume<D> {
         let words_per_block = (BLOCK_SIZE / 8) as u64;
         let mut block = [0u8; BLOCK_SIZE];
         for bitmap_block in 0..self.layout.bitmap_blocks {
-            self.device.read_block(self.layout.bitmap_start + bitmap_block, &mut block)?;
+            self.device
+                .read_block(self.layout.bitmap_start + bitmap_block, &mut block)?;
             for (word_index, raw) in block.as_chunks::<8>().0.iter().enumerate() {
                 let word = u64::from_le_bytes(*raw);
                 let global = bitmap_block * words_per_block + word_index as u64;
@@ -407,7 +456,11 @@ impl<D: BlockDevice> AwefsVolume<D> {
                     0
                 } else {
                     let span = (self.layout.data_blocks - start).min(64);
-                    if span == 64 { u64::MAX } else { (1u64 << span) - 1 }
+                    if span == 64 {
+                        u64::MAX
+                    } else {
+                        (1u64 << span) - 1
+                    }
                 };
                 if word & !valid != 0 {
                     return Err(AwefsError::BitmapCorrupt);
@@ -430,10 +483,15 @@ impl<D: BlockDevice> AwefsVolume<D> {
         let (words, _) = block.as_chunks_mut::<8>();
         for (word_index, slot) in words.iter_mut().enumerate() {
             let global = (bitmap_block * words_per_block) as usize + word_index;
-            let word = if global < BITMAP_WORDS { self.bitmap[global] } else { 0 };
+            let word = if global < BITMAP_WORDS {
+                self.bitmap[global]
+            } else {
+                0
+            };
             slot.copy_from_slice(&word.to_le_bytes());
         }
-        self.device.write_block(self.layout.bitmap_start + bitmap_block, &block)?;
+        self.device
+            .write_block(self.layout.bitmap_start + bitmap_block, &block)?;
         self.device.flush()?;
         Ok(())
     }
@@ -493,7 +551,8 @@ impl<D: BlockDevice> AwefsVolume<D> {
             }
             highest_seq = highest_seq.max(header.seq);
             self.device.read_block(payload_block, &mut block)?;
-            let target_ok = self.data_index(header.target).is_ok();
+            let target_ok =
+                self.data_index(header.target).is_ok() && self.is_allocated(header.target);
             if !target_ok || crc32(&block) != header.payload_crc {
                 self.clear_slot(header_block)?;
                 report.cleared_invalid += 1;
@@ -606,12 +665,17 @@ mod tests {
             AwefsVolume::format(&mut device).expect("format")
         };
         {
-            let (mut volume, report) = AwefsVolume::mount(FaultyDisk::new(&mut disk)).expect("mount");
+            let (mut volume, report) =
+                AwefsVolume::mount(FaultyDisk::new(&mut disk)).expect("mount");
             assert_eq!(report.replayed, 0);
             let first = volume.alloc_block().expect("alloc");
             let second = volume.alloc_block().expect("alloc");
-            volume.write_block(first, &pattern_block(1)).expect("write first");
-            volume.write_block(second, &pattern_block(2)).expect("write second");
+            volume
+                .write_block(first, &pattern_block(1))
+                .expect("write first");
+            volume
+                .write_block(second, &pattern_block(2))
+                .expect("write second");
             assert_eq!(volume.used_blocks(), 2);
             assert_eq!(volume.free_blocks(), layout.data_blocks - 2);
         }
@@ -623,9 +687,13 @@ mod tests {
         assert_eq!(report.cleared_invalid, 0);
         assert_eq!(volume.used_blocks(), 2);
         let mut out = [0u8; BLOCK_SIZE];
-        volume.read_block(layout.data_start, &mut out).expect("read");
+        volume
+            .read_block(layout.data_start, &mut out)
+            .expect("read");
         assert_eq!(out, pattern_block(1));
-        volume.read_block(layout.data_start + 1, &mut out).expect("read");
+        volume
+            .read_block(layout.data_start + 1, &mut out)
+            .expect("read");
         assert_eq!(out, pattern_block(2));
     }
 
@@ -640,7 +708,9 @@ mod tests {
         {
             let (mut volume, _) = AwefsVolume::mount(FaultyDisk::new(&mut disk)).expect("mount");
             target = volume.alloc_block().expect("alloc");
-            volume.write_block(target, &pattern_block(7)).expect("write");
+            volume
+                .write_block(target, &pattern_block(7))
+                .expect("write");
         }
         // Crash the next write after the journal record is durable but
         // before the data block and journal clear reach the media.
@@ -650,10 +720,13 @@ mod tests {
         let result = volume.write_block(target, &pattern_block(9));
         assert_eq!(result, Err(AwefsError::Io(StorageError::Io)));
         let media = volume.into_device().reboot();
-        let (mut volume, report) = AwefsVolume::mount(FaultyDisk::new(media)).expect("remount");
+        let (mut volume, report) =
+            AwefsVolume::mount(FaultyDisk::new(media)).expect("remount");
         assert_eq!(report.replayed, 1);
         let mut out = [0u8; BLOCK_SIZE];
-        volume.read_block(target, &mut out).expect("read after replay");
+        volume
+            .read_block(target, &mut out)
+            .expect("read after replay");
         assert_eq!(out, pattern_block(9));
     }
 
@@ -668,7 +741,9 @@ mod tests {
         {
             let (mut volume, _) = AwefsVolume::mount(FaultyDisk::new(&mut disk)).expect("mount");
             target = volume.alloc_block().expect("alloc");
-            volume.write_block(target, &pattern_block(3)).expect("write");
+            volume
+                .write_block(target, &pattern_block(3))
+                .expect("write");
         }
         // Crash before the journal record itself is durable: the old data
         // must remain intact and the remount must replay nothing.
@@ -680,7 +755,8 @@ mod tests {
             Err(AwefsError::Io(StorageError::Io))
         );
         let media = volume.into_device().reboot();
-        let (mut volume, report) = AwefsVolume::mount(FaultyDisk::new(media)).expect("remount");
+        let (mut volume, report) =
+            AwefsVolume::mount(FaultyDisk::new(media)).expect("remount");
         assert_eq!(report.replayed, 0);
         let mut out = [0u8; BLOCK_SIZE];
         volume.read_block(target, &mut out).expect("read");
@@ -809,7 +885,9 @@ mod tests {
         );
         // After allocating, the same operations succeed.
         let allocated = volume.alloc_block().expect("alloc");
-        volume.write_block(allocated, &pattern_block(1)).expect("write");
+        volume
+            .write_block(allocated, &pattern_block(1))
+            .expect("write");
         volume.read_block(allocated, &mut out).expect("read");
         assert_eq!(out, pattern_block(1));
     }
@@ -925,7 +1003,9 @@ mod tests {
         {
             let (mut volume, _) = AwefsVolume::mount(FaultyDisk::new(&mut disk)).expect("mount");
             target = volume.alloc_block().expect("alloc");
-            volume.write_block(target, &pattern_block(5)).expect("write");
+            volume
+                .write_block(target, &pattern_block(5))
+                .expect("write");
         }
         // Leave a committed-but-uncleared journal record on the media.
         let mut device = FaultyDisk::new(&mut disk);
@@ -941,11 +1021,106 @@ mod tests {
         // written with seq 1 in the second volume, so slot 1 is used.
         let pending = (layout.journal_start + 2) as usize * BLOCK_SIZE;
         media[pending] ^= 0xff;
-        let (mut volume, report) = AwefsVolume::mount(FaultyDisk::new(media)).expect("remount");
+        let (mut volume, report) =
+            AwefsVolume::mount(FaultyDisk::new(media)).expect("remount");
         assert_eq!(report.replayed, 0);
         assert_eq!(report.cleared_invalid, 1);
         let mut out = [0u8; BLOCK_SIZE];
         volume.read_block(target, &mut out).expect("read");
         assert_eq!(out, pattern_block(5));
     }
+    #[test]
+    fn failed_allocation_flush_rolls_back_memory_and_requires_remount() {
+        let mut disk = ram_disk();
+        {
+            let mut device = FaultyDisk::new(&mut disk);
+            AwefsVolume::format(&mut device).expect("format");
+        }
+        let (mut volume, _) = AwefsVolume::mount(FaultyDisk::new(&mut disk)).expect("mount");
+        volume.device.arm_crash(0);
+        assert_eq!(
+            volume.alloc_block(),
+            Err(AwefsError::Io(StorageError::Io))
+        );
+        assert_eq!(volume.used_blocks(), 0);
+        assert_eq!(volume.alloc_block(), Err(AwefsError::VolumePoisoned));
+
+        let media = volume.into_device().reboot();
+        let (volume, _) = AwefsVolume::mount(FaultyDisk::new(media)).expect("remount");
+        assert_eq!(volume.used_blocks(), 0);
+    }
+
+    #[test]
+    fn failed_free_flush_keeps_block_allocated_and_requires_remount() {
+        let mut disk = ram_disk();
+        {
+            let mut device = FaultyDisk::new(&mut disk);
+            AwefsVolume::format(&mut device).expect("format");
+        }
+        let (mut volume, _) = AwefsVolume::mount(FaultyDisk::new(&mut disk)).expect("mount");
+        let target = volume.alloc_block().expect("alloc");
+        let original = pattern_block(17);
+        volume.write_block(target, &original).expect("write original");
+        volume.device.arm_crash(0);
+        assert_eq!(
+            volume.free_block(target),
+            Err(AwefsError::Io(StorageError::Io))
+        );
+        assert_eq!(volume.used_blocks(), 1);
+        let mut out = [0u8; BLOCK_SIZE];
+        assert_eq!(
+            volume.read_block(target, &mut out),
+            Err(AwefsError::VolumePoisoned)
+        );
+
+        let media = volume.into_device().reboot();
+        let (mut volume, _) = AwefsVolume::mount(FaultyDisk::new(media)).expect("remount");
+        assert_eq!(volume.used_blocks(), 1);
+        volume.read_block(target, &mut out).expect("read after remount");
+        assert_eq!(out, original);
+    }
+
+    #[test]
+    fn journal_recovery_refuses_unallocated_targets() {
+        let mut disk = ram_disk();
+        let layout = {
+            let mut device = FaultyDisk::new(&mut disk);
+            AwefsVolume::format(&mut device).expect("format")
+        };
+        let target;
+        {
+            let (mut volume, _) = AwefsVolume::mount(FaultyDisk::new(&mut disk)).expect("mount");
+            target = volume.alloc_block().expect("alloc");
+            volume
+                .write_block(target, &pattern_block(23))
+                .expect("write original");
+            volume.free_block(target).expect("free");
+        }
+
+        let payload = pattern_block(99);
+        {
+            let mut device = FaultyDisk::new(&mut disk);
+            let header_block = layout.journal_start + 2;
+            let payload_block = header_block + 1;
+            let mut header_buf = [0u8; BLOCK_SIZE];
+            JournalHeader {
+                seq: 1,
+                target,
+                payload_crc: crc32(&payload),
+            }
+            .encode_into(&mut header_buf);
+            device.write_block(payload_block, &payload).expect("write payload");
+            device.write_block(header_block, &header_buf).expect("write header");
+            device.flush().expect("flush journal");
+        }
+
+        let (mut volume, report) = AwefsVolume::mount(FaultyDisk::new(&mut disk)).expect("remount");
+        assert_eq!(report.replayed, 0);
+        assert_eq!(report.cleared_invalid, 1);
+        assert_eq!(volume.alloc_block().expect("reallocate"), target);
+        let mut out = [0u8; BLOCK_SIZE];
+        volume.read_block(target, &mut out).expect("read original");
+        assert_eq!(out, pattern_block(23));
+    }
+
 }
