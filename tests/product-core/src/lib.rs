@@ -1180,10 +1180,6 @@ mod storaged_exclusive_device {
             u64::from_le_bytes(value)
         }
 
-        fn set_word(&mut self, sector: u64, value: u64) {
-            let base = (sector as usize) * SECTOR_SIZE;
-            self.data[base..base + 8].copy_from_slice(&value.to_le_bytes());
-        }
     }
 
     impl SectorIo for FakeDevice {
@@ -1222,19 +1218,22 @@ mod storaged_exclusive_device {
     }
 
     fn full_capabilities() -> DeviceCapabilities {
-        DeviceCapabilities::READ
-            .union(DeviceCapabilities::WRITE)
-            .union(DeviceCapabilities::FLUSH)
+        DeviceCapabilities::READ.union(DeviceCapabilities::WRITE).union(DeviceCapabilities::FLUSH)
     }
 
     #[test]
     fn exclusive_partition_device_enforces_owner_capability_and_bounds() {
-        let mut device = FakeDevice::new();
+        let device = FakeDevice::new();
         // Simulated validated GPT partition: LBAs 8..=39 on a 64-sector disk.
         let bounds = PartitionBounds::from_gpt_partition(8, 39, 64).expect("valid partition");
         assert_eq!(bounds.start_lba(), 8);
         assert_eq!(bounds.sector_count(), 32);
-        let mut handle = ExclusivePartitionDevice::new(device, bounds, full_capabilities(), OWNER);
+        let mut handle = ExclusivePartitionDevice::new(
+            device,
+            bounds,
+            full_capabilities(),
+            OWNER,
+        );
 
         // Write relative sector 0 and read it back through the handle.
         let mut data = [0u8; SECTOR_SIZE];
@@ -1246,14 +1245,8 @@ mod storaged_exclusive_device {
 
         // Relative sector 31 is the last partition sector; relative 32
         // lies outside the grant even though the disk continues.
-        assert_eq!(
-            handle.read(OWNER, 32, &mut out),
-            Err(DeviceError::OutOfBounds)
-        );
-        assert_eq!(
-            handle.write(OWNER, 32, &data),
-            Err(DeviceError::OutOfBounds)
-        );
+        assert_eq!(handle.read(OWNER, 32, &mut out), Err(DeviceError::OutOfBounds));
+        assert_eq!(handle.write(OWNER, 32, &data), Err(DeviceError::OutOfBounds));
 
         // A different owner is denied before any I/O happens.
         let other = OwnerToken::new(OWNER.id() + 1);
@@ -1264,6 +1257,7 @@ mod storaged_exclusive_device {
         // were touched: absolute 8 carries the pattern, 7 and 40 do not.
         let device = handle.into_device();
         assert_eq!(device.last_write_sector, Some(8));
+        assert_eq!(device.last_read_sector, Some(8));
         assert_eq!(device.word(8), 0xA9E1);
         assert_eq!(device.word(7), 0);
         assert_eq!(device.word(40), 0);
@@ -1281,10 +1275,7 @@ mod storaged_exclusive_device {
         let mut out = [0u8; SECTOR_SIZE];
         handle.read(OWNER, 0, &mut out).expect("read allowed");
         handle.flush(OWNER).expect("flush allowed");
-        assert_eq!(
-            handle.write(OWNER, 0, &out),
-            Err(DeviceError::NotPermitted)
-        );
+        assert_eq!(handle.write(OWNER, 0, &out), Err(DeviceError::NotPermitted));
     }
 
     #[test]
@@ -1306,8 +1297,6 @@ mod storaged_exclusive_device {
             .expect("mount registration");
         assert!(mount_id > 0);
         // A foreign owner cannot mount the volume.
-        assert!(daemon
-            .mount_volume(OWNER.id() + 1, volume_id, 0xFEED)
-            .is_err());
+        assert!(daemon.mount_volume(OWNER.id() + 1, volume_id, 0xFEED).is_err());
     }
 }
