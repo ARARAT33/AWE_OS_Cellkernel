@@ -1,18 +1,19 @@
 # AWEOS Engineering Roadmap
 
-## Latest evidence update — 2026-12-20 (Run 67)
+## Latest evidence update — 2026-12-21 (Run 69)
 
-Run 66's source head `54b68d3beab90ea8acb1b309b0a20b750396d719` added an on-disk AWEFS block-volume prototype, but exact-head CI is not green. CI Pipeline test compilation fails on six `unwrap_err()` assertions whose success type does not implement `Debug`; Quality Gate, VirtIO Runtime and Cloud Security fail rustfmt; the Bootable Image Pipeline's exception-injection job fails Clippy on two `chunks_exact` calls. The separate image job did pass BIOS/GRUB ISO, extended QEMU, OVMF entry and CI-only signed UEFI smoke. Multi-Architecture Images and AOSIN installer build/package workflows passed, but neither proves alternate-architecture runtime or disk installation. See [Run 67 report](AI-DEVELOPMENT-LOG-2026-12-20-run67.md).
+Final source head `47c2a1d3b12cf4f204d589aa1aec1bd5485f31ad` has six of seven workflow families passed: Quality Gate 1,177/0 across 59 targets; CI Pipeline 1,166/0 across 57; Cloud Security 1,200/0 across 66; VirtIO Runtime 1,166/0 across 30; Multi-Architecture image build passed; and all four AOSIN Linux/Windows GUI/CLI build jobs passed. Bootable Image Pipeline run 50834105686 was pending and is not counted as passed. See [Run 69 engineering report](AI-DEVELOPMENT-LOG-2026-12-21-run69.md).
 
-Run 67's source audit found a further bounds defect: one 4096-byte bitmap block contains 512 64-bit words, while the in-memory bitmap is fixed at 64 words. `load_bitmap()` and `sync_bitmap()` currently index beyond that array for zero-padded words. Fix this before treating the AWEFS code as operational.
+Run 69 made AWEFS fail closed after uncertain durable I/O: allocation/free restore the in-memory bitmap on flush error and poison the volume; journal write I/O failures poison it; recovery refuses journal records whose target block is not allocated. Three new regression tests passed in the exact-head Quality Gate. This is host-level block-volume validation, not mounted filesystem persistence on QEMU.
 
 Next storage sequence:
-1. Make bitmap load bounds-safe: reject nonzero words beyond the supported 4096 data-block capacity and skip zero padding.
-2. Make bitmap writes zero-fill disk words not represented in memory.
-3. Replace the six test-only `unwrap_err()` calls, apply rustfmt and resolve both Clippy findings.
-4. Add regression tests for padding, allocation, free, remount and invalid high bits; pass exact-head workspace tests and Clippy.
-5. Integrate a single-owner persistent block handle with storaged and the validated GPT partition path.
-6. Prove QEMU format → allocate/write → flush → reboot → remount → read. Do not call this a complete filesystem until file/directory/inode semantics and file-manager integration exist.
+1. Complete the pending Bootable Image Pipeline on the final main head.
+2. Replace the boot-time single-shot VirtIO/GPT scan handoff with an exclusive storaged-owned block-device handle; derive and enforce GPT partition-relative bounds.
+3. Mount AWEFS through that service and test format → write → flush → VM reboot → remount → exact readback in QEMU.
+4. Add device-backed crash/fault tests for bitmap and journal update boundaries; retain the host fault-injection tests as a separate layer.
+5. Add persistent inode/directory/file semantics and connect VFS, shell and file manager to actual storage; remove the file manager's fixed demo entries only when real directory operations are available.
+
+Do not interpret VirtIO QEMU boot as filesystem persistence, Multi-Architecture image build as ARM64/RISC-V runtime support, or installer artifact build as a tested end-user disk installation. Full OS work still includes process-backed service supervision, NIC-backed networking, native AYUI desktop/input, signed package lifecycle, disk installer, updates and recovery.
 
 ## Previous evidence update — Run 60 (2026-12-17)
 

@@ -2,23 +2,32 @@
 
 **Project track:** AWE development project #2  
 **Status:** Active development / preserved for continued work  
-**Date:** 2026-12-20  
+**Date:** 2026-12-21  
 **Primary branch:** `main`  
 **Preserved snapshot:** `archive/pre-restructure-2026-08-27`
 
-## Latest main-head checkpoint — Run 67 (2026-12-20)
+## Latest main-head checkpoint — Run 69 (2026-12-21)
 
-Run 67 audited source head `54b68d3beab90ea8acb1b309b0a20b750396d719` (Run 66). The recursive tree contains 576 entries, the Rust workspace has 30 members, and 11 Actions workflows are present. Main is the default, unprotected branch. Existing PRs #107, #64 and #55 were left untouched; no other branch/ref was used.
+Final source/documentation head: `47c2a1d3b12cf4f204d589aa1aec1bd5485f31ad`. The repository tree contains 578 entries, the Cargo workspace has 30 members, and 11 workflow definitions are present. `main` is the default, unprotected branch and the connected identity has push permission.
 
-Exact-head CI is not green. AWEOS CI Pipeline run [50536835565](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/50536835565) fails while compiling six AWEFS unit-test assertions because `unwrap_err()` requires the successful `(AwefsVolume<FaultyDisk>, RecoveryReport)` value to implement `Debug`. Quality Gate [50536835693](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/50536835693), VirtIO Runtime [50536835609](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/50536835609) and Cloud Security Gate [50536835772](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/50536835772) fail at rustfmt. The Bootable Image Pipeline [50536835760](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/50536835760) has a successful image/boot job—including the extended QEMU and CI-only signed UEFI smoke—but its exception-injection job fails Clippy on two fixed-size bitmap `chunks_exact` calls. Multi-Architecture Images [50536835582](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/50536835582) and AOSIN installers [50536835678](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/50536835678) pass their artifact/build jobs; neither proves ARM64/RISC-V runtime support or an end-user disk installation. No workspace test count is available for Run 66.
+Run 69 fixed AWEFS's handling of uncertain durable I/O. Failed bitmap allocation/free flushes now roll back the in-memory bitmap word and poison the mounted volume; subsequent I/O is refused until remount. Journal write I/O errors also poison the volume. Journal replay now rejects records aimed at unallocated data blocks. Three regression tests cover these cases and all three passed in the final-head Quality Gate.
 
-The source audit found a further AWEFS bounds defect: the in-memory bitmap contains 64 words (4096 data blocks), while one 4096-byte on-disk bitmap block contains 512 words. Both `load_bitmap()` and `sync_bitmap()` iterate all 512 words and index the 64-word array, so mount/allocation can panic on padding words. The required fix is to validate nonzero padding and skip zero words beyond capacity on read, and zero-fill unrepresented words on write. This finding is from source inspection; it was not observed at runtime because Run 66 tests did not compile.
+Six of seven push-triggered workflow families completed successfully on this exact head:
 
-The Run 66 implementation also has outstanding formatting, Clippy and test-compilation failures. The execution environment has no Rust toolchain or QEMU, so this run made no kernel source edits and claims no local format/build/test/boot result. See [Run 67 engineering report](docs/AI-DEVELOPMENT-LOG-2026-12-20-run67.md).
+- [Quality Gate](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/50834105538): 1,177 passed / 0 failed across 59 targets; formatting, workspace checks/tests and Clippy passed.
+- [CI Pipeline](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/50834105592): 1,166 / 0 across 57 targets; workspace tests, formatting and boot-image artifact verification passed.
+- [Cloud Security Gate](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/50834105620): 1,200 / 0 across 66 targets; security tests, Clippy and release-blocker gate passed.
+- [VirtIO Runtime](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/50834106066): 1,166 / 0 across 30 targets; storage/driver contracts, kernel build and QEMU VirtIO boot passed.
+- [Multi-Architecture Images](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/50834105714) passed its image build/artifact job; it is not alternate-architecture runtime evidence.
+- [AOSIN Installers](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/50834105608) passed all four Linux/Windows GUI/CLI build jobs; this is not an end-user disk-installation test.
 
-Next priority: fix bitmap bounds and the six test assertions, then obtain exact-head format, workspace test, Clippy and QEMU evidence. Only after that should the block device be integrated with storaged and reboot-persistence tested. AWEFS is currently a block-volume prototype, not a complete user filesystem.
+The [Bootable Image Pipeline](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/50834105686) was pending when this checkpoint was written and is not counted as passed. The VirtIO QEMU job exercises the existing boot-time raw-device path, not a mounted AWEFS volume or filesystem reboot-persistence sequence.
 
-A broader source spot-check confirms that the user-space stack is also not a complete OS: storaged currently owns metadata/cache tables rather than device I/O or durable mounts; initd transitions service-table state without executing service processes; netd/cellnetd lack a live NIC/socket transport; the file manager renders fixed demo entries and marks AWEFS mounted without querying storage; and the generic syscall context remains fail-closed for known calls. AYUI has framebuffer/compositor primitives, but a hardware-backed desktop event loop is not established. See the full source-level findings in [Run 67](docs/AI-DEVELOPMENT-LOG-2026-12-20-run67.md).
+Storage and end-user integration remain incomplete. `storaged` still owns metadata/cache records rather than the runtime block device; the boot-time VirtIO handle is consumed by the read-only GPT scan; AWEFS is still a whole-block volume without inode/directory/file semantics or a mounted VFS; the file manager still renders fixed demo entries. The service manager has lifecycle state but not general process execution, network services lack a complete NIC-backed transport, and AYUI is not yet a full hardware-backed interactive desktop.
+
+The execution container has no `cargo`, `rustc`, `rustfmt` or QEMU, so local build/test/boot results are not claimed. GitHub Actions supplied the exact-head validation above. No physical hardware was tested. Production UEFI trust remains unconfigured; CI-only signed handoff evidence is not production Secure Boot.
+
+Next priority: pass the pending Bootable Image Pipeline, establish an exclusive storaged-owned device handle with GPT partition bounds, mount AWEFS through it, and prove QEMU format/write/flush/reboot/remount/read persistence. See [Run 69 engineering report](docs/AI-DEVELOPMENT-LOG-2026-12-21-run69.md).
 
 ## Historical verified checkpoint — Run 60 (2026-12-17)
 

@@ -1,3 +1,18 @@
+## 2026-12-21 — Run 69: AWEFS failed-I/O isolation and exact-head CI validation
+
+- Resumed from `main` at `d0e06994cc4fa1dcd899d197854b5e286fb37296`; audited the 578-entry tree, 30-member workspace, 11 workflow definitions, previous Run 68 report, exact-head CI failures, AWEFS/GPT/sector-device sources and the current storaged/boot/user-space integration boundaries.
+- The previous head's four CI failures were all blocked by rustfmt differences in `kernel/src/storage/awefs.rs`; its separate image, Multi-Architecture and AOSIN installer workflows had passed. Applied the formatting fixes and added a fail-closed mutation policy for uncertain durable I/O.
+- AWEFS now rolls back its in-memory bitmap word on a failed allocation/free flush, marks the mounted volume poisoned, and rejects further I/O until remount. Journal write I/O errors also poison the volume. Journal replay now refuses records targeting unallocated blocks.
+- Added three regression tests for failed allocation flush, failed free flush and journal replay to an unallocated target. All three were observed passing in the final-head Quality Gate logs.
+- Final source/documentation head: `47c2a1d3b12cf4f204d589aa1aec1bd5485f31ad`. Six of seven workflow families passed: Quality Gate 1,177/0 across 59 targets; CI Pipeline 1,166/0 across 57; Cloud Security 1,200/0 across 66; VirtIO Runtime 1,166/0 across 30; Multi-Architecture Images passed; AOSIN Installers passed all four Linux/Windows GUI/CLI jobs. Bootable Image Pipeline run 50834105686 was still pending and is not counted as passed.
+- VirtIO Runtime QEMU boot and raw-device contract tests passed, but this is not an AWEFS mount or filesystem reboot-persistence test. No physical-hardware or production Secure Boot claim is made.
+- The local container has no cargo/rustc/rustfmt/QEMU; exact-head CI supplied the validation evidence. Updated status, readiness, roadmap and this master log; see the [Run 69 report](docs/AI-DEVELOPMENT-LOG-2026-12-21-run69.md).
+- Main-only policy was preserved: two fast-forward commits on main; no other branch/ref, PR, force-push or history rewrite.
+
+Next objective: pass the pending Bootable Image Pipeline, then implement an exclusive storaged-owned block-device handle and GPT-bounded AWEFS mount, followed by a QEMU format/write/reboot/remount/read test. The project is still not a complete installable end-user OS.
+
+---
+
 ## 2026-12-20 — Run 67: Run 66 CI triage and AWEFS bitmap bounds audit
 
 - Resumed from exact `main` source head `54b68d3beab90ea8acb1b309b0a20b750396d719` (Run 66); inspected the recursive 576-entry tree, 30-member Rust workspace, 11 workflow definitions, latest commits, branches, open PRs, previous Run 66 report and exact-head Actions job logs.
