@@ -385,11 +385,7 @@ impl<D: BlockDevice> AwefsVolume<D> {
         result
     }
 
-    fn write_block_inner(
-        &mut self,
-        block: u64,
-        data: &[u8; BLOCK_SIZE],
-    ) -> Result<(), AwefsError> {
+    fn write_block_inner(&mut self, block: u64, data: &[u8; BLOCK_SIZE]) -> Result<(), AwefsError> {
         let seq = self.next_seq;
         self.next_seq = self.next_seq.wrapping_add(1).max(1);
         let slot = seq % JOURNAL_SLOTS;
@@ -720,8 +716,7 @@ mod tests {
         let result = volume.write_block(target, &pattern_block(9));
         assert_eq!(result, Err(AwefsError::Io(StorageError::Io)));
         let media = volume.into_device().reboot();
-        let (mut volume, report) =
-            AwefsVolume::mount(FaultyDisk::new(media)).expect("remount");
+        let (mut volume, report) = AwefsVolume::mount(FaultyDisk::new(media)).expect("remount");
         assert_eq!(report.replayed, 1);
         let mut out = [0u8; BLOCK_SIZE];
         volume
@@ -755,8 +750,7 @@ mod tests {
             Err(AwefsError::Io(StorageError::Io))
         );
         let media = volume.into_device().reboot();
-        let (mut volume, report) =
-            AwefsVolume::mount(FaultyDisk::new(media)).expect("remount");
+        let (mut volume, report) = AwefsVolume::mount(FaultyDisk::new(media)).expect("remount");
         assert_eq!(report.replayed, 0);
         let mut out = [0u8; BLOCK_SIZE];
         volume.read_block(target, &mut out).expect("read");
@@ -1021,8 +1015,7 @@ mod tests {
         // written with seq 1 in the second volume, so slot 1 is used.
         let pending = (layout.journal_start + 2) as usize * BLOCK_SIZE;
         media[pending] ^= 0xff;
-        let (mut volume, report) =
-            AwefsVolume::mount(FaultyDisk::new(media)).expect("remount");
+        let (mut volume, report) = AwefsVolume::mount(FaultyDisk::new(media)).expect("remount");
         assert_eq!(report.replayed, 0);
         assert_eq!(report.cleared_invalid, 1);
         let mut out = [0u8; BLOCK_SIZE];
@@ -1038,10 +1031,7 @@ mod tests {
         }
         let (mut volume, _) = AwefsVolume::mount(FaultyDisk::new(&mut disk)).expect("mount");
         volume.device.arm_crash(0);
-        assert_eq!(
-            volume.alloc_block(),
-            Err(AwefsError::Io(StorageError::Io))
-        );
+        assert_eq!(volume.alloc_block(), Err(AwefsError::Io(StorageError::Io)));
         assert_eq!(volume.used_blocks(), 0);
         assert_eq!(volume.alloc_block(), Err(AwefsError::VolumePoisoned));
 
@@ -1060,7 +1050,9 @@ mod tests {
         let (mut volume, _) = AwefsVolume::mount(FaultyDisk::new(&mut disk)).expect("mount");
         let target = volume.alloc_block().expect("alloc");
         let original = pattern_block(17);
-        volume.write_block(target, &original).expect("write original");
+        volume
+            .write_block(target, &original)
+            .expect("write original");
         volume.device.arm_crash(0);
         assert_eq!(
             volume.free_block(target),
@@ -1076,7 +1068,9 @@ mod tests {
         let media = volume.into_device().reboot();
         let (mut volume, _) = AwefsVolume::mount(FaultyDisk::new(media)).expect("remount");
         assert_eq!(volume.used_blocks(), 1);
-        volume.read_block(target, &mut out).expect("read after remount");
+        volume
+            .read_block(target, &mut out)
+            .expect("read after remount");
         assert_eq!(out, original);
     }
 
@@ -1109,8 +1103,12 @@ mod tests {
                 payload_crc: crc32(&payload),
             }
             .encode_into(&mut header_buf);
-            device.write_block(payload_block, &payload).expect("write payload");
-            device.write_block(header_block, &header_buf).expect("write header");
+            device
+                .write_block(payload_block, &payload)
+                .expect("write payload");
+            device
+                .write_block(header_block, &header_buf)
+                .expect("write header");
             device.flush().expect("flush journal");
         }
 
@@ -1122,5 +1120,4 @@ mod tests {
         volume.read_block(target, &mut out).expect("read original");
         assert_eq!(out, pattern_block(23));
     }
-
 }
