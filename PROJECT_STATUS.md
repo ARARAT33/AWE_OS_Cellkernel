@@ -10,7 +10,7 @@
 
 Final source-code head: `e30d435e92e57a4a24ec98af6bd37e58d49daffe`. The recursive tree contains 581 entries, 31 Cargo manifests (30 workspace members plus the root manifest), and 11 workflow definitions. The source changes were committed directly to `main` with expected-head updates.
 
-Six of seven push-triggered workflow families completed successfully on this exact source head:
+All seven push-triggered workflow families completed successfully on this exact source head:
 
 - [Quality Gate](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/51095115152): 1,195 passed / 0 failed across 59 targets; formatting, workspace check/tests and Clippy passed.
 - [CI Pipeline](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/51095115359): 1,181 passed / 0 failed across 57 targets; workspace compilation/tests, formatting and boot-image artifact verification passed.
@@ -19,7 +19,7 @@ Six of seven push-triggered workflow families completed successfully on this exa
 - [Multi-Architecture Images](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/51095115234) passed its image build/artifact job; this is not alternate-architecture runtime evidence.
 - [AOSIN Installers](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/51095115003) passed all four Linux/Windows GUI/CLI build jobs; this is not an end-user disk-installation test.
 
-The [Bootable Image Pipeline](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/51095115264) was still running when this checkpoint was recorded. Kernel/UEFI image generation, OVMF UEFI-entry smoke, ISO QEMU smoke and the exception-injection self-test had passed; the extended BIOS/ISO/UEFI/Ring 3/RAMFS/shell/VirtIO smoke step remained in progress and is not counted as a pass.
+The [Bootable Image Pipeline](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/51095115264) also passed. It verified direct kernel, BIOS stage-1, ISO, OVMF UEFI fail-closed, interactive serial-console and real VirtIO block read/write/flush/readback/restore paths. The test-only signed UEFI handoff passed through ExitBootServices and kernel transfer, and the tampered KERNEL.EWI image was rejected. Its ephemeral test key had `production_trust=0`; the normal UEFI path still correctly stops because no production trust root is configured.
 
 Run 71 restored the storage handoff's formatting/build/Clippy validation. It added the missing `DeviceError::ReadOnly` variant, fixed the product-core mutable handback test, qualified the `std::vec!` macro in the `no_std` test module and applied the stable `is_multiple_of` sector-length checks. Details: [Run 71 engineering report](docs/AI-DEVELOPMENT-LOG-2026-12-22-run71.md).
 

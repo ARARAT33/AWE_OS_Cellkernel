@@ -2,7 +2,7 @@
 
 ## Verified engineering checkpoint — 2026-12-22 (Run 71)
 
-Source-code head: `e30d435e92e57a4a24ec98af6bd37e58d49daffe`. The tree has 581 entries, 30 Rust workspace members and 11 workflow definitions. Six of seven exact-head workflow families passed; the Bootable Image Pipeline was still running after OVMF UEFI-entry and ISO QEMU smoke passed. See [Run 71](docs/AI-DEVELOPMENT-LOG-2026-12-22-run71.md).
+Source-code head: `e30d435e92e57a4a24ec98af6bd37e58d49daffe`. The tree has 581 entries, 30 Rust workspace members and 11 workflow definitions. All seven exact-head workflow families passed, including the extended BIOS/ISO/UEFI/Ring 3/RAMFS/shell/VirtIO QEMU smoke and test-signed UEFI handoff/tamper-rejection path. See [Run 71](docs/AI-DEVELOPMENT-LOG-2026-12-22-run71.md). The signed UEFI test used an ephemeral test key (`production_trust=0`); production trust-root provisioning remains a release prerequisite.
 
 Run 71 restored exact-head formatting, workspace compilation/tests and Clippy around the Run 70 storage handoff. This is validation progress, not a new filesystem or service-runtime completion claim. The old 2026-11-02 60–70% estimate below is historical and must not be used as current product-readiness evidence.
 

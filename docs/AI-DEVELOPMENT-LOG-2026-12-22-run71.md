@@ -43,9 +43,9 @@ All results below are for source head `e30d435e92e57a4a24ec98af6bd37e58d49daffe`
 | [VirtIO Runtime](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/51095115158) | **Passed** | 1,181 passed / 0 failed across 30 targets; storage/driver contracts, kernel build, VirtIO transport checks and QEMU boot completed. |
 | [Multi-Architecture Images](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/51095115234) | **Passed** | Image build/artifact job completed. This is not ARM64/RISC-V runtime evidence. |
 | [AOSIN Installers](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/51095115003) | **Passed** | All four Linux/Windows GUI/CLI installer build jobs completed. This is not a disk-installation test. |
-| [Bootable Image Pipeline](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/51095115264) | **In progress when recorded** | Kernel and UEFI images were built; OVMF UEFI-entry and ISO-in-QEMU smoke steps passed; exception-injection self-test passed. The extended BIOS/ISO/UEFI/Ring 3/RAMFS/shell/VirtIO smoke step had not completed, so this workflow is not counted as passed. |
+| [Bootable Image Pipeline](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/51095115264) | **Passed** | Kernel/UEFI image generation, OVMF entry, ISO QEMU boot, BIOS/ISO/UEFI/Ring 3/RAMFS/interactive shell/VirtIO block smoke, exception-injection self-test, test-signed UEFI handoff and tampered-image rejection all completed. |
 
-The exact-head evidence distinguishes compilation, unit/integration tests, QEMU boot and artifact generation. It does not prove a physical-hardware boot or an end-user disk installation. The local execution container has no `cargo`, `rustc`, `rustfmt` or QEMU; no local toolchain result is claimed.
+All seven workflow families completed successfully on the exact source head. The Bootable Image Pipeline additionally reported PASS for direct kernel, BIOS stage-1, ISO, OVMF UEFI fail-closed, interactive serial-console and real VirtIO block read/write/flush/readback/restore smoke paths. Its UEFI image-builder suite ran 11 tests and the KERNEL.EWI signing-helper suite ran 5 tests. A test-only ephemeral signing key then booted a verified KERNEL.EWI through ExitBootServices and kernel transfer; a one-byte-tampered image was rejected. The normal OVMF path still intentionally stops with `TRUST_ROOT_NOT_CONFIGURED`; the test path reports `production_trust=0`. This is not production Secure Boot provisioning. The exact-head evidence distinguishes compilation, unit/integration tests, QEMU boot and artifact generation; it does not prove physical-hardware compatibility or an end-user disk installation. The local execution container has no `cargo`, `rustc`, `rustfmt` or QEMU; no local toolchain result is claimed.
 
 ## 4. Verified remaining storage boundary
 
@@ -65,4 +65,4 @@ The kernel boot path currently scans GPT read-only and publishes a bounded handl
 3. Mount AWEFS through that service-owned handle and add a QEMU test that formats, writes, flushes, reboots, remounts and reads the same data.
 4. Only then connect VFS/file APIs and the file manager to actual persistent files.
 
-AWEOS remains an active development project, not a finished installable daily-driver OS.
+A non-fatal compiler visibility warning remains around `DmaPage` and `VirtioBlockRuntime::new` in `kernel/src/drivers/virtio_blk_real.rs`; it did not fail the exact-head quality or boot gates. AWEOS remains an active development project, not a finished installable daily-driver OS.
