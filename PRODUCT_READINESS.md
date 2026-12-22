@@ -3,7 +3,19 @@
 **Project status:** Active development / long-term project #2  
 **Readiness policy:** evidence-based; no percentage is treated as release certification.
 
-## Latest exact-main CI checkpoint — 2026-12-21 (Run 69)
+## Latest exact-main CI checkpoint — 2026-12-22 (Run 71)
+
+Final source-code head: `e30d435e92e57a4a24ec98af6bd37e58d49daffe`. Six of seven workflow families completed successfully: Quality Gate 1,195/0 across 59 targets; CI Pipeline 1,181/0 across 57; Cloud Security 1,218/0 across 66; VirtIO Runtime 1,181/0 across 30; Multi-Architecture image build passed; and AOSIN Installers passed all four Linux/Windows GUI/CLI jobs. The [Bootable Image Pipeline](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/51095115264) was still running when recorded: OVMF UEFI entry and ISO QEMU smoke passed, but the extended BIOS/ISO/UEFI/Ring 3/RAMFS/shell/VirtIO smoke had not completed. It is not counted as passed. Exact runs and the storage CI repair are in [Run 71](docs/AI-DEVELOPMENT-LOG-2026-12-22-run71.md).
+
+Run 71 repaired the Run 70 storage-handoff validation blockers: Rust formatting, the missing read-only device error, a mutable device handback test, the `no_std` test macro path and Clippy's sector-length checks. The exact source head passed the workspace build/tests, formatting and Clippy gates.
+
+The VirtIO Runtime workflow proves the existing QEMU VirtIO device/driver path and sector contract. It does not prove a mounted AWEFS volume or filesystem reboot-persistence. The Bootable Image Pipeline's UEFI and ISO smoke checks passed, but its extended smoke remained in progress at the checkpoint. Multi-Architecture image success is not ARM64/RISC-V runtime proof; AOSIN installer artifacts are not proof of installing onto a real disk.
+
+The product remains an active development project, not a finished daily-driver OS. `take_service_storage()` is not yet consumed by a running storaged process; `StorageDaemon` remains metadata/cache-oriented; AWEFS has no mounted VFS/inode/directory/file path through the real device; the file manager still uses fixed demo entries; initd does not generally execute service processes; networking lacks complete NIC-backed transport. No physical hardware was tested.
+
+The local execution container has no Rust toolchain or QEMU; all stated validation is from exact-head GitHub Actions.
+
+## Previous implementation update — 2026-12-19 (Run 66)
 
 Final source-code head: `47c2a1d3b12cf4f204d589aa1aec1bd5485f31ad`; current documentation-only main head: `959d5801f131a3015344cc047a8de2a3bcfe1da9`. Six of seven workflow families passed: Quality Gate 1,177/0 across 59 targets; CI Pipeline 1,166/0 across 57; Cloud Security 1,200/0 across 66; VirtIO Runtime 1,166/0 across 30; Multi-Architecture Images passed its image artifact job; and AOSIN Installers passed all four Linux/Windows GUI/CLI jobs. The Bootable Image Pipeline for the source-code head was cancelled before any job ran; a docs-only follow-up main-head run is pending and is not counted as passed. Exact run links and details are in [Run 69](docs/AI-DEVELOPMENT-LOG-2026-12-21-run69.md).
 

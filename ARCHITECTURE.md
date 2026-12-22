@@ -83,6 +83,14 @@ Native Applications
 - SDK/App Builder
 - optional compatibility layers
 
+## Storage device ownership checkpoint — 2026-12-22
+
+The current x86_64 boot path performs a read-only GPT scan over the VirtIO block device, derives bounds from the first validated GPT partition (or the whole disk only when no partition exists), and publishes a single-shot `ExclusivePartitionDevice` handoff. The handle checks its owner token, operation capability and relative LBA bounds before delegating sector I/O. The owner token is currently an in-service consistency value, not authenticated caller identity.
+
+This is an implemented handoff contract, not a running userspace storage service. `take_service_storage()` has no long-lived storaged consumer yet; `StorageDaemon` remains metadata/cache-oriented; AWEFS is not mounted through the handle. The next boundary must also make `ExclusivePartitionDevice::new` verify that the supplied partition end LBA fits the actual backend capacity, then transfer ownership into a bounded storaged service before filesystem mounting.
+
+The exact-main Run 71 validation evidence is recorded in [the engineering report](docs/AI-DEVELOPMENT-LOG-2026-12-22-run71.md). QEMU VirtIO and boot smoke evidence does not prove physical-hardware compatibility or durable filesystem reboot persistence.
+
 ## Completion model
 
 A subsystem has three distinct states:

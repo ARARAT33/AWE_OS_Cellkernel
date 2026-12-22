@@ -1,6 +1,19 @@
 # AWEOS CellKernel - Implementation Roadmap to 100%
 
-## Current State Analysis (2026-11-02)
+## Verified engineering checkpoint — 2026-12-22 (Run 71)
+
+Source-code head: `e30d435e92e57a4a24ec98af6bd37e58d49daffe`. The tree has 581 entries, 30 Rust workspace members and 11 workflow definitions. Six of seven exact-head workflow families passed; the Bootable Image Pipeline was still running after OVMF UEFI-entry and ISO QEMU smoke passed. See [Run 71](docs/AI-DEVELOPMENT-LOG-2026-12-22-run71.md).
+
+Run 71 restored exact-head formatting, workspace compilation/tests and Clippy around the Run 70 storage handoff. This is validation progress, not a new filesystem or service-runtime completion claim. The old 2026-11-02 60–70% estimate below is historical and must not be used as current product-readiness evidence.
+
+Next implementation sequence:
+1. Validate `ExclusivePartitionDevice` bounds against the actual backend capacity in its constructor.
+2. Consume the boot-published handle in a bounded storaged service owner and register the GPT volume.
+3. Mount AWEFS through that handle and prove QEMU format/write/flush/reboot/remount/read persistence.
+4. Connect VFS and file-manager operations to actual persistent files.
+5. Continue through network-backed services, interactive AYUI, package install/update/rollback, disk installer and recovery.
+
+## Historical state analysis (2026-11-02; superseded by Run 71)
 
 ### ✅ Already Implemented (Estimated: ~60-70%)
 

@@ -1,3 +1,16 @@
+## 2026-12-22 — Run 71: exact-main storage handoff CI repair
+
+- Resumed from `main` at `5b4b296744f811c46b7a6e57c8695b6e56c85cdf`; audited the 581-entry tree, 30-member Rust workspace, 11 workflow definitions, Run 70 report, storage handoff sources and exact-head workflow logs.
+- Corrected rustfmt drift across the GPT/storage sources, added the missing `DeviceError::ReadOnly` mapping target, fixed the product-core mutable device handback, qualified `std::vec!` in the `no_std` test module, and replaced manual sector-length modulo checks with `is_multiple_of`.
+- Final source head: `e30d435e92e57a4a24ec98af6bd37e58d49daffe`. Exact-head Quality Gate: 1,195/0 across 59 targets; CI Pipeline: 1,181/0 across 57; Cloud Security: 1,218/0 across 66; VirtIO Runtime: 1,181/0 across 30. Multi-Architecture image build and all four AOSIN installer build jobs passed.
+- The Bootable Image Pipeline was still running at report time. Kernel/UEFI image generation, OVMF UEFI entry, ISO QEMU smoke and exception-injection self-test passed; the extended BIOS/ISO/UEFI/Ring 3/RAMFS/shell/VirtIO smoke had not yet completed. It is not counted as a pass.
+- No physical-hardware or end-user disk-installation claim is made. The local container lacks cargo/rustc/rustfmt/QEMU; validation is from GitHub Actions.
+- Updated the architecture checkpoint, roadmap, project status, product-readiness record and this master log; see [Run 71 report](docs/AI-DEVELOPMENT-LOG-2026-12-22-run71.md).
+
+Next: validate partition bounds against the actual backend capacity in `ExclusivePartitionDevice::new`, then consume the boot-published handle in a bounded storaged service, mount AWEFS and prove QEMU write/flush/reboot/remount/read persistence.
+
+---
+
 ## 2026-12-21 — Run 69: AWEFS failed-I/O isolation and exact-head CI validation
 
 - Resumed from `main` at `d0e06994cc4fa1dcd899d197854b5e286fb37296`; audited the 578-entry tree, 30-member workspace, 11 workflow definitions, previous Run 68 report, exact-head CI failures, AWEFS/GPT/sector-device sources and the current storaged/boot/user-space integration boundaries.

@@ -2,11 +2,32 @@
 
 **Project track:** AWE development project #2  
 **Status:** Active development / preserved for continued work  
-**Date:** 2026-12-21  
+**Date:** 2026-12-22  
 **Primary branch:** `main`  
 **Preserved snapshot:** `archive/pre-restructure-2026-08-27`
 
-## Latest main-head checkpoint — Run 69 (2026-12-21)
+## Latest main-head checkpoint — Run 71 (2026-12-22)
+
+Final source-code head: `e30d435e92e57a4a24ec98af6bd37e58d49daffe`. The recursive tree contains 581 entries, 31 Cargo manifests (30 workspace members plus the root manifest), and 11 workflow definitions. The source changes were committed directly to `main` with expected-head updates.
+
+Six of seven push-triggered workflow families completed successfully on this exact source head:
+
+- [Quality Gate](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/51095115152): 1,195 passed / 0 failed across 59 targets; formatting, workspace check/tests and Clippy passed.
+- [CI Pipeline](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/51095115359): 1,181 passed / 0 failed across 57 targets; workspace compilation/tests, formatting and boot-image artifact verification passed.
+- [Cloud Security Gate](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/51095115273): 1,218 passed / 0 failed across 66 targets; security, package/recovery, persistent-storage/network evidence, Clippy, dependency audit and release gate passed.
+- [VirtIO Runtime](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/51095115158): 1,181 passed / 0 failed across 30 targets; storage/driver contracts, kernel build, VirtIO transport and QEMU boot passed.
+- [Multi-Architecture Images](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/51095115234) passed its image build/artifact job; this is not alternate-architecture runtime evidence.
+- [AOSIN Installers](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/51095115003) passed all four Linux/Windows GUI/CLI build jobs; this is not an end-user disk-installation test.
+
+The [Bootable Image Pipeline](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/51095115264) was still running when this checkpoint was recorded. Kernel/UEFI image generation, OVMF UEFI-entry smoke, ISO QEMU smoke and the exception-injection self-test had passed; the extended BIOS/ISO/UEFI/Ring 3/RAMFS/shell/VirtIO smoke step remained in progress and is not counted as a pass.
+
+Run 71 restored the storage handoff's formatting/build/Clippy validation. It added the missing `DeviceError::ReadOnly` variant, fixed the product-core mutable handback test, qualified the `std::vec!` macro in the `no_std` test module and applied the stable `is_multiple_of` sector-length checks. Details: [Run 71 engineering report](docs/AI-DEVELOPMENT-LOG-2026-12-22-run71.md).
+
+The storage handle remains a boot-published single-shot object, not a running userspace storage service. `take_service_storage()` is not yet consumed; `StorageDaemon` is still metadata/cache-oriented; AWEFS is not mounted through the handle and reboot-persistence has not been demonstrated. No physical hardware was tested. The local container has no Rust toolchain or QEMU; all validation stated here comes from exact-head GitHub Actions.
+
+Next priority: validate the actual backend capacity inside `ExclusivePartitionDevice::new`, add a bounded storaged owner that consumes the handoff, then mount AWEFS and prove QEMU write/flush/reboot/remount/read persistence.
+
+## Historical main-head checkpoint — Run 69 (2026-12-21)
 
 Final source-code head: `47c2a1d3b12cf4f204d589aa1aec1bd5485f31ad`; current documentation-only main head: `959d5801f131a3015344cc047a8de2a3bcfe1da9`. The repository tree contains 578 entries, the Cargo workspace has 30 members, and 11 workflow definitions are present. `main` is the default, unprotected branch and the connected identity has push permission.
 
