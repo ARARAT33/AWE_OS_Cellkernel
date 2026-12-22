@@ -248,7 +248,7 @@ impl<S: SectorIo> ExclusivePartitionDevice<S> {
         out: &mut [u8],
     ) -> Result<(), DeviceError> {
         self.admit(requester, DeviceCapabilities::READ)?;
-        if out.is_empty() || out.len() % SECTOR_SIZE != 0 {
+        if out.is_empty() || !out.len().is_multiple_of(SECTOR_SIZE) {
             return Err(DeviceError::BufferTooSmall);
         }
         Self::check_buffer(out.len() / SECTOR_SIZE, out.len())?;
@@ -264,7 +264,7 @@ impl<S: SectorIo> ExclusivePartitionDevice<S> {
         data: &[u8],
     ) -> Result<(), DeviceError> {
         self.admit(requester, DeviceCapabilities::WRITE)?;
-        if data.is_empty() || data.len() % SECTOR_SIZE != 0 {
+        if data.is_empty() || !data.len().is_multiple_of(SECTOR_SIZE) {
             return Err(DeviceError::BufferTooSmall);
         }
         Self::check_buffer(data.len() / SECTOR_SIZE, data.len())?;
@@ -335,7 +335,7 @@ mod tests {
         }
 
         fn read_sectors(&mut self, sector: u64, out: &mut [u8]) -> Result<(), DeviceError> {
-            if out.len() % SECTOR_SIZE != 0
+            if !out.len().is_multiple_of(SECTOR_SIZE)
                 || (sector as usize) * SECTOR_SIZE + out.len() > self.data.len()
             {
                 return Err(DeviceError::OutOfBounds);
@@ -350,7 +350,7 @@ mod tests {
             if self.fail_writes {
                 return Err(DeviceError::Io);
             }
-            if data.len() % SECTOR_SIZE != 0
+            if !data.len().is_multiple_of(SECTOR_SIZE)
                 || (sector as usize) * SECTOR_SIZE + data.len() > self.data.len()
             {
                 return Err(DeviceError::OutOfBounds);
