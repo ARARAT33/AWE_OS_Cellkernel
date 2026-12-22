@@ -773,6 +773,7 @@ mod hw {
             StorageError::InvalidBlock => DeviceError::OutOfBounds,
             StorageError::BufferTooSmall => DeviceError::BufferTooSmall,
             StorageError::ReadOnly => DeviceError::ReadOnly,
+            StorageError::Permission => DeviceError::NotPermitted,
             StorageError::Io => DeviceError::Io,
             StorageError::Unsupported => DeviceError::Unsupported,
             StorageError::InvalidMetadata => DeviceError::Io,
@@ -875,6 +876,7 @@ mod hw {
                     StorageError::InvalidBlock => "invalid-block",
                     StorageError::BufferTooSmall => "buffer-too-small",
                     StorageError::ReadOnly => "read-only",
+                    StorageError::Permission => "permission",
                     StorageError::Io => "io",
                     StorageError::Unsupported => "unsupported",
                     StorageError::InvalidMetadata => "invalid-metadata",
@@ -888,23 +890,28 @@ mod hw {
     /// Derive validated partition bounds from the GPT scan summary and
     /// publish one exclusive, capability-checked storaged device handle.
     ///
-    /// Fail-closed: an invalid partition bounds derivation publishes
-    /// nothing (the device is dropped and stays unreachable through
-    /// this path). With no partitions at all the handle covers the
-    /// whole validated disk; with partitions, the first validated
-    /// partition is granted and nothing outside its LBAs is reachable.
+    /// Fail-closed: only the exact AWEOS data-partition type GUID
+    /// (`AWEOS_DATA_PARTITION_TYPE_GUID`) is ever granted. An invalid
+    /// bounds derivation publishes nothing, and a disk without an AWEOS
+    /// data partition — unpartitioned, ESP-only, or holding only unknown
+    /// types — publishes nothing either: the device is dropped and stays
+    /// unreachable through this path. There is deliberately no whole-disk
+    /// fallback: an empty partition table never implies permission to
+    /// use, let alone format, the raw disk.
     #[inline(never)]
     fn publish_service_storage(summary: &GptScanSummary, device: VirtioBlockRuntime) {
         let capacity = device.capacity_sectors();
-        let bounds = match summary.first_partition {
-            Some(partition) => PartitionBounds::from_gpt_partition(
-                partition.first_lba,
-                partition.last_lba,
-                capacity,
-            ),
-            None => PartitionBounds::new(0, capacity, capacity),
+        let Some(partition) = summary.aweos_partition else {
+            serial_write_str(
+                "AWEOS: [storage] service handle refused: no AWEOS data partition\r\n",
+            );
+            return;
         };
-        let bounds = match bounds {
+        let bounds = match PartitionBounds::from_gpt_partition(
+            partition.first_lba,
+            partition.last_lba,
+            capacity,
+        ) {
             Ok(bounds) => bounds,
             Err(_) => {
                 serial_write_str(

@@ -1307,4 +1307,271 @@ mod storaged_exclusive_device {
                 .is_err()
         );
     }
+
+    use awe_storaged::{
+        DeviceCapabilities, DeviceError, ExclusivePartitionDevice, OwnerToken, PartitionBounds,
+        SectorIo,
+    };
+    use aweos_kernel::storage::{
+        AWEOS_DATA_PARTITION_TYPE_GUID, AwefsVolume, ServiceBlockDevice, SectorBlockAdapter,
+        crc32, scan_gpt,
+    };
+
+    /// Sentinel-aware 512-byte-sector test backend implementing both the
+    /// kernel `SectorDevice` contract (for the GPT scan and the 4 KiB
+    /// block adapter) and the storaged `SectorIo` contract (for the
+    /// exclusive partition handle).
+    struct SentinelSectorDisk {
+        data: std::vec::Vec<u8>,
+    }
+
+    const SENTINEL_DISK_SECTORS: u64 = 4096;
+
+    impl SentinelSectorDisk {
+        fn new() -> Self {
+            Self {
+                data: std::vec![0u8; SENTINEL_DISK_SECTORS as usize * 512],
+            }
+        }
+
+        fn sector_word(&self, sector: u64) -> u64 {
+            let base = sector as usize * 512;
+            let mut raw = [0u8; 8];
+            raw.copy_from_slice(&self.data[base..base + 8]);
+            u64::from_le_bytes(raw)
+        }
+
+        fn set_sector_word(&mut self, sector: u64, value: u64) {
+            let base = sector as usize * 512;
+            self.data[base..base + 8].copy_from_slice(&value.to_le_bytes());
+        }
+
+        fn range_ok(&self, sector: u64, len_bytes: usize) -> bool {
+            len_bytes > 0
+                && len_bytes % 512 == 0
+                && sector as usize * 512 + len_bytes <= self.data.len()
+        }
+    }
+
+    impl aweos_kernel::storage::SectorDevice for SentinelSectorDisk {
+        fn capacity_sectors(&self) -> u64 {
+            SENTINEL_DISK_SECTORS
+        }
+
+        fn read_sectors(
+            &mut self,
+            sector: u64,
+            out: &mut [u8],
+        ) -> Result<(), aweos_kernel::storage::StorageError> {
+            if !self.range_ok(sector, out.len()) {
+                return Err(aweos_kernel::storage::StorageError::InvalidBlock);
+            }
+            let base = sector as usize * 512;
+            out.copy_from_slice(&self.data[base..base + out.len()]);
+            Ok(())
+        }
+
+        fn write_sectors(
+            &mut self,
+            sector: u64,
+            data: &[u8],
+        ) -> Result<(), aweos_kernel::storage::StorageError> {
+            if !self.range_ok(sector, data.len()) {
+                return Err(aweos_kernel::storage::StorageError::InvalidBlock);
+            }
+            let base = sector as usize * 512;
+            self.data[base..base + data.len()].copy_from_slice(data);
+            Ok(())
+        }
+
+        fn flush(&mut self) -> Result<(), aweos_kernel::storage::StorageError> {
+            Ok(())
+        }
+    }
+
+    impl SectorIo for SentinelSectorDisk {
+        fn capacity_sectors(&self) -> u64 {
+            SENTINEL_DISK_SECTORS
+        }
+
+        fn read_sectors(&mut self, sector: u64, out: &mut [u8]) -> Result<(), DeviceError> {
+            if !self.range_ok(sector, out.len()) {
+                return Err(DeviceError::OutOfBounds);
+            }
+            let base = sector as usize * 512;
+            out.copy_from_slice(&self.data[base..base + out.len()]);
+            Ok(())
+        }
+
+        fn write_sectors(&mut self, sector: u64, data: &[u8]) -> Result<(), DeviceError> {
+            if !self.range_ok(sector, data.len()) {
+                return Err(DeviceError::OutOfBounds);
+            }
+            let base = sector as usize * 512;
+            self.data[base..base + data.len()].copy_from_slice(data);
+            Ok(())
+        }
+
+        fn flush(&mut self) -> Result<(), DeviceError> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn awefs_survives_remount_on_partitioned_sentinel_disk() {
+        const SECTOR: usize = 512;
+        const DISK_SECTORS: u64 = SENTINEL_DISK_SECTORS;
+        const PART_START: u64 = 2048;
+        const PART_SECTORS: u64 = 512;
+        const SENTINEL_BEFORE: u64 = PART_START - 1;
+        const SENTINEL_AFTER: u64 = PART_START + PART_SECTORS;
+        const ESP_TYPE: [u8; 16] = [
+            0x28, 0x73, 0x2a, 0xc1, 0x1f, 0xf8, 0xd2, 0x11, 0xba, 0x4b, 0x00, 0xa0, 0xc9, 0x3e,
+            0xc9, 0x3b,
+        ];
+        const OWNER: OwnerToken = OwnerToken::new(0xA9E0_5ECA);
+        const FULL_CAPS: DeviceCapabilities = DeviceCapabilities::READ
+            .union(DeviceCapabilities::WRITE)
+            .union(DeviceCapabilities::FLUSH);
+
+        // 1. Sentinel disk with a GPT: an ESP first, the AWEOS data
+        //    partition second.
+        let mut disk = SentinelSectorDisk::new();
+        disk.set_sector_word(SENTINEL_BEFORE, 0x5E1A_BEEF);
+        disk.set_sector_word(SENTINEL_AFTER, 0x5E1A_CAFE);
+        let mut block = [0u8; BLOCK_SIZE];
+        let header_offset = 512usize;
+        block[header_offset..header_offset + 8]
+            .copy_from_slice(&aweos_kernel::storage::gpt::GPT_SIGNATURE);
+        block[header_offset + 8..header_offset + 12]
+            .copy_from_slice(&aweos_kernel::storage::gpt::GPT_REVISION_1_0.to_le_bytes());
+        block[header_offset + 12..header_offset + 16].copy_from_slice(
+            &(aweos_kernel::storage::gpt::GPT_HEADER_MIN_SIZE as u32).to_le_bytes(),
+        );
+        block[header_offset + 24..header_offset + 32].copy_from_slice(&1u64.to_le_bytes());
+        block[header_offset + 32..header_offset + 40]
+            .copy_from_slice(&(DISK_SECTORS - 1).to_le_bytes());
+        block[header_offset + 40..header_offset + 48].copy_from_slice(&34u64.to_le_bytes());
+        block[header_offset + 48..header_offset + 56].copy_from_slice(&4094u64.to_le_bytes());
+        block[header_offset + 56] = 0xA5; // non-zero disk GUID
+        block[header_offset + 72..header_offset + 80].copy_from_slice(&2u64.to_le_bytes());
+        block[header_offset + 80..header_offset + 84].copy_from_slice(&2u32.to_le_bytes());
+        block[header_offset + 84..header_offset + 88].copy_from_slice(
+            &(aweos_kernel::storage::gpt::GPT_PARTITION_ENTRY_MIN_SIZE as u32).to_le_bytes(),
+        );
+        for (index, (type_guid, first, last)) in [
+            (ESP_TYPE, 34u64, 100u64),
+            (
+                AWEOS_DATA_PARTITION_TYPE_GUID,
+                PART_START,
+                PART_START + PART_SECTORS - 1,
+            ),
+        ]
+        .iter()
+        .enumerate()
+        {
+            let entry_offset =
+                1024usize + index * aweos_kernel::storage::gpt::GPT_PARTITION_ENTRY_MIN_SIZE;
+            block[entry_offset..entry_offset + 16].copy_from_slice(type_guid);
+            block[entry_offset + 16] = (index as u8) + 1; // non-zero unique GUID
+            block[entry_offset + 32..entry_offset + 40].copy_from_slice(&first.to_le_bytes());
+            block[entry_offset + 40..entry_offset + 48].copy_from_slice(&last.to_le_bytes());
+        }
+        let entry_size = aweos_kernel::storage::gpt::GPT_PARTITION_ENTRY_MIN_SIZE;
+        let partition_crc = crc32(&block[1024..1024 + 2 * entry_size]);
+        block[header_offset + 88..header_offset + 92]
+            .copy_from_slice(&partition_crc.to_le_bytes());
+        let mut header_copy = block;
+        header_copy[header_offset + 16..header_offset + 20].fill(0);
+        let header_crc = crc32(
+            &header_copy
+                [header_offset..header_offset + aweos_kernel::storage::gpt::GPT_HEADER_MIN_SIZE],
+        );
+        block[header_offset + 16..header_offset + 20].copy_from_slice(&header_crc.to_le_bytes());
+        let mut gpt_adapter = SectorBlockAdapter::new(disk, false).expect("GPT adapter");
+        gpt_adapter.write_block(0, &block).expect("write GPT");
+        let mut disk = gpt_adapter.into_inner();
+
+        // 2. The scan must select the AWEOS data partition by type.
+        let mut gpt_adapter = SectorBlockAdapter::new(disk, false).expect("scan adapter");
+        let summary = scan_gpt(&mut gpt_adapter).expect("GPT scan");
+        let mut disk = gpt_adapter.into_inner();
+        assert_eq!(summary.partitions, 2);
+        let partition = summary
+            .aweos_partition
+            .expect("AWEOS data partition selected");
+        assert_eq!(
+            (partition.first_lba, partition.last_lba),
+            (PART_START, PART_START + PART_SECTORS - 1)
+        );
+
+        // 3. Sentinel sectors around the partition are untouched.
+        assert_eq!(disk.sector_word(SENTINEL_BEFORE), 0x5E1A_BEEF);
+        assert_eq!(disk.sector_word(SENTINEL_AFTER), 0x5E1A_CAFE);
+
+        // 4. Grant exactly the AWEOS partition to storaged and bridge it
+        //    onto the kernel block-device contract.
+        let bounds = PartitionBounds::from_gpt_partition(
+            partition.first_lba,
+            partition.last_lba,
+            DISK_SECTORS,
+        )
+        .expect("partition bounds");
+        let handle =
+            ExclusivePartitionDevice::new(disk, bounds, FULL_CAPS, OWNER).expect("handle");
+        let bridge = ServiceBlockDevice::new(handle, OWNER);
+        let mut volume_adapter = SectorBlockAdapter::new(bridge, false).expect("volume adapter");
+        assert_eq!(volume_adapter.block_count(), PART_SECTORS / 8);
+
+        // 5. Explicit format of the isolated partition only.
+        let layout = AwefsVolume::format(&mut volume_adapter).expect("format");
+        assert!(layout.total_blocks >= 32);
+        let (mut volume, _report) = AwefsVolume::mount(volume_adapter).expect("mount");
+        let block_a = volume.alloc_block().expect("alloc a");
+        let block_b = volume.alloc_block().expect("alloc b");
+        let mut payload_a = [0u8; BLOCK_SIZE];
+        for (index, byte) in payload_a.iter_mut().enumerate() {
+            *byte = (index % 251) as u8;
+        }
+        let payload_b = [0x5Au8; BLOCK_SIZE];
+        volume.write_block(block_a, &payload_a).expect("write a");
+        volume.write_block(block_b, &payload_b).expect("write b");
+        let mut check = [0u8; BLOCK_SIZE];
+        volume.read_block(block_a, &mut check).expect("read a");
+        assert_eq!(check, payload_a);
+
+        // 6. Simulated reboot: tear the whole stack down and rebuild it
+        //    from the same physical disk.
+        let mut disk = volume
+            .into_device()
+            .into_inner()
+            .into_handle()
+            .into_device();
+        assert_eq!(disk.sector_word(SENTINEL_BEFORE), 0x5E1A_BEEF);
+        assert_eq!(disk.sector_word(SENTINEL_AFTER), 0x5E1A_CAFE);
+        let mut superblock_sector = [0u8; SECTOR];
+        <SentinelSectorDisk as aweos_kernel::storage::SectorDevice>::read_sectors(
+            &mut disk,
+            PART_START,
+            &mut superblock_sector,
+        )
+        .expect("read superblock sector");
+        assert_eq!(superblock_sector[..4], *b"AWE1");
+
+        let handle =
+            ExclusivePartitionDevice::new(disk, bounds, FULL_CAPS, OWNER).expect("handle 2");
+        let bridge = ServiceBlockDevice::new(handle, OWNER);
+        let volume_adapter = SectorBlockAdapter::new(bridge, false).expect("volume adapter 2");
+        let (mut volume, _report) = AwefsVolume::mount(volume_adapter).expect("remount");
+        assert_eq!(volume.used_blocks(), 2);
+        volume
+            .read_block(block_a, &mut check)
+            .expect("read a after remount");
+        assert_eq!(check, payload_a);
+        volume
+            .read_block(block_b, &mut check)
+            .expect("read b after remount");
+        assert_eq!(check, payload_b);
+    }
+
 }
