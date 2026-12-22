@@ -415,12 +415,8 @@ mod tests {
         // Bounds are valid against a 65-sector disk, but the fake backend
         // exposes only 64 sectors. The device constructor must revalidate.
         let bounds = PartitionBounds::new(60, 5, 65).expect("valid larger-disk bounds");
-        let result = ExclusivePartitionDevice::new(
-            FakeDevice::new(),
-            bounds,
-            full_capabilities(),
-            OWNER,
-        );
+        let result =
+            ExclusivePartitionDevice::new(FakeDevice::new(), bounds, full_capabilities(), OWNER);
 
         assert_eq!(result.err(), Some(DeviceError::OutOfBounds));
     }
