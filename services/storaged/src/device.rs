@@ -308,7 +308,7 @@ mod tests {
 
         fn new() -> Self {
             Self {
-                data: vec![0u8; (Self::SECTORS as usize) * SECTOR_SIZE],
+                data: std::vec![0u8; (Self::SECTORS as usize) * SECTOR_SIZE],
                 last_read_sector: None,
                 last_write_sector: None,
                 flushes: 0,
