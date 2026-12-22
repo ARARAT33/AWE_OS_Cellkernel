@@ -170,18 +170,22 @@ pub struct ExclusivePartitionDevice<S: SectorIo> {
 }
 
 impl<S: SectorIo> ExclusivePartitionDevice<S> {
-    pub const fn new(
+    pub fn new(
         device: S,
         bounds: PartitionBounds,
         capabilities: DeviceCapabilities,
         owner: OwnerToken,
-    ) -> Self {
-        Self {
+    ) -> Result<Self, DeviceError> {
+        if bounds.end_lba() > device.capacity_sectors() {
+            return Err(DeviceError::OutOfBounds);
+        }
+
+        Ok(Self {
             device,
             bounds,
             capabilities,
             owner,
-        }
+        })
     }
 
     pub const fn owner(&self) -> OwnerToken {
@@ -381,6 +385,7 @@ mod tests {
 
     fn handle(device: FakeDevice) -> ExclusivePartitionDevice<FakeDevice> {
         ExclusivePartitionDevice::new(device, full_bounds(), full_capabilities(), OWNER)
+            .expect("partition bounds fit the backend")
     }
 
     #[test]
@@ -403,6 +408,21 @@ mod tests {
             Err(DeviceError::OutOfBounds)
         );
         assert_eq!(PartitionBounds::new(56, 8, 64).map(|b| b.end_lba()), Ok(64));
+    }
+
+    #[test]
+    fn exclusive_device_rejects_bounds_larger_than_backend() {
+        // Bounds are valid against a 65-sector disk, but the fake backend
+        // exposes only 64 sectors. The device constructor must revalidate.
+        let bounds = PartitionBounds::new(60, 5, 65).expect("valid larger-disk bounds");
+        let result = ExclusivePartitionDevice::new(
+            FakeDevice::new(),
+            bounds,
+            full_capabilities(),
+            OWNER,
+        );
+
+        assert_eq!(result.err(), Some(DeviceError::OutOfBounds));
     }
 
     #[test]
@@ -483,7 +503,8 @@ mod tests {
         let read_only_caps = DeviceCapabilities::READ.union(DeviceCapabilities::FLUSH);
         assert!(read_only_caps.read_only());
         let mut read_only =
-            ExclusivePartitionDevice::new(FakeDevice::new(), full_bounds(), read_only_caps, OWNER);
+            ExclusivePartitionDevice::new(FakeDevice::new(), full_bounds(), read_only_caps, OWNER)
+                .expect("partition bounds fit the backend");
         let mut out = [0u8; SECTOR_SIZE];
         assert_eq!(
             read_only.write(OWNER, 0, &out),
@@ -497,7 +518,8 @@ mod tests {
             full_bounds(),
             DeviceCapabilities::WRITE,
             OWNER,
-        );
+        )
+        .expect("partition bounds fit the backend");
         assert_eq!(
             write_only.read(OWNER, 0, &mut out),
             Err(DeviceError::NotPermitted)

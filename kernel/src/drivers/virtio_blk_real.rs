@@ -931,12 +931,20 @@ mod hw {
                 return;
             }
         }
-        let handle = ExclusivePartitionDevice::new(
+        let handle = match ExclusivePartitionDevice::new(
             VirtioSectorIo { runtime: device },
             bounds,
             capabilities,
             SERVICE_STORAGE_OWNER,
-        );
+        ) {
+            Ok(handle) => handle,
+            Err(_) => {
+                serial_write_str(
+                    "AWEOS: [storage] service handle refused: partition exceeds backend capacity\r\n",
+                );
+                return;
+            }
+        };
         // SAFETY: slot occupancy was checked above in the same
         // interrupt-masked boot context; no other writer exists.
         unsafe {

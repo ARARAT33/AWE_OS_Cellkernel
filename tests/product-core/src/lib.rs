@@ -1229,7 +1229,8 @@ mod storaged_exclusive_device {
         let bounds = PartitionBounds::from_gpt_partition(8, 39, 64).expect("valid partition");
         assert_eq!(bounds.start_lba(), 8);
         assert_eq!(bounds.sector_count(), 32);
-        let mut handle = ExclusivePartitionDevice::new(device, bounds, full_capabilities(), OWNER);
+        let mut handle = ExclusivePartitionDevice::new(device, bounds, full_capabilities(), OWNER)
+            .expect("GPT partition fits the fake device");
 
         // Write relative sector 0 and read it back through the handle.
         let mut data = [0u8; SECTOR_SIZE];
@@ -1273,7 +1274,8 @@ mod storaged_exclusive_device {
         let bounds = PartitionBounds::new(0, 16, 64).expect("valid bounds");
         let caps = DeviceCapabilities::READ.union(DeviceCapabilities::FLUSH);
         assert!(caps.read_only());
-        let mut handle = ExclusivePartitionDevice::new(device, bounds, caps, OWNER);
+        let mut handle = ExclusivePartitionDevice::new(device, bounds, caps, OWNER)
+            .expect("read-only bounds fit the fake device");
         let mut out = [0u8; SECTOR_SIZE];
         handle.read(OWNER, 0, &mut out).expect("read allowed");
         handle.flush(OWNER).expect("flush allowed");
