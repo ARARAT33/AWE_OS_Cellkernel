@@ -1,5 +1,20 @@
 # AWE_OS CellKernel — Project Status
 
+## Latest audit checkpoint — Run 72 (2026-12-22)
+
+Source-code head: `1a07b49aae5b6e7173992696aa09b6895c73ba18`; this run is documentation/architecture-only and does not change kernel code. The recursive tree contains 582 paths, the workspace has 30 members plus the root manifest, and 11 workflow definitions are present.
+
+All seven workflow families passed on this exact source head: [Quality Gate](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/51097946960), [CI Pipeline](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/51097947042), [VirtIO Runtime](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/51097947091), [Bootable Image Pipeline](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/51097947040), [Cloud Security](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/51097948266), [Multi-Architecture Images](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/51097947060) and [AOSIN Installers](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/51097947036). These results prove the recorded CI/build/QEMU paths only; they do not prove physical hardware, production Secure Boot, disk installation or persistent filesystem operation.
+
+The most important newly verified storage blocker is partition identity: GPT scan takes the first present entry in GPT table order, while the boot publisher also falls back to whole-disk bounds when there are no partitions. No AWEOS data-partition type GUID is enforced. The current code is read-only at this stage, but this must be fixed before any AWEFS write or mount path is connected. `take_service_storage()` still has no runtime consumer; storaged remains metadata/cache-oriented; AWEFS mount can replay/clear journal records and write; the file layer is not persistent.
+
+The local execution container has no Rust/Cargo/rustfmt/QEMU and cannot download a toolchain. No local test result is claimed. See [Run 72 report](docs/AI-DEVELOPMENT-LOG-2026-12-22-run72.md) and [Storage Runtime Next Gate](docs/STORAGE_RUNTIME_NEXT_GATE.md).
+
+Next objective: define the AWEOS data-partition GUID, make GPT selection fail closed with no whole-disk fallback, bridge the exclusive device handle to AWEFS, and prove partition-contained format/write/remount/read before adding the QEMU reboot-persistence test.
+
+---
+
+
 **Project track:** AWE development project #2  
 **Status:** Active development / preserved for continued work  
 **Date:** 2026-12-22  

@@ -1,5 +1,24 @@
 # AWEOS Engineering Roadmap
 
+## Latest evidence and next storage gate — 2026-12-22 (Run 72)
+
+Source-code head `1a07b49aae5b6e7173992696aa09b6895c73ba18` has all seven workflow families green: Quality Gate, CI Pipeline, VirtIO Runtime, Bootable Image Pipeline, Cloud Security, Multi-Architecture Images and AOSIN Installers. See [Run 72 evidence](AI-DEVELOPMENT-LOG-2026-12-22-run72.md).
+
+The next storage slice must not write to the current “first GPT partition” selection. The scan chooses the first present GPT entry in entry-array order and the publisher can grant whole-disk bounds when no partitions exist. Before connecting AWEFS, define a stable AWEOS data type GUID, select only that type, remove whole-disk fallback, and test that an ESP/unknown partition remains untouched. The boot-published handle still has no runtime consumer; storaged remains metadata/cache-oriented.
+
+Required sequence:
+1. Add AWEOS type-GUID selection and fail-closed no-match behavior; test GPT entry-order permutations and ESP-only/no-partition media.
+2. Bridge the exclusive partition handle to the kernel sector/block interface with typed permission-denied mapping.
+3. Consume the handle in a supervised storaged owner; do not expose the current plain OwnerToken as caller authentication.
+4. Test isolated AWEFS format/write/sync/reconstruct/remount/read with before/after partition sentinels.
+5. Add QEMU persistence using the same GPT disk image across VM restarts, then journal crash-injection tests.
+6. Add persistent inode/directory/file semantics before wiring the file manager to real storage.
+
+AWEFS formatting remains explicit and destructive; boot must never auto-format. AWEFS mount recovery can write/flush journal records, so a recovery-capable mount requires WRITE and FLUSH. Physical-hardware, production Secure Boot, end-user disk install, general service execution, NIC-backed networking and full AYUI remain separate gates.
+
+---
+
+
 ## Latest evidence update — 2026-12-21 (Run 69)
 
 Final source-code head `47c2a1d3b12cf4f204d589aa1aec1bd5485f31ad` (current docs-only main head `959d5801f131a3015344cc047a8de2a3bcfe1da9`) has six of seven workflow families passed: Quality Gate 1,177/0 across 59 targets; CI Pipeline 1,166/0 across 57; Cloud Security 1,200/0 across 66; VirtIO Runtime 1,166/0 across 30; Multi-Architecture image build passed; and all four AOSIN Linux/Windows GUI/CLI build jobs passed. Bootable Image Pipeline run 50834105686 on the source-code head was cancelled before any job ran; the docs-only follow-up main-head run 50834898449 is pending and not counted as passed. See [Run 69 engineering report](AI-DEVELOPMENT-LOG-2026-12-21-run69.md).

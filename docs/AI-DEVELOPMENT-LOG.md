@@ -1,3 +1,14 @@
+## 2026-12-22 — Run 72: storage handoff audit and safe AWEFS integration gate
+
+- Re-audited the 582-path recursive tree, 30-member Rust workspace, 11 workflow definitions, current `main`, Run 71 report, boot/GPT/partition-handle/AWEFS/storaged sources and exact-head Actions jobs.
+- All seven workflow families passed on source head `1a07b49aae5b6e7173992696aa09b6895c73ba18`: Quality Gate, CI Pipeline, VirtIO Runtime, Bootable Image Pipeline, Cloud Security, Multi-Architecture Images and AOSIN Installers. The QEMU VirtIO evidence is still raw-sector read/write/flush/readback/restore, not a mounted AWEFS filesystem.
+- Found a safety issue that must be resolved before adding writes: GPT scan selects the first present entry in GPT entry-array order (the validator does not sort), and the boot publisher grants that partition or the whole disk when no partitions exist. There is no AWEOS data type-GUID filter. The current path only scans and publishes; it does not format or mount media.
+- Confirmed `take_service_storage()` has no runtime caller, `StorageDaemon` remains metadata/cache-oriented, AWEFS format is destructive, and mount recovery can write/flush journal records. AWEFS still has no persistent inode/directory/file layer.
+- The execution environment has no Rust compiler, Cargo, rustfmt or QEMU, and cannot reach the Rust distribution host. No local source tests were run and no uncompiled kernel change was pushed. This run records the exact acceptance gate in [Run 72](AI-DEVELOPMENT-LOG-2026-12-22-run72.md) and [Storage Runtime Next Gate](STORAGE_RUNTIME_NEXT_GATE.md).
+- Next: freeze an AWEOS data-partition GUID, select only that partition (no whole-disk fallback), bridge the exclusive handle to AWEFS with typed permission errors, add host persistence/sentinel tests, then add a same-image QEMU reboot/remount test.
+
+---
+
 ## 2026-12-22 — Run 71: exact-main storage handoff CI repair
 
 - Resumed from `main` at `5b4b296744f811c46b7a6e57c8695b6e56c85cdf`; audited the 581-entry tree, 30-member Rust workspace, 11 workflow definitions, Run 70 report, storage handoff sources and exact-head workflow logs.

@@ -1,5 +1,18 @@
 # AWE_OS Product Readiness
 
+## Latest exact-main evidence checkpoint — 2026-12-22 (Run 72)
+
+Source-code head: `1a07b49aae5b6e7173992696aa09b6895c73ba18`. All seven workflow families passed on this exact head: Quality Gate, CI Pipeline, VirtIO Runtime, Bootable Image Pipeline, Cloud Security, Multi-Architecture image build and AOSIN installer artifact builds. The exact run links and smoke evidence are recorded in [Run 72](docs/AI-DEVELOPMENT-LOG-2026-12-22-run72.md).
+
+The QEMU evidence demonstrates the current x86_64 direct/BIOS/ISO paths, UEFI fail-closed behavior, interactive serial shell and raw VirtIO sector read/write/flush/readback/restore. The positive signed UEFI path uses an ephemeral CI-only trust root (`production_trust=0`); production trust remains unconfigured. Multi-architecture image builds are not alternate-architecture runtime tests, and AOSIN builds are not disk-installation tests.
+
+**Storage is not yet a persistent end-user filesystem.** The boot GPT path selects the first present GPT entry in entry-array order, or grants whole-disk bounds if there are no partitions; it does not require a dedicated AWEOS data type GUID. This is presently a read-only scan/publication path, but it blocks safe writes. `take_service_storage()` has no runtime caller, storaged is still metadata/cache-oriented, AWEFS mount may write during journal recovery, and AWEFS does not yet provide persistent files/directories or file-manager integration.
+
+No physical hardware was tested. The local environment lacks Rust/Cargo/rustfmt/QEMU, so this run adds no source-code validation claim beyond the exact-head GitHub Actions results. The next release gate is documented in [Storage Runtime Next Gate](docs/STORAGE_RUNTIME_NEXT_GATE.md).
+
+---
+
+
 **Project status:** Active development / long-term project #2  
 **Readiness policy:** evidence-based; no percentage is treated as release certification.
 
