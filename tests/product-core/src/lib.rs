@@ -1187,7 +1187,7 @@ mod storaged_exclusive_device {
         }
 
         fn read_sectors(&mut self, sector: u64, out: &mut [u8]) -> Result<(), DeviceError> {
-            if out.len() % SECTOR_SIZE != 0
+            if !out.len().is_multiple_of(SECTOR_SIZE)
                 || (sector as usize) * SECTOR_SIZE + out.len() > self.data.len()
             {
                 return Err(DeviceError::OutOfBounds);
@@ -1199,7 +1199,7 @@ mod storaged_exclusive_device {
         }
 
         fn write_sectors(&mut self, sector: u64, data: &[u8]) -> Result<(), DeviceError> {
-            if data.len() % SECTOR_SIZE != 0
+            if !data.len().is_multiple_of(SECTOR_SIZE)
                 || (sector as usize) * SECTOR_SIZE + data.len() > self.data.len()
             {
                 return Err(DeviceError::OutOfBounds);
