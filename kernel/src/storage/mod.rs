@@ -172,7 +172,11 @@ pub fn scan_gpt<D: BlockDevice>(device: &mut D) -> Result<GptScanSummary, Storag
     gpt::validate_partition_set(&present[..partitions])?;
     let partitions = partitions as u16;
     let first_partition = found.iter().flatten().next().copied();
-    Ok(GptScanSummary { header, partitions, first_partition })
+    Ok(GptScanSummary {
+        header,
+        partitions,
+        first_partition,
+    })
 }
 
 #[cfg(test)]

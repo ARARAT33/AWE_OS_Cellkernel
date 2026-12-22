@@ -849,7 +849,7 @@ mod hw {
     /// that fails validation is reported with its typed error; the
     /// scan never panics and never writes to the device.
     pub fn scan_boot_gpt() {
-        let Some(mut device) = take_runtime_block_device() else {
+        let Some(device) = take_runtime_block_device() else {
             serial_write_str("AWEOS: [storage] no runtime virtio-blk device; GPT scan skipped\r\n");
             return;
         };
