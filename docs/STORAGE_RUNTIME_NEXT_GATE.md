@@ -1,7 +1,8 @@
 # Storage Runtime Next Gate
 
-**Status:** partially implemented in source on `main`; exact-head CI repair and QEMU persistence are still pending.  
+**Status:** partially implemented in source on `main`; exact-head CI validation of the supervised owner and QEMU persistence are still pending.  
 **Implementation head:** `fe6deea486fd5e1d89140128f36bf4b6833c9ae1` (Run 73).  
+**Run 75 supervised owner:** `SupervisedStorageService` (in `awe_storaged::service`) now provides the supervised storaged owner: it consumes the boot handle once, registers the granted partition as the service volume and mounts it under `SERVICE_MOUNT_PATH_HASH`, mediates all I/O through owner/capability/bounds checks, and hands the device back only on teardown. The kernel boot path calls `boot_supervised_storage()` right after the GPT scan; the service is stored in a single-shot slot (`take_supervised_storage_service()`) for the future dispatch loop. The handle is not exposed to untrusted processes; there is no IPC surface yet. QEMU GPT AWEFS reboot/remount persistence remains unproven.  
 **Run 74 repair target:** duplicate-import/format fixes and ambiguous-volume rejection are committed; format checks passed on `6b2769`, while workspace compilation exposed a missing helper lifetime and a missing `BlockDevice` trait import. On `115c3a2`, formatting and workspace compilation passed, but 839/840 kernel tests passed because partial-sector buffer validation returned `InvalidBlock` instead of `BufferTooSmall`. Run 74 iteration 3 fixes the validation-length calculation. The workspace check/test/fmt/image build and VirtIO QEMU runtime passed on `34927a2`. Clippy is now enforced in CI; the first Clippy pass found two unnecessary `mut` bindings in the new host integration test, corrected in Run 74 iteration 3. GPT-partition reboot/remount persistence remains unproven.
 
 ## Implemented in source (Run 73; CI repair pending)
@@ -61,7 +62,7 @@
 
 ## Not yet proven
 
-- A running storaged process or service loop consuming the boot handle.
+- A running storaged dispatch loop (IPC/runtime) consuming `take_supervised_storage_service()`; the boot-time supervised owner itself is now wired and host-tested.
 - AWEFS mounted on the real QEMU VirtIO partition, including reboot/remount.
 - Files/inodes/directories or file-manager persistence.
 - QEMU filesystem reboot persistence or device-backed crash recovery.

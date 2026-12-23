@@ -211,6 +211,7 @@ mod hw {
         DeviceCapabilities, DeviceError, ExclusivePartitionDevice, OwnerToken, PartitionBounds,
         SectorIo,
     };
+    use awe_storaged::{ServiceError, SupervisedStorageService};
     use core::sync::atomic::{Ordering, fence};
 
     /// Static DMA page: descriptor table, avail ring, used ring,
@@ -840,6 +841,90 @@ mod hw {
         // SAFETY: the boot path is the only writer and this take runs
         // before the scheduler starts, with interrupts masked.
         unsafe { core::ptr::replace(core::ptr::addr_of_mut!(SERVICE_STORAGE), None) }
+    }
+
+    /// Mount path hash under which the supervised service mounts the
+    /// granted AWEOS data volume in the storaged metadata.
+    pub const STORAGE_SERVICE_PATH_HASH: u64 = 0x5354_4F52_564F_4C31;
+
+    /// Supervised storaged service slot. Written once by
+    /// `boot_supervised_storage` (boot context, interrupts masked) and
+    /// taken single-shot by the future service dispatch loop.
+    static mut STORAGE_SERVICE: Option<SupervisedStorageService<VirtioSectorIo>> = None;
+
+    /// Take the supervised storaged service, if it was started this
+    /// boot. Single-shot: the caller owns the service and its exclusive
+    /// device afterwards.
+    pub fn take_supervised_storage_service() -> Option<SupervisedStorageService<VirtioSectorIo>> {
+        // SAFETY: the boot path is the only writer and this take runs
+        // before the scheduler starts, with interrupts masked.
+        unsafe { core::ptr::replace(core::ptr::addr_of_mut!(STORAGE_SERVICE), None) }
+    }
+
+    /// Boot-time supervised storaged owner: consume the single-shot
+    /// exclusive partition handle, register the granted partition as
+    /// the service volume and mount it, and keep the device exclusively
+    /// inside the service. The plain `OwnerToken` never leaves this
+    /// module and there is no IPC surface yet, so untrusted callers
+    /// cannot reach the service (see `SupervisedStorageService` docs).
+    /// Absence of a published handle prints one skipped line and is not
+    /// an error; a service start failure drops the device fail-closed
+    /// and reports the reason.
+    #[inline(never)]
+    pub fn boot_supervised_storage() {
+        let Some(handle) = take_service_storage() else {
+            serial_write_str("AWEOS: [storage] supervised service skipped: no service handle\r\n");
+            return;
+        };
+        // Single-shot publish: refuse to overwrite an occupied slot
+        // rather than silently replacing a live service.
+        // SAFETY: boot context, single writer, interrupts masked.
+        unsafe {
+            if (*core::ptr::addr_of_mut!(STORAGE_SERVICE)).is_some() {
+                serial_write_str(
+                    "AWEOS: [storage] supervised service slot occupied; start refused\r\n",
+                );
+                return;
+            }
+        }
+        match SupervisedStorageService::new(
+            handle,
+            SERVICE_STORAGE_OWNER,
+            STORAGE_SERVICE_PATH_HASH,
+        ) {
+            Ok(service) => {
+                serial_write_str("AWEOS: [storage] supervised service ACTIVE volume=");
+                serial_write_u64(service.volume_id() as u64);
+                serial_write_str(" mount=");
+                serial_write_u64(service.mount_id() as u64);
+                serial_write_str(" start_lba=");
+                serial_write_u64(service.device_bounds().start_lba());
+                serial_write_str(" sectors=");
+                serial_write_u64(service.device_bounds().sector_count());
+                serial_write_str(" read_only=");
+                serial_write_u64(service.read_only() as u64);
+                serial_write_str(" path_hash=");
+                serial_write_u64(service.path_hash());
+                serial_write_str("\r\n");
+                // SAFETY: occupancy was checked above in the same
+                // interrupt-masked boot context; no other writer exists.
+                unsafe {
+                    *core::ptr::addr_of_mut!(STORAGE_SERVICE) = Some(service);
+                }
+            }
+            Err(ServiceError::Device(error)) => {
+                serial_write_str(
+                    "AWEOS: [storage] supervised service refused: device error code=",
+                );
+                serial_write_u64(error as u64);
+                serial_write_str("\r\n");
+            }
+            Err(ServiceError::Daemon(reason)) => {
+                serial_write_str("AWEOS: [storage] supervised service refused: ");
+                serial_write_str(reason);
+                serial_write_str("\r\n");
+            }
+        }
     }
 
     /// Post-probe storage bring-up: wrap the published virtio-blk

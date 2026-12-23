@@ -401,6 +401,12 @@ pub extern "C" fn rust_main(boot_magic: u32, boot_info_addr: u64) -> ! {
             // layer's GPT scan against real device sectors.
             #[cfg(all(target_arch = "x86_64", target_os = "none"))]
             aweos_kernel::drivers::virtio_blk_real::scan_boot_gpt();
+            // Supervised storaged owner: consume the single-shot
+            // exclusive partition handle into the supervised service
+            // (volume registration + mount). See
+            // awe_storaged::service and docs/STORAGE_RUNTIME_NEXT_GATE.md.
+            #[cfg(all(target_arch = "x86_64", target_os = "none"))]
+            aweos_kernel::drivers::virtio_blk_real::boot_supervised_storage();
             serial_write(b"AWEOS: kernel state = RUNNING\r\n");
         }
         KernelBootStatus::InvalidBootInfo => {

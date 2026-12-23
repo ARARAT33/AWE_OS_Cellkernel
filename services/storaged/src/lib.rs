@@ -7,7 +7,9 @@
 #![no_std]
 
 pub mod device;
+pub mod service;
 
+pub use service::{ServiceError, SupervisedStorageService, SERVICE_MOUNT_PATH_HASH};
 pub use device::{
     DeviceCapabilities, DeviceError, ExclusivePartitionDevice, OwnerToken, PartitionBounds,
     SECTOR_SIZE, SectorIo,

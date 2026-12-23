@@ -1148,7 +1148,9 @@ mod storaged_exclusive_device {
         DeviceCapabilities, DeviceError, ExclusivePartitionDevice, OwnerToken, PartitionBounds,
         SECTOR_SIZE, SectorIo,
     };
-    use awe_storaged::{StorageDaemon, VolumeType};
+    use awe_storaged::{
+        ServiceError, StorageDaemon, SupervisedStorageService, VolumeType, SERVICE_MOUNT_PATH_HASH,
+    };
 
     const OWNER: OwnerToken = OwnerToken::new(0x5354_4F52);
 
@@ -1305,6 +1307,81 @@ mod storaged_exclusive_device {
             daemon
                 .mount_volume(OWNER.id() + 1, volume_id, 0xFEED)
                 .is_err()
+        );
+    }
+
+    #[test]
+    fn supervised_service_registers_the_volume_and_gates_all_io() {
+        const SERVICE_OWNER: OwnerToken = OwnerToken::new(0x5354_4F52);
+        let bounds = PartitionBounds::new(8, 32, 64).expect("valid bounds");
+        let caps = DeviceCapabilities::READ
+            .union(DeviceCapabilities::WRITE)
+            .union(DeviceCapabilities::FLUSH);
+        let handle =
+            ExclusivePartitionDevice::new(FakeDevice::new(), bounds, caps, SERVICE_OWNER)
+                .expect("handle");
+        let mut service =
+            SupervisedStorageService::new(handle, SERVICE_OWNER, SERVICE_MOUNT_PATH_HASH)
+                .expect("supervised service starts");
+        assert_eq!(service.volume_id(), 1);
+        assert_eq!(service.mount_id(), 1);
+        assert_eq!(service.owner(), SERVICE_OWNER);
+        assert_eq!(service.path_hash(), SERVICE_MOUNT_PATH_HASH);
+        assert!(!service.read_only());
+
+        // Owner-checked I/O lands inside the partition.
+        let mut data = [0u8; SECTOR_SIZE];
+        data[0..8].copy_from_slice(&0x51E5u64.to_le_bytes());
+        service.write(SERVICE_OWNER, 4, &data).expect("service write");
+        service.flush(SERVICE_OWNER).expect("service flush");
+        let mut out = [0u8; SECTOR_SIZE];
+        service.read(SERVICE_OWNER, 4, &mut out).expect("service read");
+        assert_eq!(u64::from_le_bytes(out[0..8].try_into().expect("8 bytes")), 0x51E5);
+
+        // A foreign owner is denied before any I/O happens.
+        let foreign = OwnerToken::new(SERVICE_OWNER.id() + 1);
+        assert_eq!(
+            service.read(foreign, 0, &mut out),
+            Err(ServiceError::Device(DeviceError::NotOwner))
+        );
+        assert_eq!(
+            service.write(foreign, 0, &out),
+            Err(ServiceError::Device(DeviceError::NotOwner))
+        );
+        assert_eq!(
+            service.flush(foreign),
+            Err(ServiceError::Device(DeviceError::NotOwner))
+        );
+        // Out-of-partition requests fail closed.
+        assert_eq!(
+            service.read(SERVICE_OWNER, 32, &mut out),
+            Err(ServiceError::Device(DeviceError::OutOfBounds))
+        );
+
+        // Teardown hands the exclusive device back with the data intact
+        // and the sentinel sectors untouched.
+        let (daemon, device) = service.take_device();
+        assert_eq!(device.owner(), SERVICE_OWNER);
+        assert_eq!(device.last_write_sector, Some(12));
+        assert_eq!(device.word(12), 0x51E5);
+        assert_eq!(device.word(7), 0);
+        assert_eq!(device.word(40), 0);
+        // The daemon volume/mount records stay bound to the service owner.
+        assert!(daemon.mount_volume(foreign.id(), 1, 2).is_err());
+        assert!(daemon.mount_volume(SERVICE_OWNER.id(), 1, 2).is_ok());
+    }
+
+    #[test]
+    fn zero_supervised_owner_is_refused_fail_closed() {
+        const SERVICE_OWNER: OwnerToken = OwnerToken::new(0x5354_4F52);
+        let bounds = PartitionBounds::new(8, 32, 64).expect("valid bounds");
+        let caps = DeviceCapabilities::READ.union(DeviceCapabilities::WRITE);
+        let handle =
+            ExclusivePartitionDevice::new(FakeDevice::new(), bounds, caps, SERVICE_OWNER)
+                .expect("handle");
+        assert_eq!(
+            SupervisedStorageService::new(handle, OwnerToken::new(0), SERVICE_MOUNT_PATH_HASH),
+            Err(ServiceError::Daemon("Supervised owner must be non-zero"))
         );
     }
 
