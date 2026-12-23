@@ -83,7 +83,7 @@ The previous exact-head CI and VirtIO results remain valid for `34927a28`: the w
 
 ## 10. Final exact-head validation snapshot — `e1110fe85b0e71d356fc48a19dbc8d323aed1f2c`
 
-Five workflow families completed successfully on the final source head:
+Six workflow families completed successfully on the final source head:
 
 - Quality Gate run [51369891830](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/51369891830): 1,209 passed / 0 failed across 59 test targets. Workspace formatting/check/tests, product-core evidence, workspace Clippy and UEFI loader check/Clippy passed.
 - CI Pipeline run [51369891894](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/51369891894): 1,194 passed / 0 failed across 57 targets. Workspace check/tests/format/Clippy and boot-image build plus artifact verification passed.
@@ -91,8 +91,13 @@ Five workflow families completed successfully on the final source head:
 - Multi-Architecture Images run [51369891887](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/51369891887) passed its image build/artifact job; it is not runtime validation of non-x86 architectures.
 - AOSIN Installers run [51369891822](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/51369891822) passed its installer build jobs; no destructive disk-install test is implied.
 
-The exact-head Bootable Image Pipeline run [51369891879](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/51369891879) had already passed UEFI application build, Multiboot2 validation, FAT16/ESP image validation, OVMF UEFI entry smoke, QEMU ISO boot and QEMU exception-injection self-test. At the time this report was finalized, its extended BIOS/ISO/UEFI/Ring 3/RAMFS/shell/VirtIO smoke step remained in progress. The exact-head VirtIO Runtime run [51369891986](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/51369891986) also remained in progress during QEMU installation. Neither is counted as passed in this snapshot.
+The exact-head Bootable Image Pipeline run [51369891879](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/51369891879) completed successfully. It passed UEFI application build, Multiboot2 validation, FAT16/ESP image validation, OVMF UEFI entry smoke, QEMU ISO boot, exception-injection self-test, direct-kernel/BIOS-stage1/ISO-stage1 boots, interactive serial-console shell commands, and QEMU VirtIO block read/write/flush/readback/restore. Its test-signed UEFI path loaded and verified KERNEL.EWI, called ExitBootServices, transferred to the kernel and reached the boot protocol; the tampered image was rejected. The test key was ephemeral and explicitly had `production_trust=0`; the ordinary UEFI path remains fail-closed because no production trust root is configured. The exact-head VirtIO Runtime run [51369891986](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/51369891986) was still in progress during QEMU setup and is not counted as passed.
 
 For comparison only, the predecessor head `34927a28b4454c86f2a975e2b210ea5c82770d7f` had a successful [VirtIO Runtime run](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/51369127684). Its QEMU serial log proved modern VirtIO block discovery, VERSION_1 and FLUSH negotiation, a bounded read, an out-of-range read refusal, last-sector write/flush/readback/restore, queue accounting and post-run raw-image restoration/hash. That test used a raw 64 MiB disk and logged `GPT scan error=invalid-metadata`; it did not mount AWEFS or prove partitioned filesystem persistence.
 
 The final source head has 5/7 completed workflow families passing and 2/7 still running. The central storage milestone remains incomplete: the boot storage handoff has no supervised storaged consumer, and QEMU has not yet mounted AWEFS from an AWEOS GPT partition across VM restarts. No physical hardware or production Secure Boot provisioning was tested.
+
+
+### Bootable Image Pipeline completion detail
+
+The completed extended smoke emitted successful checks for `qemu-kernel-direct`, `bios-stage1-img`, `iso-stage1`, `uefi-ovmf-fail-closed`, `serial-console-interactive` and `virtio-blk-real-read-write`. The signed UEFI test path logged `AWEOS:UEFI:EBS:DONE`, final boot-info map validation, kernel copy and kernel transfer; the tampered payload logged `AWEOS:UEFI:KERNEL:VERIFY:REJECTED`. This is QEMU/OVMF evidence, not physical-hardware compatibility or production Secure Boot provisioning. The raw VirtIO smoke disk is not the GPT AWEOS data volume; the separate exact-head VirtIO Runtime workflow remains pending.

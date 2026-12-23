@@ -71,3 +71,8 @@
 
 On `e1110fe85b0e71d356fc48a19dbc8d323aed1f2c`, Quality Gate, CI Pipeline and Cloud Security Gate passed with 1,209/0 across 59 targets, 1,194/0 across 57 targets and 1,232/0 across 66 targets respectively. Workspace Clippy is now included in the main CI pipeline and passed. OVMF UEFI entry smoke, QEMU ISO boot and exception-injection self-test passed. The extended boot smoke and VirtIO Runtime were still running when the checkpoint was written; they are not counted as passes here. See the Run 74 report for exact run links.
 
+
+
+### Bootable Image Pipeline result — Run 74
+
+The exact-head Bootable Image Pipeline passed OVMF UEFI entry smoke, QEMU ISO boot, direct-kernel/BIOS/ISO smoke, the interactive serial-console shell, exception injection, and raw VirtIO block read/write/flush/readback/restore. The test-only signed UEFI handoff reached ExitBootServices and kernel transfer; tampered KERNEL.EWI was rejected. The test key is ephemeral and not a production trust root. The raw VirtIO smoke disk is not the GPT AWEOS data partition, and the separate exact-head VirtIO Runtime run remains pending.

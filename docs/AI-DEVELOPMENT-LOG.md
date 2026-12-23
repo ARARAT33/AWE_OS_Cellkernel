@@ -2637,8 +2637,8 @@ On `e1110fe85b0e71d356fc48a19dbc8d323aed1f2c`:
 - Cloud Security Gate: 1,232 passed / 0 failed across 66 targets; security-focused tests, storage/network evidence, Clippy, dependency audit and release blocker gate passed.
 - Multi-Architecture image generation passed; no alternate-architecture runtime claim.
 - AOSIN installer build jobs passed; no end-user disk installation claim.
-- Bootable Image Pipeline had passed UEFI application build, Multiboot2 header, FAT16/ESP image validation, OVMF UEFI entry smoke, QEMU ISO boot and exception-injection self-test; the extended BIOS/ISO/UEFI/Ring 3/RAMFS/shell/VirtIO step was still in progress at report time.
-- VirtIO Runtime was still installing QEMU / awaiting its exact-head test at report time. The predecessor `34927a28` did pass QEMU raw VirtIO read/write/flush/readback/restore, but the raw disk had no AWEOS GPT partition and no AWEFS mount.
+- Bootable Image Pipeline [51369891879](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/51369891879) completed successfully: direct kernel, BIOS stage-1, ISO stage-1, OVMF fail-closed, interactive serial console and raw VirtIO read/write/flush/readback/restore all passed. The test-only ephemeral UEFI signing path reached ExitBootServices and kernel transfer; the tampered KERNEL.EWI image was rejected. Production trust remains unconfigured (`production_trust=0`).
+- VirtIO Runtime [51369891986](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/51369891986) remained in progress. The boot pipeline's raw VirtIO disk was not a GPT AWEOS data partition and did not mount AWEFS.
 
 The workspace Clippy failures on intermediate commit `f5970e1479ecf34b965e40eab2c2de3942755b29` were two `unused_mut` bindings in the test helper; both were removed, and the final-head Quality Gate and Cloud Security Clippy steps passed.
 
@@ -2647,3 +2647,8 @@ The workspace Clippy failures on intermediate commit `f5970e1479ecf34b965e40eab2
 No local Cargo/rustc/rustfmt/QEMU was available, so local validation is not claimed. No physical hardware was tested. The storage service handoff is still not consumed by a supervised storaged owner; no QEMU GPT AWEOS partition is mounted through the service handle; AWEFS reboot persistence, crash recovery and durable VFS inode/directory/file semantics are not proven. Production UEFI trust provisioning, a full desktop, full NIC-backed networking and end-user installation/recovery remain incomplete.
 
 Next: wire the boot handoff to a supervised storaged owner; create a QEMU GPT disk with one AWEOS data partition; mount AWEFS through the exclusive partition handle; prove format/write/flush/restart/remount/read and crash recovery; keep owner authority behind authenticated supervisor IPC.
+
+
+### Run 74 boot pipeline completion
+
+The exact-head [Bootable Image Pipeline](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/51369891879) completed successfully after the initial Run 74 snapshot. Extended QEMU smoke passed direct kernel, BIOS stage-1, ISO stage-1, fail-closed OVMF, interactive serial-console shell and raw VirtIO block read/write/flush/readback/restore. The test-signed UEFI path reached ExitBootServices and kernel transfer; the tampered KERNEL.EWI image was rejected. The key was ephemeral and not a production trust root. The exact-head [VirtIO Runtime](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/51369891986) remained in progress and is not counted as passed.
