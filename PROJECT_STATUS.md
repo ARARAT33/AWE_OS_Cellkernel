@@ -1,16 +1,30 @@
 # AWE_OS CellKernel — Project Status
 
-## Latest audit checkpoint — Run 72 (2026-12-22)
+## Latest audit checkpoint — Run 74 (2026-12-23)
 
-Source-code head: `1a07b49aae5b6e7173992696aa09b6895c73ba18`; this run is documentation/architecture-only and does not change kernel code. The recursive tree contains 582 paths, the workspace has 30 members plus the root manifest, and 11 workflow definitions are present.
+Final source-code head: `e1110fe85b0e71d356fc48a19dbc8d323aed1f2c`. The recursive tree contains 586 paths, the Cargo workspace has 30 members plus the root manifest, and 11 workflow definitions are present. All source changes were committed directly to `main` with expected-head fast-forward updates; no other branch or PR was used.
 
-All seven workflow families passed on this exact source head: [Quality Gate](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/51097946960), [CI Pipeline](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/51097947042), [VirtIO Runtime](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/51097947091), [Bootable Image Pipeline](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/51097947040), [Cloud Security](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/51097948266), [Multi-Architecture Images](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/51097947060) and [AOSIN Installers](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/51097947036). These results prove the recorded CI/build/QEMU paths only; they do not prove physical hardware, production Secure Boot, disk installation or persistent filesystem operation.
+Five of seven workflow families have completed successfully on this exact head:
+- [Quality Gate](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/51369891830): 1,209 passed / 0 failed across 59 targets; formatting, workspace check/tests, product-core evidence, workspace Clippy and UEFI loader check/Clippy passed.
+- [CI Pipeline](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/51369891894): 1,194 passed / 0 failed across 57 targets; workspace check/tests/format/Clippy and boot-image artifact generation/verification passed.
+- [Cloud Security Gate](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/51369891713): 1,232 passed / 0 failed across 66 targets; security-focused tests, storage/network evidence, Clippy, dependency audit and release-blocker contract passed.
+- [Multi-Architecture Images](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/51369891887) passed image generation; this is not alternate-architecture runtime proof.
+- [AOSIN Cross-Platform Installers](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/51369891822) passed installer build jobs; this is not an end-user disk-installation test.
 
-The most important newly verified storage blocker is partition identity: GPT scan takes the first present entry in GPT table order, while the boot publisher also falls back to whole-disk bounds when there are no partitions. No AWEOS data-partition type GUID is enforced. The current code is read-only at this stage, but this must be fixed before any AWEFS write or mount path is connected. `take_service_storage()` still has no runtime consumer; storaged remains metadata/cache-oriented; AWEFS mount can replay/clear journal records and write; the file layer is not persistent.
+The exact-head [Bootable Image Pipeline](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/51369891879) has passed kernel/UEFI builds, Multiboot2 validation, ESP image validation, OVMF UEFI entry smoke, QEMU ISO boot and the QEMU exception-injection self-test. Its extended BIOS/ISO/UEFI/Ring 3/RAMFS/shell/VirtIO smoke step is still running. The exact-head [VirtIO Runtime](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/51369891986) is also still running its QEMU setup and device test. Do not count either workflow as passed until its run concludes successfully.
 
-The local execution container has no Rust/Cargo/rustfmt/QEMU and cannot download a toolchain. No local test result is claimed. See [Run 72 report](docs/AI-DEVELOPMENT-LOG-2026-12-22-run72.md) and [Storage Runtime Next Gate](docs/STORAGE_RUNTIME_NEXT_GATE.md).
+The earlier exact-head [VirtIO Runtime run on `34927a28`](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/51369127684) did pass real QEMU VirtIO block I/O: device discovery, VERSION_1/FLUSH negotiation, bounded read, out-of-range refusal, write, flush, readback, restore and post-run image hash verification. The disk was a raw 64 MiB test disk; the boot log reported `GPT scan error=invalid-metadata`, so this does not prove a partitioned AWEOS volume or AWEFS reboot persistence.
 
-Next objective: define the AWEOS data-partition GUID, make GPT selection fail closed with no whole-disk fallback, bridge the exclusive device handle to AWEFS, and prove partition-contained format/write/remount/read before adding the QEMU reboot-persistence test.
+Run 74 repaired the Run 73 storage integration compile regression: duplicate test imports, missing `BLOCK_SIZE`/trait imports, a missing helper lifetime, formatting diffs and two Clippy `unused_mut` errors. The storage bridge now validates partial-sector buffers as `BufferTooSmall` while preserving `InvalidBlock` for zero-length I/O. GPT selection now rejects multiple AWEOS data partitions instead of selecting the first by table order. The CI pipeline now runs workspace Clippy on every push.
+
+Evidence correction: the AWEFS remount test uses an in-memory sentinel-disk backend. It verifies host-side remount and partition-relative boundaries, not real-device crash consistency or reboot persistence.
+
+Storage is still not a complete runtime subsystem. `take_service_storage()` has no supervised storaged owner; the QEMU VirtIO test uses a raw unpartitioned test disk; AWEFS is not yet mounted from a GPT AWEOS data partition on QEMU media; inode/directory/file semantics and durable VFS integration remain incomplete. The desktop, full NIC-backed networking, installer workflow, production Secure Boot trust provisioning and recovery UX are not production-ready. No physical hardware was tested. The local execution container has Git but no Cargo, Rust compiler, rustfmt or QEMU; exact-head GitHub Actions supplied the build/test/emulator evidence.
+
+Next objective: consume the single-shot boot storage handoff in a supervised storaged owner, prepare a GPT image with exactly one AWEOS data partition, mount AWEFS through the exclusive partition handle, then prove format/write/flush/VM restart/remount/read and crash recovery. Keep the owner token behind authenticated supervisor IPC.
+
+See [Run 74 engineering report](docs/AI-DEVELOPMENT-LOG-2026-12-23-run74.md) and [Storage Runtime Next Gate](docs/STORAGE_RUNTIME_NEXT_GATE.md).
+
 
 ---
 

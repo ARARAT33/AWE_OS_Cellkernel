@@ -2615,3 +2615,35 @@ See [Run 60 detailed engineering report](AI-DEVELOPMENT-LOG-2026-12-17-run60.md)
   `storaged`, then extend the QEMU smoke to format, write, reboot and remount
   a persistent volume, with a crash-injection variant.
 
+# Run 74 — 2026-12-23 — Restore the storage integration validation gate
+
+Starting main was `fe6deea486fd5e1d89140128f36bf4b6833c9ae1`; final source head is `e1110fe85b0e71d356fc48a19dbc8d323aed1f2c`. The run stayed on `main` only. Five fast-forward commits were made with expected-head checks; no branches, PRs, force pushes, history rewrites or ref deletions were used.
+
+## Source changes
+
+- Repaired the Run 73 storage integration test compile failures: removed duplicate `awe_storaged` imports, qualified the block-size constant, imported the `BlockDevice` trait, added the explicit backing-buffer lifetime to the GPT test helper and removed two unnecessary mutable bindings found by Clippy.
+- Applied rustfmt's reported layout changes in the GPT scanner and service-device bridge.
+- Made GPT scanning fail closed if more than one partition has the AWEOS data type GUID; added a non-overlapping duplicate-volume regression test.
+- Fixed partial-sector buffer validation in `ServiceBlockDevice`: non-empty non-sector-aligned buffers now map to `BufferTooSmall`; zero-length operations remain `InvalidBlock`.
+- Added workspace Clippy to `.github/workflows/ci.yml` so the main CI pipeline enforces the same workspace Clippy command used by the Quality Gate.
+- Corrected Run 73's report: the AWEFS remount test backend is an in-memory sentinel disk, not a physical disk.
+
+## Final-head CI evidence
+
+On `e1110fe85b0e71d356fc48a19dbc8d323aed1f2c`:
+
+- Quality Gate: 1,209 passed / 0 failed across 59 targets; formatting, workspace check/tests, product-core evidence, Clippy and UEFI loader check/Clippy passed.
+- CI Pipeline: 1,194 passed / 0 failed across 57 targets; workspace compilation/tests/format/Clippy and boot-image artifacts passed.
+- Cloud Security Gate: 1,232 passed / 0 failed across 66 targets; security-focused tests, storage/network evidence, Clippy, dependency audit and release blocker gate passed.
+- Multi-Architecture image generation passed; no alternate-architecture runtime claim.
+- AOSIN installer build jobs passed; no end-user disk installation claim.
+- Bootable Image Pipeline had passed UEFI application build, Multiboot2 header, FAT16/ESP image validation, OVMF UEFI entry smoke, QEMU ISO boot and exception-injection self-test; the extended BIOS/ISO/UEFI/Ring 3/RAMFS/shell/VirtIO step was still in progress at report time.
+- VirtIO Runtime was still installing QEMU / awaiting its exact-head test at report time. The predecessor `34927a28` did pass QEMU raw VirtIO read/write/flush/readback/restore, but the raw disk had no AWEOS GPT partition and no AWEFS mount.
+
+The workspace Clippy failures on intermediate commit `f5970e1479ecf34b965e40eab2c2de3942755b29` were two `unused_mut` bindings in the test helper; both were removed, and the final-head Quality Gate and Cloud Security Clippy steps passed.
+
+## Remaining limits and next objective
+
+No local Cargo/rustc/rustfmt/QEMU was available, so local validation is not claimed. No physical hardware was tested. The storage service handoff is still not consumed by a supervised storaged owner; no QEMU GPT AWEOS partition is mounted through the service handle; AWEFS reboot persistence, crash recovery and durable VFS inode/directory/file semantics are not proven. Production UEFI trust provisioning, a full desktop, full NIC-backed networking and end-user installation/recovery remain incomplete.
+
+Next: wire the boot handoff to a supervised storaged owner; create a QEMU GPT disk with one AWEOS data partition; mount AWEFS through the exclusive partition handle; prove format/write/flush/restart/remount/read and crash recovery; keep owner authority behind authenticated supervisor IPC.

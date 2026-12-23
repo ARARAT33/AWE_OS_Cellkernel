@@ -66,3 +66,8 @@
 - Files/inodes/directories or file-manager persistence.
 - QEMU filesystem reboot persistence or device-backed crash recovery.
 - Physical hardware compatibility or production Secure Boot provisioning.
+
+## Run 74 exact-head evidence
+
+On `e1110fe85b0e71d356fc48a19dbc8d323aed1f2c`, Quality Gate, CI Pipeline and Cloud Security Gate passed with 1,209/0 across 59 targets, 1,194/0 across 57 targets and 1,232/0 across 66 targets respectively. Workspace Clippy is now included in the main CI pipeline and passed. OVMF UEFI entry smoke, QEMU ISO boot and exception-injection self-test passed. The extended boot smoke and VirtIO Runtime were still running when the checkpoint was written; they are not counted as passes here. See the Run 74 report for exact run links.
+
