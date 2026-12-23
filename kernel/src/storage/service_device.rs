@@ -13,8 +13,8 @@
 //! supervisor/IPC boundary must exist before this type is reachable from
 //! untrusted processes.
 
-use super::sector_device::{SECTOR_SIZE, SectorDevice, validate_sector_range};
 use super::StorageError;
+use super::sector_device::{SECTOR_SIZE, SectorDevice, validate_sector_range};
 use awe_storaged::{
     DeviceCapabilities, DeviceError, ExclusivePartitionDevice, OwnerToken, PartitionBounds,
     SectorIo,
@@ -241,7 +241,10 @@ mod tests {
             bridge.read_sectors(0, &mut buffer),
             Err(StorageError::Permission)
         );
-        assert_eq!(bridge.write_sectors(0, &buffer), Err(StorageError::Permission));
+        assert_eq!(
+            bridge.write_sectors(0, &buffer),
+            Err(StorageError::Permission)
+        );
         assert_eq!(bridge.flush(), Err(StorageError::Permission));
     }
 
@@ -271,7 +274,10 @@ mod tests {
             bridge.read_sectors(0, &mut buffer[..SECTOR_SIZE / 2]),
             Err(StorageError::BufferTooSmall)
         );
-        assert_eq!(bridge.write_sectors(0, &[]), Err(StorageError::InvalidBlock));
+        assert_eq!(
+            bridge.write_sectors(0, &[]),
+            Err(StorageError::InvalidBlock)
+        );
     }
 
     #[test]

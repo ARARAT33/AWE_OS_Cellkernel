@@ -40,8 +40,7 @@ pub const BLOCK_SIZE: usize = 4096;
 /// every other type (ESP, vendor, unknown) is invisible to the
 /// storage-service path. See docs/STORAGE_RUNTIME_NEXT_GATE.md.
 pub const AWEOS_DATA_PARTITION_TYPE_GUID: [u8; 16] = [
-    0xe0, 0x05, 0xa1, 0x5e, 0x00, 0x00, 0xa1, 0x4e, 0xb7, 0xd3, 0x9c, 0x2f, 0x5e, 0x3b, 0x1d,
-    0x0a,
+    0xe0, 0x05, 0xa1, 0x5e, 0x00, 0x00, 0xa1, 0x4e, 0xb7, 0xd3, 0x9c, 0x2f, 0x5e, 0x3b, 0x1d, 0x0a,
 ];
 
 /// True only for the exact AWEOS data-partition type GUID: no prefix
@@ -197,11 +196,18 @@ pub fn scan_gpt<D: BlockDevice>(device: &mut D) -> Result<GptScanSummary, Storag
     }
     gpt::validate_partition_set(&present[..partitions])?;
     let partitions = partitions as u16;
-    let aweos_partition = found
-        .iter()
-        .flatten()
-        .find(|partition| is_aweos_data_partition(partition))
-        .copied();
+    // The current storage policy supports exactly one AWEOS data volume.
+    // Multiple matching partitions are ambiguous and must not silently
+    // select whichever entry happens to appear first in the GPT array.
+    let mut aweos_partition = None;
+    for partition in found.iter().flatten() {
+        if is_aweos_data_partition(partition) {
+            if aweos_partition.is_some() {
+                return Err(StorageError::InvalidMetadata);
+            }
+            aweos_partition = Some(*partition);
+        }
+    }
     Ok(GptScanSummary {
         header,
         partitions,
@@ -308,8 +314,8 @@ mod tests {
     }
 
     const ESP_TYPE_GUID: [u8; 16] = [
-        0x28, 0x73, 0x2a, 0xc1, 0x1f, 0xf8, 0xd2, 0x11, 0xba, 0x4b, 0x00, 0xa0, 0xc9, 0x3e,
-        0xc9, 0x3b,
+        0x28, 0x73, 0x2a, 0xc1, 0x1f, 0xf8, 0xd2, 0x11, 0xba, 0x4b, 0x00, 0xa0, 0xc9, 0x3e, 0xc9,
+        0x3b,
     ];
     const UNKNOWN_TYPE_GUID: [u8; 16] = [0x77; 16];
 
@@ -325,7 +331,9 @@ mod tests {
         );
         let summary = scan_gpt(&mut disk).expect("scan GPT");
         assert_eq!(summary.partitions, 2);
-        let selected = summary.aweos_partition.expect("AWEOS data partition selected");
+        let selected = summary
+            .aweos_partition
+            .expect("AWEOS data partition selected");
         assert_eq!(selected.type_guid, AWEOS_DATA_PARTITION_TYPE_GUID);
         assert_eq!(selected.first_lba, 204);
         assert_eq!(selected.last_lba, 255);
@@ -342,7 +350,9 @@ mod tests {
             ],
         );
         let summary = scan_gpt(&mut disk).expect("scan GPT");
-        let selected = summary.aweos_partition.expect("AWEOS data partition selected");
+        let selected = summary
+            .aweos_partition
+            .expect("AWEOS data partition selected");
         assert_eq!((selected.first_lba, selected.last_lba), (204, 255));
     }
 
@@ -361,6 +371,23 @@ mod tests {
             let mut disk = gpt_test_disk(&mut backing, &[]);
             assert_eq!(scan_gpt(&mut disk).expect("scan").aweos_partition, None);
         }
+    }
+
+    #[test]
+    fn gpt_selection_rejects_multiple_aweos_data_partitions() {
+        let mut backing = std::vec![0u8; 0];
+        let mut disk = gpt_test_disk(
+            &mut backing,
+            &[
+                (AWEOS_DATA_PARTITION_TYPE_GUID, 204, 255),
+                (AWEOS_DATA_PARTITION_TYPE_GUID, 300, 351),
+            ],
+        );
+        assert_eq!(
+            scan_gpt(&mut disk),
+            Err(StorageError::InvalidMetadata),
+            "ambiguous AWEOS data volumes must not be selected by GPT entry order"
+        );
     }
 
     #[test]

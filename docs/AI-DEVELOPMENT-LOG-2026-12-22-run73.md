@@ -68,7 +68,7 @@ an ESP and an AWEOS data partition is GPT-scanned, the AWEOS partition is
 granted to an `ExclusivePartitionDevice`, bridged through
 `ServiceBlockDevice`, explicitly formatted with AWEFS, written, then the
 whole stack (volume -> adapter -> bridge -> handle) is torn down and rebuilt
-from the same physical disk. The remount replays the journal, re-reads the
+from the same in-memory sentinel-disk backend. The remount replays the journal, re-reads the
 persisted allocation bitmap (`used_blocks() == 2`) and verifies both payload
 blocks byte-for-byte. Both sentinel sectors and the superblock location
 (`AWE1` at the partition start, nowhere else) are asserted.
@@ -103,3 +103,6 @@ blocks byte-for-byte. Both sentinel sectors and the superblock location
    `take_service_storage()` exactly once at service start.
 4. Criterion 7: persistent inode/directory/file semantics on AWEFS, then
    VFS/shell/file-manager wiring.
+
+
+**Evidence clarification (Run 74):** the Run 73 `SentinelSectorDisk` implements an in-memory host-test backend. Reconstructing the wrapper stack around the same backend object proves AWEFS remount behavior and partition-relative isolation in the host test; it does **not** prove power-loss durability, QEMU device persistence, or a real physical disk reboot. Those remain separate acceptance gates.

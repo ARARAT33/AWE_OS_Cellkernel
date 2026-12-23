@@ -1,7 +1,17 @@
 # Storage Runtime Next Gate
 
-**Status:** design/acceptance contract only; not implemented.  
-**Baseline source head:** `1a07b49aae5b6e7173992696aa09b6895c73ba18`.
+**Status:** partially implemented in source on `main`; exact-head CI repair and QEMU persistence are still pending.  
+**Implementation head:** `fe6deea486fd5e1d89140128f36bf4b6833c9ae1` (Run 73).  
+**Run 74 repair target:** duplicate-import/format fixes plus ambiguous-volume rejection; no runtime persistence claim is made until CI passes.
+
+## Implemented in source (Run 73; CI repair pending)
+
+- A fixed AWEOS data-partition type GUID is defined in GPT on-disk byte order.
+- GPT scan selects by exact type GUID, independent of partition-entry order.
+- Unpartitioned, ESP-only and unknown-type-only disks produce no AWEOS handle; whole-disk fallback is removed.
+- The exclusive storaged partition handle is adapted to the kernel sector-device interface with partition-relative addressing and explicit permission errors.
+- A host integration test formats and remounts AWEFS over an in-memory sentinel disk and checks the surrounding sectors. This is not QEMU or physical-device persistence evidence.
+- Run 74 additionally rejects more than one matching AWEOS data partition instead of silently selecting the first.
 
 ## Safety invariants
 
@@ -52,7 +62,7 @@
 ## Not yet proven
 
 - A running storaged process or service loop consuming the boot handle.
-- AWEFS mounted on the real QEMU VirtIO partition.
+- AWEFS mounted on the real QEMU VirtIO partition, including reboot/remount.
 - Files/inodes/directories or file-manager persistence.
 - QEMU filesystem reboot persistence or device-backed crash recovery.
 - Physical hardware compatibility or production Secure Boot provisioning.

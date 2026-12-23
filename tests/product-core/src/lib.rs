@@ -1308,13 +1308,9 @@ mod storaged_exclusive_device {
         );
     }
 
-    use awe_storaged::{
-        DeviceCapabilities, DeviceError, ExclusivePartitionDevice, OwnerToken, PartitionBounds,
-        SectorIo,
-    };
     use aweos_kernel::storage::{
-        AWEOS_DATA_PARTITION_TYPE_GUID, AwefsVolume, ServiceBlockDevice, SectorBlockAdapter,
-        crc32, scan_gpt,
+        AWEOS_DATA_PARTITION_TYPE_GUID, AwefsVolume, SectorBlockAdapter, ServiceBlockDevice, crc32,
+        scan_gpt,
     };
 
     /// Sentinel-aware 512-byte-sector test backend implementing both the
@@ -1439,7 +1435,7 @@ mod storaged_exclusive_device {
         let mut disk = SentinelSectorDisk::new();
         disk.set_sector_word(SENTINEL_BEFORE, 0x5E1A_BEEF);
         disk.set_sector_word(SENTINEL_AFTER, 0x5E1A_CAFE);
-        let mut block = [0u8; BLOCK_SIZE];
+        let mut block = [0u8; aweos_kernel::storage::BLOCK_SIZE];
         let header_offset = 512usize;
         block[header_offset..header_offset + 8]
             .copy_from_slice(&aweos_kernel::storage::gpt::GPT_SIGNATURE);
@@ -1479,8 +1475,7 @@ mod storaged_exclusive_device {
         }
         let entry_size = aweos_kernel::storage::gpt::GPT_PARTITION_ENTRY_MIN_SIZE;
         let partition_crc = crc32(&block[1024..1024 + 2 * entry_size]);
-        block[header_offset + 88..header_offset + 92]
-            .copy_from_slice(&partition_crc.to_le_bytes());
+        block[header_offset + 88..header_offset + 92].copy_from_slice(&partition_crc.to_le_bytes());
         let mut header_copy = block;
         header_copy[header_offset + 16..header_offset + 20].fill(0);
         let header_crc = crc32(
@@ -1517,8 +1512,7 @@ mod storaged_exclusive_device {
             DISK_SECTORS,
         )
         .expect("partition bounds");
-        let handle =
-            ExclusivePartitionDevice::new(disk, bounds, FULL_CAPS, OWNER).expect("handle");
+        let handle = ExclusivePartitionDevice::new(disk, bounds, FULL_CAPS, OWNER).expect("handle");
         let bridge = ServiceBlockDevice::new(handle, OWNER);
         let mut volume_adapter = SectorBlockAdapter::new(bridge, false).expect("volume adapter");
         assert_eq!(volume_adapter.block_count(), PART_SECTORS / 8);
@@ -1529,14 +1523,14 @@ mod storaged_exclusive_device {
         let (mut volume, _report) = AwefsVolume::mount(volume_adapter).expect("mount");
         let block_a = volume.alloc_block().expect("alloc a");
         let block_b = volume.alloc_block().expect("alloc b");
-        let mut payload_a = [0u8; BLOCK_SIZE];
+        let mut payload_a = [0u8; aweos_kernel::storage::BLOCK_SIZE];
         for (index, byte) in payload_a.iter_mut().enumerate() {
             *byte = (index % 251) as u8;
         }
-        let payload_b = [0x5Au8; BLOCK_SIZE];
+        let payload_b = [0x5Au8; aweos_kernel::storage::BLOCK_SIZE];
         volume.write_block(block_a, &payload_a).expect("write a");
         volume.write_block(block_b, &payload_b).expect("write b");
-        let mut check = [0u8; BLOCK_SIZE];
+        let mut check = [0u8; aweos_kernel::storage::BLOCK_SIZE];
         volume.read_block(block_a, &mut check).expect("read a");
         assert_eq!(check, payload_a);
 
@@ -1573,5 +1567,4 @@ mod storaged_exclusive_device {
             .expect("read b after remount");
         assert_eq!(check, payload_b);
     }
-
 }
