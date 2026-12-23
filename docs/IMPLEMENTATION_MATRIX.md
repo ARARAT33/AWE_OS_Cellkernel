@@ -28,3 +28,5 @@
 | MOD-L01 | Phase L | AI/ML Hardware & Execution Runtime | `kernel/src/ai/mod.rs` | NPU/GPU device abstraction, Tensor allocator, Model loader | Generic | Complete | Unit Passed | Integrated | Hardware NPU accelerator MMIO |
 | MOD-M01 | Phase M | Developer Tools & Scripting Engine | `tools/awescript/*`, `tools/awe-cli/*` | AWE-Script interpreter, CLI package builder | Generic | Complete | Unit Passed | Integrated | None |
 | MOD-N01 | Phase N | Applications & Native Desktop System | `services/ayui/src/shell.rs`, `apps/` | Terminal emulator, File manager, Desktop environment | Generic | Complete | Unit Passed | Integrated | User input hardware interrupt |
+
+**Graphics stack (CI run 51237246556 — ALL GREEN):** 8x16 bitmap font (95 glyphs), BGRX 32bpp framebuffer (put_pixel/fill_rect/draw_char/draw_text/draw_border/clear), graphical desktop (top panel + welcome window + taskbar), PS/2 keyboard scancode set-1 to ASCII with shift/ctrl/alt. 542 lines of gfx code, clippy clean.
