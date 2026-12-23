@@ -161,10 +161,10 @@ mod tests {
     use super::*;
 
     fn test_fb() -> Framebuffer {
-        // 8×8 framebuffer in a 256-byte buffer
-        static mut BUF: [u8; 256] = [0; 256];
+        // 8×8 framebuffer in a stack buffer
+        let mut buf = [0u8; 256];
         Framebuffer::new(
-            unsafe { core::ptr::addr_of_mut!(BUF) as u64 },
+            buf.as_mut_ptr() as u64,
             256,
             8,
             8,

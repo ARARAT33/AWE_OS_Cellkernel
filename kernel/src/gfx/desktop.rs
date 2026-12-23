@@ -174,13 +174,13 @@ mod tests {
 
     #[test]
     fn desktop_draws_to_framebuffer() {
-        // Small framebuffer in a static buffer (32×32 @ 4 bpp = 4096 bytes)
+        // Small framebuffer in a stack buffer (32×32 @ 4 bpp = 4096 bytes)
         const W: u32 = 32;
         const H: u32 = 32;
-        static mut BUF: [u8; 4096] = [0; 4096];
+        let mut buf = [0u8; 4096];
         let size = (W * H * BYTES_PER_PIXEL as u32) as u64;
         let fb = Framebuffer::new(
-            unsafe { core::ptr::addr_of_mut!(BUF) as u64 },
+            buf.as_mut_ptr() as u64,
             size,
             W,
             H,
@@ -189,6 +189,6 @@ mod tests {
         .unwrap();
         draw_desktop(&fb);
         // After drawing, some pixels should be non-zero
-        assert!(unsafe { BUF.iter().any(|&b| b != 0) });
+        assert!(buf.iter().any(|&b| b != 0));
     }
 }
