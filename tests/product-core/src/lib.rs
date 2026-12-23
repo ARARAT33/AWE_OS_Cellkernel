@@ -1485,12 +1485,12 @@ mod storaged_exclusive_device {
         block[header_offset + 16..header_offset + 20].copy_from_slice(&header_crc.to_le_bytes());
         let mut gpt_adapter = SectorBlockAdapter::new(disk, false).expect("GPT adapter");
         gpt_adapter.write_block(0, &block).expect("write GPT");
-        let mut disk = gpt_adapter.into_inner();
+        let disk = gpt_adapter.into_inner();
 
         // 2. The scan must select the AWEOS data partition by type.
         let mut gpt_adapter = SectorBlockAdapter::new(disk, false).expect("scan adapter");
         let summary = scan_gpt(&mut gpt_adapter).expect("GPT scan");
-        let mut disk = gpt_adapter.into_inner();
+        let disk = gpt_adapter.into_inner();
         assert_eq!(summary.partitions, 2);
         let partition = summary
             .aweos_partition

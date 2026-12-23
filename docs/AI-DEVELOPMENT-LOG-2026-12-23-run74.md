@@ -72,3 +72,10 @@ The named lifetime and `BlockDevice` import fixed compilation. On this head:
 - The bridge now uses `div_ceil(SECTOR_SIZE)` only to derive the expected sector count for validation. A zero-length buffer still derives zero sectors and remains `InvalidBlock`; a non-sector-aligned non-empty buffer derives the next sector count and is rejected as `BufferTooSmall` before backend I/O. The test now checks both partial-sector reads and writes.
 
 No successful workspace test result is claimed until a fresh exact-head run passes.
+
+
+## 9. CI repair iteration 3 — Clippy findings on `f5970e1479ecf34b965e40eab2c2de3942755b29`
+
+The workspace Clippy step is now part of `.github/workflows/ci.yml`. The Quality Gate and Cloud Security Gate both reached Clippy and reported two `unused_mut` errors in the new product-core storage test: the GPT adapter's inner disk was moved into a later adapter and then read through shared references, so neither binding needed to be mutable. Both `let mut disk = gpt_adapter.into_inner()` bindings are changed to `let disk = ...`.
+
+The previous exact-head CI and VirtIO results remain valid for `34927a28`: the workspace check/test/fmt/image build passed, and the VirtIO QEMU runtime job passed. The new Clippy-enabled commit must be validated independently.
