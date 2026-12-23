@@ -60,3 +60,15 @@ The new GitHub Actions run confirmed the formatting repair: the Quality Gate `Ch
 - These are source/test compile errors. The QEMU exception-injection job had not yet provided runtime evidence at the time this iteration was prepared.
 
 Iteration 2 adds the explicit `'a` lifetime to `gpt_test_disk` and imports the `BlockDevice` trait. No local Cargo or QEMU run is possible in this execution container; the next exact-main CI run is the validation authority.
+
+
+## 8. CI repair iteration 2 — exact-head result on `115c3a2a09012275b10cd49aab40bf5924bb5be9`
+
+The named lifetime and `BlockDevice` import fixed compilation. On this head:
+
+- Quality Gate: formatting passed; workspace check passed; workspace tests reported 839 passed and 1 failed.
+- CI Pipeline: workspace compilation passed; workspace tests failed on the same single kernel test.
+- The failing test was `storage::service_device::tests::bridge_out_of_bounds_and_bad_buffers_fail_closed`: a 256-byte buffer was converted to `len / 512 == 0`, so the zero-sector guard returned `InvalidBlock` before the intended `BufferTooSmall` mismatch check.
+- The bridge now uses `div_ceil(SECTOR_SIZE)` only to derive the expected sector count for validation. A zero-length buffer still derives zero sectors and remains `InvalidBlock`; a non-sector-aligned non-empty buffer derives the next sector count and is rejected as `BufferTooSmall` before backend I/O. The test now checks both partial-sector reads and writes.
+
+No successful workspace test result is claimed until a fresh exact-head run passes.

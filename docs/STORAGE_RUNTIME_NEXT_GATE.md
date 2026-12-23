@@ -2,7 +2,7 @@
 
 **Status:** partially implemented in source on `main`; exact-head CI repair and QEMU persistence are still pending.  
 **Implementation head:** `fe6deea486fd5e1d89140128f36bf4b6833c9ae1` (Run 73).  
-**Run 74 repair target:** duplicate-import/format fixes and ambiguous-volume rejection are committed; format checks passed on `6b2769`, while workspace compilation exposed a missing helper lifetime and a missing `BlockDevice` trait import. Runtime persistence remains unproven until exact-head CI and QEMU reboot tests pass.
+**Run 74 repair target:** duplicate-import/format fixes and ambiguous-volume rejection are committed; format checks passed on `6b2769`, while workspace compilation exposed a missing helper lifetime and a missing `BlockDevice` trait import. On `115c3a2`, formatting and workspace compilation passed, but 839/840 kernel tests passed because partial-sector buffer validation returned `InvalidBlock` instead of `BufferTooSmall`. Run 74 iteration 3 fixes the validation-length calculation. Runtime persistence remains unproven until exact-head CI and QEMU reboot tests pass.
 
 ## Implemented in source (Run 73; CI repair pending)
 

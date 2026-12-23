@@ -78,7 +78,7 @@ impl<S: SectorIo> SectorDevice for ServiceBlockDevice<S> {
         validate_sector_range(
             self.capacity_sectors(),
             sector,
-            out.len() / SECTOR_SIZE,
+            out.len().div_ceil(SECTOR_SIZE),
             out.len(),
         )?;
         self.handle
@@ -90,7 +90,7 @@ impl<S: SectorIo> SectorDevice for ServiceBlockDevice<S> {
         validate_sector_range(
             self.capacity_sectors(),
             sector,
-            data.len() / SECTOR_SIZE,
+            data.len().div_ceil(SECTOR_SIZE),
             data.len(),
         )?;
         self.handle
@@ -272,6 +272,10 @@ mod tests {
         );
         assert_eq!(
             bridge.read_sectors(0, &mut buffer[..SECTOR_SIZE / 2]),
+            Err(StorageError::BufferTooSmall)
+        );
+        assert_eq!(
+            bridge.write_sectors(0, &buffer[..SECTOR_SIZE / 2]),
             Err(StorageError::BufferTooSmall)
         );
         assert_eq!(
