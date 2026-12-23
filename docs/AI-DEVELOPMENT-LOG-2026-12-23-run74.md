@@ -49,3 +49,14 @@
 ## 6. Next objective
 
 After exact-head CI is green, wire the single-shot boot storage handle into a supervised storaged owner, then add a QEMU test that uses the same GPT/VirtIO image across VM restarts and validates format-on-request, write, flush, remount, readback and crash recovery. Do not expose the plain `OwnerToken` to untrusted processes before authenticated kernel/supervisor IPC exists.
+
+
+## 7. CI repair iteration 1 — exact-head result on `6b27693506835b95e3028f70aa0afe2b488d6725`
+
+The new GitHub Actions run confirmed the formatting repair: the Quality Gate `Check formatting` step and the Cloud Security Gate `Format workspace` step both passed. Compilation then exposed three additional issues in the Run 73 host integration tests:
+
+- Rust E0106: `gpt_test_disk` returned `RamBlockDevice<'_>` while borrowing both `backing` and `entries`; the returned device must be explicitly tied to the backing buffer with a named lifetime.
+- Rust E0599: `BlockDevice` was not imported into the product-core test module, so the `write_block` and `block_count` trait methods were not in scope.
+- These are source/test compile errors. The QEMU exception-injection job had not yet provided runtime evidence at the time this iteration was prepared.
+
+Iteration 2 adds the explicit `'a` lifetime to `gpt_test_disk` and imports the `BlockDevice` trait. No local Cargo or QEMU run is possible in this execution container; the next exact-main CI run is the validation authority.

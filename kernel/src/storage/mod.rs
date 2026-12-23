@@ -265,10 +265,10 @@ mod tests {
     /// Minimal valid GPT with the given present partitions. The entry
     /// array sits at LBA 2 (byte 1024), one 128-byte entry each, with
     /// unique GUIDs derived from the entry index.
-    fn gpt_test_disk(
-        backing: &mut std::vec::Vec<u8>,
+    fn gpt_test_disk<'a>(
+        backing: &'a mut std::vec::Vec<u8>,
         entries: &[([u8; 16], u64, u64)],
-    ) -> RamBlockDevice<'_> {
+    ) -> RamBlockDevice<'a> {
         backing.clear();
         backing.resize(RAMDISK_BYTES, 0);
         let storage: &mut [u8; RAMDISK_BYTES] = backing

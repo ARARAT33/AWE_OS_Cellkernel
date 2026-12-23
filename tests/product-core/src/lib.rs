@@ -1309,8 +1309,8 @@ mod storaged_exclusive_device {
     }
 
     use aweos_kernel::storage::{
-        AWEOS_DATA_PARTITION_TYPE_GUID, AwefsVolume, SectorBlockAdapter, ServiceBlockDevice, crc32,
-        scan_gpt,
+        AWEOS_DATA_PARTITION_TYPE_GUID, AwefsVolume, BlockDevice, SectorBlockAdapter,
+        ServiceBlockDevice, crc32, scan_gpt,
     };
 
     /// Sentinel-aware 512-byte-sector test backend implementing both the
