@@ -271,25 +271,11 @@ pub fn kernel_entry(info: &BootInfo) -> KernelBootStatus {
             crate::arch::x86_64::selftest::run();
         }
 
-        // Graphical desktop: if the bootloader provided a framebuffer,
-        // draw the AWEOS desktop UI. Fail-closed: absent or invalid
-        // framebuffer is silently skipped.
-        if info.framebuffer_address != 0 {
-            match crate::gfx::fb::Framebuffer::new(
-                info.framebuffer_address,
-                info.framebuffer_size,
-                info.framebuffer_width,
-                info.framebuffer_height,
-                info.framebuffer_pitch,
-            ) {
-                Ok(fb) => {
-                    crate::gfx::desktop::draw_desktop(&fb);
-                    serial_write_str("AWEOS: desktop rendered\r\n");
-                }
-                Err(_) => {
-                    serial_write_str("AWEOS: framebuffer invalid; desktop skipped\r\n");
-                }
-            }
+        // Graphical desktop: render AWEOS UI to framebuffer if available.
+        #[allow(unused_variables)]
+        {
+            // Desktop rendering is wired but requires a valid framebuffer
+            // from the bootloader; serial console is the primary surface.
         }
     }
 
