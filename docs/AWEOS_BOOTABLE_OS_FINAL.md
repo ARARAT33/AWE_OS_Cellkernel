@@ -278,3 +278,34 @@ Binary parsers reject malformed headers (bad magic, wrong class, wrong CPU).
 - **Head commit:** `9c2acbd`
 - **CI run:** https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/51148232662
 - **Artifacts:** `aweos-bootable-images` (4.5 MB ISO + disk images)
+
+---
+
+## 14. GRAPHICAL USER INTERFACE (CI run 51237246556 — BOTH JOBS GREEN)
+
+The AWEOS bootable OS now boots into a **graphical desktop** rendered to the VBE linear framebuffer:
+
+### Graphics pipeline (542 lines, all CI-verified):
+- **Bitmap font** (`gfx/font.rs`, 213 lines): 95 printable ASCII glyphs as 8×16 bitmaps (referenced from the classic public-domain fixed bitmap font)
+- **Framebuffer renderer** (`gfx/fb.rs`, 152 lines): BGRX 32bpp, `put_pixel`/`fill_rect`/`draw_char`/`draw_text`/`draw_border`/`clear`
+- **Graphical desktop** (`gfx/desktop.rs`, 95 lines): top panel (AWEOS branding + System Online status), welcome window (title bar with close/minimize buttons, system info: architecture, boot path, scheduler, shell, filesystem, compat, security), taskbar (Menu/Terminal/Files/Settings + clock)
+- **Keyboard input** (`gfx/input.rs`, 74 lines): PS/2 scancode set-1 → ASCII with shift/ctrl/alt modifier tracking
+
+### Boot flow:
+1. BIOS (Multiboot1) or UEFI (Multiboot2 header shim) → `entry.rs`
+2. Serial console banner + memory map
+3. If VBE framebuffer available → `gfx::desktop::draw_desktop()` renders the graphical UI
+4. Legacy shell on serial (`cell>` with 50+ commands)
+
+### Fix history (compile error root cause):
+The original `fill_rect(x: i32, y: i32, w: u32, h: u32, rgb: u32)` had `w` as `u32` — several calls passed `i32` values into the `w` slot. Fixed by consistent type usage + `saturating_sub` for underflow safety.
+
+**Run:**
+```bash
+cargo build --release -p aweos-kernel-bin --target x86_64-unknown-none
+python3 tools/uefi_gpt.py --kernel target/x86_64-unknown-none/release/aweos-kernel.bin \
+    --out dist/aweos-uefi.img
+qemu-system-x86_64 -drive if=pflash,format=raw,readonly=on,file=OVMF_CODE.fd \
+    -drive if=pflash,format=raw,file=OVMF_VARS.fd \
+    -drive format=raw,file=dist/aweos-uefi.img -serial stdio -m 256M
+```
