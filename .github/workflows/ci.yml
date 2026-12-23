@@ -32,6 +32,9 @@ jobs:
       - name: Validate Formatting
         run: cargo fmt --all --check
 
+      - name: Run Workspace Clippy
+        run: cargo clippy --workspace --all-targets -- -D warnings -A dead_code -A unused_attributes -A bad_asm_style -A unused_imports
+
       - name: Build Boot Images
         run: ./scripts/build-images.sh
 
