@@ -89,46 +89,61 @@ impl Framebuffer {
         let y0 = y.max(0) as u32;
         let x1 = ((x + w as i32).max(0) as u32).min(self.width);
         let y1 = ((y + h as i32).max(0) as u32).min(self.height);
-        for yy in y0..y1 {
-            for xx in x0..x1 {
+        let mut yy = y0;
+        while yy < y1 {
+            let mut xx = x0;
+            while xx < x1 {
                 self.put_pixel(xx, yy, rgb);
+                xx += 1;
             }
+            yy += 1;
         }
     }
 
     pub fn draw_border(&self, x: i32, y: i32, w: u32, h: u32, rgb: u32) {
         let x1 = x + (w as i32) - 1;
         let y1 = y + (h as i32) - 1;
-        for xx in x..=x1 {
+        let mut xx = x;
+        while xx <= x1 {
             self.put_pixel(xx as u32, y as u32, rgb);
             self.put_pixel(xx as u32, y1 as u32, rgb);
+            xx += 1;
         }
-        for yy in y..=y1 {
+        let mut yy = y;
+        while yy <= y1 {
             self.put_pixel(x as u32, yy as u32, rgb);
             self.put_pixel(x1 as u32, yy as u32, rgb);
+            yy += 1;
         }
     }
 
     pub fn draw_char(&self, x: u32, y: u32, ch: u8, fg: u32, bg: u32) {
         let g = font::glyph(ch);
-        for row in 0..font::GLYPH_HEIGHT {
+        let mut row = 0usize;
+        while row < 16 {
             let bits = g[row];
-            for col in 0..font::GLYPH_WIDTH {
-                let on = (bits >> (7 - col)) & 1 != 0;
+            let mut col = 0usize;
+            while col < 8 {
+                let on = (bits >> (7u8 - col as u8)) & 1u8 != 0u8;
                 let color = if on { fg } else { bg };
                 self.put_pixel(x + col as u32, y + row as u32, color);
+                col += 1;
             }
+            row += 1;
         }
     }
 
     pub fn draw_text(&self, x: u32, y: u32, text: &str, fg: u32, bg: u32) -> u32 {
+        let bytes = text.as_bytes();
         let mut cx = x;
-        for &b in text.as_bytes() {
-            if b == b'\n' {
-                continue;
+        let mut i = 0usize;
+        while i < bytes.len() {
+            let b = bytes[i];
+            if b != b'\n' {
+                self.draw_char(cx, y, b, fg, bg);
+                cx += 8;
             }
-            self.draw_char(cx, y, b, fg, bg);
-            cx += font::GLYPH_WIDTH as u32;
+            i += 1;
         }
         cx
     }

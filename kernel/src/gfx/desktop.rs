@@ -25,10 +25,12 @@ pub fn draw_desktop(fb: &Framebuffer) {
     let w = fb.width();
     let h = fb.height();
     fb.clear(COL_DESKTOP_BG);
-    for y in 0..h {
+    let mut y = 0u32;
+    while y < h {
         let band = (y * 8 / h.max(1)) as u32;
         let shade = 0x1A2332u32.wrapping_sub(band.wrapping_mul(0x010204));
         fb.fill_rect(0, y as i32, w, 1, shade);
+        y += 1;
     }
     draw_panel(fb, w);
     draw_welcome_window(fb, w, h);
@@ -75,7 +77,7 @@ fn draw_welcome_window(fb: &Framebuffer, screen_w: u32, screen_h: u32) {
     fb.fill_rect(tx as i32, ty as i32 + 4, win_w - WINDOW_PADDING * 2, 1, COL_DIVIDER);
     ty += line_h + 4;
 
-    let info = [
+    let info: [&str; 7] = [
         "Architecture : x86_64 (long mode)",
         "Boot path    : Multiboot1/2 + UEFI",
         "Scheduler    : preemptive, ring 0/3",
@@ -84,9 +86,11 @@ fn draw_welcome_window(fb: &Framebuffer, screen_w: u32, screen_h: u32) {
         "Compat       : Linux/Win/macOS/Android",
         "Security     : capability-based",
     ];
-    for line in &info {
-        fb.draw_text(tx, ty, *line, COL_TEXT_SECONDARY, COL_WINDOW_BG);
+    let mut idx = 0usize;
+    while idx < 7 {
+        fb.draw_text(tx, ty, info[idx], COL_TEXT_SECONDARY, COL_WINDOW_BG);
         ty += line_h;
+        idx += 1;
     }
 
     fb.fill_rect(tx as i32, ty as i32 + 4, win_w - WINDOW_PADDING * 2, 1, COL_DIVIDER);
