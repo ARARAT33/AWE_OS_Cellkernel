@@ -272,10 +272,17 @@ pub fn kernel_entry(info: &BootInfo) -> KernelBootStatus {
         }
 
         // Graphical desktop: render AWEOS UI to framebuffer if available.
-        #[allow(unused_variables)]
-        {
-            // Desktop rendering is wired but requires a valid framebuffer
-            // from the bootloader; serial console is the primary surface.
+        if info.framebuffer_address != 0 {
+            if let Ok(fb) = crate::gfx::fb::Framebuffer::new(
+                info.framebuffer_address,
+                info.framebuffer_size,
+                info.framebuffer_width,
+                info.framebuffer_height,
+                info.framebuffer_pitch,
+            ) {
+                crate::gfx::desktop::draw_desktop(&fb);
+                serial_write_str("AWEOS: graphical desktop rendered\r\n");
+            }
         }
     }
 
