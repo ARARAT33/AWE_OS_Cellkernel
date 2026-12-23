@@ -23,6 +23,8 @@ pub enum DeviceError {
     NotOwner,
     /// The granted capabilities do not include the requested operation.
     NotPermitted,
+    /// The underlying device is read-only.
+    ReadOnly,
     /// The buffer length does not match the requested sector count.
     BufferTooSmall,
     /// The underlying device reported an I/O failure.
@@ -69,7 +71,9 @@ impl PartitionBounds {
         if capacity_sectors == 0 || sector_count == 0 {
             return Err(DeviceError::OutOfBounds);
         }
-        let end = start_lba.checked_add(sector_count).ok_or(DeviceError::OutOfBounds)?;
+        let end = start_lba
+            .checked_add(sector_count)
+            .ok_or(DeviceError::OutOfBounds)?;
         if end > capacity_sectors {
             return Err(DeviceError::OutOfBounds);
         }
@@ -89,7 +93,9 @@ impl PartitionBounds {
         if last_lba < first_lba {
             return Err(DeviceError::OutOfBounds);
         }
-        let count = (last_lba - first_lba).checked_add(1).ok_or(DeviceError::OutOfBounds)?;
+        let count = (last_lba - first_lba)
+            .checked_add(1)
+            .ok_or(DeviceError::OutOfBounds)?;
         Self::new(first_lba, count, capacity_sectors)
     }
 
@@ -164,18 +170,22 @@ pub struct ExclusivePartitionDevice<S: SectorIo> {
 }
 
 impl<S: SectorIo> ExclusivePartitionDevice<S> {
-    pub const fn new(
+    pub fn new(
         device: S,
         bounds: PartitionBounds,
         capabilities: DeviceCapabilities,
         owner: OwnerToken,
-    ) -> Self {
-        Self {
+    ) -> Result<Self, DeviceError> {
+        if bounds.end_lba() > device.capacity_sectors() {
+            return Err(DeviceError::OutOfBounds);
+        }
+
+        Ok(Self {
             device,
             bounds,
             capabilities,
             owner,
-        }
+        })
     }
 
     pub const fn owner(&self) -> OwnerToken {
@@ -212,15 +222,22 @@ impl<S: SectorIo> ExclusivePartitionDevice<S> {
             return Err(DeviceError::BufferTooSmall);
         }
         let count = u64::try_from(len_sectors).map_err(|_| DeviceError::TooLarge)?;
-        let end = relative_sector.checked_add(count).ok_or(DeviceError::OutOfBounds)?;
+        let end = relative_sector
+            .checked_add(count)
+            .ok_or(DeviceError::OutOfBounds)?;
         if end > self.bounds.sector_count {
             return Err(DeviceError::OutOfBounds);
         }
-        self.bounds.start_lba.checked_add(relative_sector).ok_or(DeviceError::OutOfBounds)
+        self.bounds
+            .start_lba
+            .checked_add(relative_sector)
+            .ok_or(DeviceError::OutOfBounds)
     }
 
     fn check_buffer(len_sectors: usize, buffer_len: usize) -> Result<(), DeviceError> {
-        let byte_len = len_sectors.checked_mul(SECTOR_SIZE).ok_or(DeviceError::TooLarge)?;
+        let byte_len = len_sectors
+            .checked_mul(SECTOR_SIZE)
+            .ok_or(DeviceError::TooLarge)?;
         if buffer_len != byte_len {
             return Err(DeviceError::BufferTooSmall);
         }
@@ -235,7 +252,7 @@ impl<S: SectorIo> ExclusivePartitionDevice<S> {
         out: &mut [u8],
     ) -> Result<(), DeviceError> {
         self.admit(requester, DeviceCapabilities::READ)?;
-        if out.is_empty() || out.len() % SECTOR_SIZE != 0 {
+        if out.is_empty() || !out.len().is_multiple_of(SECTOR_SIZE) {
             return Err(DeviceError::BufferTooSmall);
         }
         Self::check_buffer(out.len() / SECTOR_SIZE, out.len())?;
@@ -251,7 +268,7 @@ impl<S: SectorIo> ExclusivePartitionDevice<S> {
         data: &[u8],
     ) -> Result<(), DeviceError> {
         self.admit(requester, DeviceCapabilities::WRITE)?;
-        if data.is_empty() || data.len() % SECTOR_SIZE != 0 {
+        if data.is_empty() || !data.len().is_multiple_of(SECTOR_SIZE) {
             return Err(DeviceError::BufferTooSmall);
         }
         Self::check_buffer(data.len() / SECTOR_SIZE, data.len())?;
@@ -295,7 +312,7 @@ mod tests {
 
         fn new() -> Self {
             Self {
-                data: vec![0u8; (Self::SECTORS as usize) * SECTOR_SIZE],
+                data: std::vec![0u8; (Self::SECTORS as usize) * SECTOR_SIZE],
                 last_read_sector: None,
                 last_write_sector: None,
                 flushes: 0,
@@ -322,7 +339,7 @@ mod tests {
         }
 
         fn read_sectors(&mut self, sector: u64, out: &mut [u8]) -> Result<(), DeviceError> {
-            if out.len() % SECTOR_SIZE != 0
+            if !out.len().is_multiple_of(SECTOR_SIZE)
                 || (sector as usize) * SECTOR_SIZE + out.len() > self.data.len()
             {
                 return Err(DeviceError::OutOfBounds);
@@ -337,7 +354,7 @@ mod tests {
             if self.fail_writes {
                 return Err(DeviceError::Io);
             }
-            if data.len() % SECTOR_SIZE != 0
+            if !data.len().is_multiple_of(SECTOR_SIZE)
                 || (sector as usize) * SECTOR_SIZE + data.len() > self.data.len()
             {
                 return Err(DeviceError::OutOfBounds);
@@ -361,27 +378,47 @@ mod tests {
     }
 
     fn full_capabilities() -> DeviceCapabilities {
-        DeviceCapabilities::READ.union(DeviceCapabilities::WRITE).union(DeviceCapabilities::FLUSH)
+        DeviceCapabilities::READ
+            .union(DeviceCapabilities::WRITE)
+            .union(DeviceCapabilities::FLUSH)
     }
 
     fn handle(device: FakeDevice) -> ExclusivePartitionDevice<FakeDevice> {
         ExclusivePartitionDevice::new(device, full_bounds(), full_capabilities(), OWNER)
+            .expect("partition bounds fit the backend")
     }
 
     #[test]
     fn bounds_reject_zero_counts_and_empty_capacity() {
-        assert_eq!(PartitionBounds::new(0, 0, 64), Err(DeviceError::OutOfBounds));
+        assert_eq!(
+            PartitionBounds::new(0, 0, 64),
+            Err(DeviceError::OutOfBounds)
+        );
         assert_eq!(PartitionBounds::new(0, 8, 0), Err(DeviceError::OutOfBounds));
     }
 
     #[test]
     fn bounds_reject_ranges_past_capacity_and_overflow() {
-        assert_eq!(PartitionBounds::new(56, 9, 64), Err(DeviceError::OutOfBounds));
+        assert_eq!(
+            PartitionBounds::new(56, 9, 64),
+            Err(DeviceError::OutOfBounds)
+        );
         assert_eq!(
             PartitionBounds::new(u64::MAX, 1, u64::MAX),
             Err(DeviceError::OutOfBounds)
         );
         assert_eq!(PartitionBounds::new(56, 8, 64).map(|b| b.end_lba()), Ok(64));
+    }
+
+    #[test]
+    fn exclusive_device_rejects_bounds_larger_than_backend() {
+        // Bounds are valid against a 65-sector disk, but the fake backend
+        // exposes only 64 sectors. The device constructor must revalidate.
+        let bounds = PartitionBounds::new(60, 5, 65).expect("valid larger-disk bounds");
+        let result =
+            ExclusivePartitionDevice::new(FakeDevice::new(), bounds, full_capabilities(), OWNER);
+
+        assert_eq!(result.err(), Some(DeviceError::OutOfBounds));
     }
 
     #[test]
@@ -436,8 +473,14 @@ mod tests {
         let mut out = [0u8; SECTOR_SIZE];
         // Partition covers relative 0..32; relative 32 is the first sector
         // after it (still far inside the 64-sector disk).
-        assert_eq!(storage.read(OWNER, 32, &mut out), Err(DeviceError::OutOfBounds));
-        assert_eq!(storage.write(OWNER, 32, &out), Err(DeviceError::OutOfBounds));
+        assert_eq!(
+            storage.read(OWNER, 32, &mut out),
+            Err(DeviceError::OutOfBounds)
+        );
+        assert_eq!(
+            storage.write(OWNER, 32, &out),
+            Err(DeviceError::OutOfBounds)
+        );
     }
 
     #[test]
@@ -455,14 +498,14 @@ mod tests {
     fn capabilities_gate_each_operation() {
         let read_only_caps = DeviceCapabilities::READ.union(DeviceCapabilities::FLUSH);
         assert!(read_only_caps.read_only());
-        let mut read_only = ExclusivePartitionDevice::new(
-            FakeDevice::new(),
-            full_bounds(),
-            read_only_caps,
-            OWNER,
-        );
+        let mut read_only =
+            ExclusivePartitionDevice::new(FakeDevice::new(), full_bounds(), read_only_caps, OWNER)
+                .expect("partition bounds fit the backend");
         let mut out = [0u8; SECTOR_SIZE];
-        assert_eq!(read_only.write(OWNER, 0, &out), Err(DeviceError::NotPermitted));
+        assert_eq!(
+            read_only.write(OWNER, 0, &out),
+            Err(DeviceError::NotPermitted)
+        );
         read_only.read(OWNER, 0, &mut out).expect("read allowed");
         read_only.flush(OWNER).expect("flush allowed");
 
@@ -471,8 +514,12 @@ mod tests {
             full_bounds(),
             DeviceCapabilities::WRITE,
             OWNER,
+        )
+        .expect("partition bounds fit the backend");
+        assert_eq!(
+            write_only.read(OWNER, 0, &mut out),
+            Err(DeviceError::NotPermitted)
         );
-        assert_eq!(write_only.read(OWNER, 0, &mut out), Err(DeviceError::NotPermitted));
         assert_eq!(write_only.flush(OWNER), Err(DeviceError::NotPermitted));
         write_only.write(OWNER, 0, &out).expect("write allowed");
     }
@@ -481,7 +528,10 @@ mod tests {
     fn zero_length_and_misaligned_buffers_fail_closed() {
         let mut storage = handle(FakeDevice::new());
         let mut out = [0u8; SECTOR_SIZE];
-        assert_eq!(storage.read(OWNER, 0, &mut []), Err(DeviceError::BufferTooSmall));
+        assert_eq!(
+            storage.read(OWNER, 0, &mut []),
+            Err(DeviceError::BufferTooSmall)
+        );
         assert_eq!(
             storage.read(OWNER, 0, &mut out[..SECTOR_SIZE - 1]),
             Err(DeviceError::BufferTooSmall)
@@ -490,7 +540,10 @@ mod tests {
             storage.read(OWNER, 0, &mut out[..SECTOR_SIZE / 2]),
             Err(DeviceError::BufferTooSmall)
         );
-        assert_eq!(storage.write(OWNER, 0, &[]), Err(DeviceError::BufferTooSmall));
+        assert_eq!(
+            storage.write(OWNER, 0, &[]),
+            Err(DeviceError::BufferTooSmall)
+        );
     }
 
     #[test]
@@ -506,7 +559,9 @@ mod tests {
     fn into_device_hands_back_a_working_exclusive_device() {
         let mut storage = handle(FakeDevice::new());
         let data = [0u8; SECTOR_SIZE];
-        storage.write(OWNER, 4, &data).expect("write through handle");
+        storage
+            .write(OWNER, 4, &data)
+            .expect("write through handle");
         let mut device = storage.into_device();
         device.flush().expect("flush directly on device");
         assert_eq!(device.flushes, 1);

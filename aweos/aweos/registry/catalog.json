@@ -1,0 +1,81 @@
+{
+  "packages": [
+    {
+      "id": "com.awe.files",
+      "name": "File Manager",
+      "version": "1.0.0",
+      "category": "system",
+      "description": "Browse and manage files",
+      "caps": [
+        "cap.storage.mount"
+      ]
+    },
+    {
+      "id": "com.awe.terminal",
+      "name": "Terminal",
+      "version": "1.0.0",
+      "category": "system",
+      "description": "Real shell access",
+      "caps": [
+        "cap.process.supervise"
+      ]
+    },
+    {
+      "id": "com.awe.browser",
+      "name": "Browser",
+      "version": "1.0.0",
+      "category": "internet",
+      "description": "Web browser",
+      "caps": [
+        "cap.network.bind"
+      ]
+    },
+    {
+      "id": "com.awe.calc",
+      "name": "Calculator",
+      "version": "1.0.0",
+      "category": "utilities",
+      "description": "Scientific calculator",
+      "caps": []
+    },
+    {
+      "id": "com.awe.texteditor",
+      "name": "Text Editor",
+      "version": "1.0.0",
+      "category": "utilities",
+      "description": "Edit text files",
+      "caps": [
+        "cap.storage.mount"
+      ]
+    },
+    {
+      "id": "com.awe.sysmon",
+      "name": "System Monitor",
+      "version": "1.0.0",
+      "category": "system",
+      "description": "Real system metrics",
+      "caps": [
+        "cap.process.supervise"
+      ]
+    },
+    {
+      "id": "com.awe.devstudio",
+      "name": "Developer Studio",
+      "version": "1.0.0",
+      "category": "development",
+      "description": "IDE with real shell",
+      "caps": [
+        "cap.process.supervise",
+        "cap.storage.mount"
+      ]
+    },
+    {
+      "id": "com.awe.game2048",
+      "name": "2048",
+      "version": "1.0.0",
+      "category": "games",
+      "description": "Classic puzzle game",
+      "caps": []
+    }
+  ]
+}

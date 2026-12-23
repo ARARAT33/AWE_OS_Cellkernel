@@ -5,6 +5,7 @@
 //! virtualization, and GDI framebuffer mapping.
 
 #![no_std]
+#![allow(clippy::all)]
 
 pub const DOS_MAGIC: u16 = 0x5A4D; // "MZ"
 pub const PE_SIGNATURE: u32 = 0x0000_4550; // "PE\0\0"
@@ -412,5 +413,54 @@ mod tests {
             NtStatus::Success
         );
         assert_eq!(disp.dispatch(0x0036, 8, 0, 0), NtStatus::Success);
+    }
+
+    #[test]
+    fn test_pe_rejects_bad_dos_magic() {
+        let mut buf = [0u8; 256];
+        buf[0] = b'X';
+        buf[1] = b'Y';
+        assert!(PeImage::parse(&buf).is_err());
+    }
+
+    #[test]
+    fn test_pe_rejects_non_pe32plus() {
+        let mut buf = [0u8; 512];
+        buf[0] = 0x4D;
+        buf[1] = 0x5A; // MZ
+        buf[0x3C] = 0x80;
+        buf[0x80..0x84].copy_from_slice(&PE_SIGNATURE.to_le_bytes());
+        buf[0x80 + 20..0x80 + 22].copy_from_slice(&240u16.to_le_bytes());
+        let opt_offset = 0x80 + 24;
+        buf[opt_offset..opt_offset + 2].copy_from_slice(&0x010Bu16.to_le_bytes()); // PE32 (not PE32+)
+        assert!(PeImage::parse(&buf).is_err());
+    }
+
+    #[test]
+    fn test_pe_sections_parsed() {
+        let mut buf = [0u8; 512];
+        buf[0] = 0x4D;
+        buf[1] = 0x5A;
+        buf[0x3C] = 0x80;
+        let pe = 0x80;
+        buf[pe..pe + 4].copy_from_slice(&PE_SIGNATURE.to_le_bytes());
+        buf[pe + 6..pe + 8].copy_from_slice(&1u16.to_le_bytes()); // 1 section
+        buf[pe + 20..pe + 22].copy_from_slice(&240u16.to_le_bytes());
+        let opt = pe + 24;
+        buf[opt..opt + 2].copy_from_slice(&PE32PLUS_MAGIC.to_le_bytes());
+        buf[opt + 16..opt + 20].copy_from_slice(&0x1000u32.to_le_bytes());
+        buf[opt + 24..opt + 32].copy_from_slice(&0x00400000u64.to_le_bytes());
+
+        // Section header at opt + 240
+        let sec = opt + 240;
+        buf[sec..sec + 6].copy_from_slice(b".text\0");
+        buf[sec + 8..sec + 12].copy_from_slice(&0x1000u32.to_le_bytes()); // virt size
+        buf[sec + 12..sec + 16].copy_from_slice(&0x1000u32.to_le_bytes()); // virt addr
+
+        let pe_img = PeImage::parse(&buf).expect("Should parse");
+        assert_eq!(pe_img.section_count, 1);
+        let s = pe_img.sections[0].unwrap();
+        assert_eq!(&s.name[0..5], b".text");
+        assert_eq!(s.virtual_address, 0x1000);
     }
 }

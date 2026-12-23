@@ -1,3 +1,30 @@
+<<<<<<< HEAD
+=======
+## 2026-12-22 — Run 72: storage handoff audit and safe AWEFS integration gate
+
+- Re-audited the 582-path recursive tree, 30-member Rust workspace, 11 workflow definitions, current `main`, Run 71 report, boot/GPT/partition-handle/AWEFS/storaged sources and exact-head Actions jobs.
+- All seven workflow families passed on source head `1a07b49aae5b6e7173992696aa09b6895c73ba18`: Quality Gate, CI Pipeline, VirtIO Runtime, Bootable Image Pipeline, Cloud Security, Multi-Architecture Images and AOSIN Installers. The QEMU VirtIO evidence is still raw-sector read/write/flush/readback/restore, not a mounted AWEFS filesystem.
+- Found a safety issue that must be resolved before adding writes: GPT scan selects the first present entry in GPT entry-array order (the validator does not sort), and the boot publisher grants that partition or the whole disk when no partitions exist. There is no AWEOS data type-GUID filter. The current path only scans and publishes; it does not format or mount media.
+- Confirmed `take_service_storage()` has no runtime caller, `StorageDaemon` remains metadata/cache-oriented, AWEFS format is destructive, and mount recovery can write/flush journal records. AWEFS still has no persistent inode/directory/file layer.
+- The execution environment has no Rust compiler, Cargo, rustfmt or QEMU, and cannot reach the Rust distribution host. No local source tests were run and no uncompiled kernel change was pushed. This run records the exact acceptance gate in [Run 72](AI-DEVELOPMENT-LOG-2026-12-22-run72.md) and [Storage Runtime Next Gate](STORAGE_RUNTIME_NEXT_GATE.md).
+- Next: freeze an AWEOS data-partition GUID, select only that partition (no whole-disk fallback), bridge the exclusive handle to AWEFS with typed permission errors, add host persistence/sentinel tests, then add a same-image QEMU reboot/remount test.
+
+---
+
+## 2026-12-22 — Run 71: exact-main storage handoff CI repair
+
+- Resumed from `main` at `5b4b296744f811c46b7a6e57c8695b6e56c85cdf`; audited the 581-entry tree, 30-member Rust workspace, 11 workflow definitions, Run 70 report, storage handoff sources and exact-head workflow logs.
+- Corrected rustfmt drift across the GPT/storage sources, added the missing `DeviceError::ReadOnly` mapping target, fixed the product-core mutable device handback, qualified `std::vec!` in the `no_std` test module, and replaced manual sector-length modulo checks with `is_multiple_of`.
+- Final source head: `e30d435e92e57a4a24ec98af6bd37e58d49daffe`. Exact-head Quality Gate: 1,195/0 across 59 targets; CI Pipeline: 1,181/0 across 57; Cloud Security: 1,218/0 across 66; VirtIO Runtime: 1,181/0 across 30. Multi-Architecture image build and all four AOSIN installer build jobs passed.
+- All seven workflow families passed. The Bootable Image Pipeline completed direct kernel, BIOS stage-1, ISO, OVMF UEFI fail-closed, interactive shell and real VirtIO block read/write/flush/restore QEMU checks; the test-signed UEFI handoff reached ExitBootServices and kernel transfer, and a tampered KERNEL.EWI was rejected. The ephemeral test key was explicitly non-production (`production_trust=0`); production trust-root provisioning remains outstanding.
+- No physical-hardware or end-user disk-installation claim is made. The local container lacks cargo/rustc/rustfmt/QEMU; validation is from GitHub Actions.
+- Updated the architecture checkpoint, roadmap, project status, product-readiness record and this master log; see [Run 71 report](docs/AI-DEVELOPMENT-LOG-2026-12-22-run71.md).
+
+Next: validate partition bounds against the actual backend capacity in `ExclusivePartitionDevice::new`, then consume the boot-published handle in a bounded storaged service, mount AWEFS and prove QEMU write/flush/reboot/remount/read persistence.
+
+---
+
+>>>>>>> main
 ## 2026-12-21 — Run 69: AWEFS failed-I/O isolation and exact-head CI validation
 
 - Resumed from `main` at `d0e06994cc4fa1dcd899d197854b5e286fb37296`; audited the 578-entry tree, 30-member workspace, 11 workflow definitions, previous Run 68 report, exact-head CI failures, AWEFS/GPT/sector-device sources and the current storaged/boot/user-space integration boundaries.

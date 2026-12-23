@@ -8,3 +8,10 @@ extracted_docx_text.txt
 
 __pycache__/
 *.pyc
+<<<<<<< HEAD
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+=======
+>>>>>>> main

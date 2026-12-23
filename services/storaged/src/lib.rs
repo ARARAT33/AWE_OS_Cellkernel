@@ -10,7 +10,7 @@ pub mod device;
 
 pub use device::{
     DeviceCapabilities, DeviceError, ExclusivePartitionDevice, OwnerToken, PartitionBounds,
-    SectorIo, SECTOR_SIZE,
+    SECTOR_SIZE, SectorIo,
 };
 
 pub const MAX_VOLUMES: usize = 16;

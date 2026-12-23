@@ -515,6 +515,18 @@ const COMMANDS: &[(&str, &str)] = &[
         "uptime - scheduler ticks (not calibrated wall time)",
     ),
     (
+        "uname",
+        "uname - system identification: kernel name, version, architecture",
+    ),
+    (
+        "meminfo",
+        "meminfo - kernel thread/process/cell counts and scheduler ticks",
+    ),
+    (
+        "compat",
+        "compat - OS compatibility engines: linux, windows, macos, android",
+    ),
+    (
         "ls",
         "ls - list ramfs files with sizes (base read-only, /tmp writable)",
     ),
@@ -643,6 +655,45 @@ pub fn execute(
             output.write_str("scheduler ticks: ");
             output.write_u64(snapshot.scheduler_ticks);
             output.write_str(" (tick duration not calibrated; not wall-clock uptime)\n");
+            ShellAction::None
+        }
+        "uname" => {
+            require_no_arguments(rest)?;
+            output.write_str("AWEOS CellKernel ");
+            output.write_str(env!("CARGO_PKG_VERSION"));
+            output.write_str(" ");
+            output.write_str(if cfg!(target_arch = "x86_64") {
+                "x86_64"
+            } else if cfg!(target_arch = "aarch64") {
+                "aarch64"
+            } else {
+                "unknown"
+            });
+            output.write_str(" bare-metal\n");
+            ShellAction::None
+        }
+        "meminfo" => {
+            require_no_arguments(rest)?;
+            output.write_str("kernel threads: ");
+            output.write_u64(snapshot.kernel_threads as u64);
+            output.write_str(", processes: ");
+            output.write_u64(snapshot.process_total as u64);
+            output.write_str(", cells: ");
+            output.write_u64(snapshot.cell_total as u64);
+            output.write_str("\nscheduler ticks: ");
+            output.write_u64(snapshot.scheduler_ticks);
+            output.write_str("\n");
+            ShellAction::None
+        }
+        "compat" => {
+            require_no_arguments(rest)?;
+            output.write_str("OS compatibility engines:\n");
+            output.write_str("  linux   ELF64 + POSIX syscalls   [parsed, dispatch mapped]\n");
+            output.write_str("  windows PE32+ + NT/Win32 syscalls [parsed, dispatch mapped]\n");
+            output.write_str("  macos   Mach-O64 + Darwin/BSD    [parsed, dispatch mapped]\n");
+            output.write_str("  android DEX/APK + Binder IPC     [parsed, binder emulated]\n");
+            output.write_str("  wlin    cross-runtime bridge      [shared handle table]\n");
+            output.write_str("Unimplemented syscalls fail closed with ENOSYS/ERR_NOT_IMPLEMENTED.\n");
             ShellAction::None
         }
         "ls" => {
@@ -1546,6 +1597,49 @@ mod tests {
         let out = text(&buffer, len);
         assert!(contains(out, env!("CARGO_PKG_VERSION")));
         assert!(contains(out, "CELL ABI 1.1"));
+    }
+
+    #[test]
+    fn uname_reports_kernel_name_version_and_arch() {
+        let snapshot = ShellSnapshot::empty();
+        let (result, buffer, len) = run(b"uname", &snapshot);
+        assert_eq!(result, Ok(ShellAction::None));
+        let out = text(&buffer, len);
+        assert!(contains(out, "AWEOS CellKernel"));
+        assert!(contains(out, env!("CARGO_PKG_VERSION")));
+        assert!(contains(out, "bare-metal"));
+    }
+
+    #[test]
+    fn meminfo_reports_kernel_counts() {
+        let snapshot = ShellSnapshot {
+            kernel_threads: 3,
+            process_total: 2,
+            cell_total: 1,
+            scheduler_ticks: 42,
+            ..ShellSnapshot::empty()
+        };
+        let (result, buffer, len) = run(b"meminfo", &snapshot);
+        assert_eq!(result, Ok(ShellAction::None));
+        let out = text(&buffer, len);
+        assert!(contains(out, "kernel threads: 3"));
+        assert!(contains(out, "processes: 2"));
+        assert!(contains(out, "cells: 1"));
+        assert!(contains(out, "scheduler ticks: 42"));
+    }
+
+    #[test]
+    fn compat_lists_all_os_engines() {
+        let snapshot = ShellSnapshot::empty();
+        let (result, buffer, len) = run(b"compat", &snapshot);
+        assert_eq!(result, Ok(ShellAction::None));
+        let out = text(&buffer, len);
+        assert!(contains(out, "linux"));
+        assert!(contains(out, "windows"));
+        assert!(contains(out, "macos"));
+        assert!(contains(out, "android"));
+        assert!(contains(out, "wlin"));
+        assert!(contains(out, "ENOSYS"));
     }
 
     #[test]

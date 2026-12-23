@@ -1,0 +1,193 @@
+<!DOCTYPE html>
+<html lang="en" dir="ltr" data-theme="dark" data-accent="awe-violet">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>AWEOS — Powered by CELLKERNEL</title>
+<link rel="stylesheet" href="/static/css/design-system.css">
+<link rel="stylesheet" href="/static/css/desktop.css">
+</head>
+<body>
+
+<!-- Boot Screen -->
+<div id="boot-screen">
+  <div class="boot-logo">AWEOS</div>
+  <div class="boot-tagline">Powered by CELLKERNEL</div>
+  <div class="boot-progress"><div class="boot-progress-fill" id="boot-progress-fill"></div></div>
+  <div class="boot-log" id="boot-log">Initializing CELLKERNEL...</div>
+</div>
+
+<!-- Lock Screen -->
+<div id="lock-screen" style="display:none">
+  <div class="lock-time" id="lock-time">00:00</div>
+  <div class="lock-date" id="lock-date"></div>
+  <div class="lock-avatar">A</div>
+  <div class="lock-username" id="lock-username">AWEOS User</div>
+  <div class="lock-input-row">
+    <input type="password" id="lock-password" class="lock-password"
+           placeholder="Enter password" onkeydown="if(event.key==='Enter')unlockScreen()">
+    <button class="lock-unlock-btn" onclick="unlockScreen()" title="Unlock">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+        <path d="M5 12h14M12 5l7 7-7 7"/>
+      </svg>
+    </button>
+  </div>
+  <div class="lock-hint">Press Enter to unlock</div>
+  <div class="lock-power-row">
+    <button class="btn btn-ghost" onclick="showPowerMenu()" title="Power">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+        <path d="M18.36 6.64a9 9 0 1 1-12.73 0"/><line x1="12" y1="2" x2="12" y2="12"/>
+      </svg>
+    </button>
+    <button class="btn btn-ghost" onclick="location.reload()" title="Restart">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+        <path d="M1 4v6h6"/><path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"/>
+      </svg>
+    </button>
+  </div>
+</div>
+
+<!-- Desktop -->
+<div id="desktop">
+  <div id="desktop-wallpaper" class="wallpaper-aurora"></div>
+  <div id="desktop-icons"></div>
+  <div id="desktop-widgets"></div>
+  <div id="windows-container"></div>
+</div>
+
+<!-- Taskbar -->
+<div id="taskbar">
+  <button id="taskbar-start" onclick="toggleLauncher()">
+    <div class="logo">A</div>
+    <span>AWEOS</span>
+  </button>
+  <div id="taskbar-apps"></div>
+  <div id="taskbar-tray">
+    <button class="tray-btn" onclick="toggleNotificationCenter()" title="Notifications">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+        <path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"></path>
+        <path d="M13.73 21a2 2 0 0 1-3.46 0"></path>
+      </svg>
+      <div class="badge-dot" id="notif-badge" style="display:none"></div>
+    </button>
+    <button class="tray-btn" onclick="toggleQuickSettings()" title="Quick Settings">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+        <circle cx="12" cy="12" r="3"></circle>
+        <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
+      </svg>
+    </button>
+    <div id="taskbar-clock" onclick="toggleQuickSettings()">
+      <div id="clock-time">00:00</div>
+      <div class="date" id="clock-date">Loading...</div>
+    </div>
+    <div id="desktop-indicator"></div>
+  </div>
+</div>
+
+<!-- Launcher -->
+<div id="launcher">
+  <div class="launcher-search">
+    <input type="text" id="launcher-search" placeholder="Search applications..."
+           oninput="filterLauncher(this.value)" autocomplete="off">
+  </div>
+  <div class="launcher-apps" id="launcher-apps"></div>
+  <div class="launcher-footer">
+    <div class="user-info">
+      <div class="user-avatar">A</div>
+      <span id="launcher-username">AWEOS User</span>
+    </div>
+    <div style="display:flex;gap:8px">
+      <button class="btn btn-ghost" onclick="lockScreen()" title="Lock">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <rect x="3" y="11" width="18" height="11" rx="2"></rect>
+          <path d="M7 11V7a5 5 0 0 1 10 0v4"></path>
+        </svg>
+      </button>
+      <button class="btn btn-ghost" onclick="showPowerMenu()" title="Power">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <path d="M18.36 6.64a9 9 0 1 1-12.73 0"></path>
+          <line x1="12" y1="2" x2="12" y2="12"></line>
+        </svg>
+      </button>
+    </div>
+  </div>
+</div>
+
+<!-- Notification Center -->
+<div id="notification-center">
+  <div class="notif-header">
+    <h3 id="notif-title">Notifications</h3>
+    <button class="btn btn-ghost" onclick="clearNotifications()" id="notif-clear-btn">Clear</button>
+  </div>
+  <div class="notif-list" id="notif-list"></div>
+</div>
+
+<!-- Quick Settings -->
+<div id="quick-settings">
+  <div style="padding:16px 16px 8px;display:flex;justify-content:space-between;align-items:center">
+    <strong id="qs-title">Quick Settings</strong>
+    <button class="btn-icon" onclick="openApp('settings')">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+        <circle cx="12" cy="12" r="3"></circle>
+        <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
+      </svg>
+    </button>
+  </div>
+  <div class="qs-grid" id="qs-grid"></div>
+  <div class="qs-slider-row">
+    <label>
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+        <circle cx="12" cy="12" r="5"></circle>
+        <line x1="12" y1="1" x2="12" y2="3"></line>
+        <line x1="12" y1="21" x2="12" y2="23"></line>
+        <line x1="4.22" y1="4.22" x2="5.64" y2="5.64"></line>
+        <line x1="18.36" y1="18.36" x2="19.78" y2="19.78"></line>
+        <line x1="1" y1="12" x2="3" y2="12"></line>
+        <line x1="21" y1="12" x2="23" y2="12"></line>
+        <line x1="4.22" y1="19.78" x2="5.64" y2="18.36"></line>
+        <line x1="18.36" y1="5.64" x2="19.78" y2="4.22"></line>
+      </svg>
+    </label>
+    <input type="range" class="slider" id="qs-brightness" min="10" max="100" value="80"
+           onchange="setBrightness(this.value)">
+  </div>
+  <div class="qs-slider-row">
+    <label>
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+        <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
+        <path d="M19.07 4.93a10 10 0 0 1 0 14.14M15.54 8.46a5 5 0 0 1 0 7.07"></path>
+      </svg>
+    </label>
+    <input type="range" class="slider" id="qs-volume" min="0" max="100" value="75"
+           onchange="setVolume(this.value)">
+  </div>
+</div>
+
+<!-- Context Menu -->
+<div class="context-menu" id="context-menu">
+  <div class="context-menu-item" onclick="contextAction('newfolder')">New Folder</div>
+  <div class="context-menu-item" onclick="contextAction('newfile')">New File</div>
+  <div class="context-menu-divider"></div>
+  <div class="context-menu-item" onclick="contextAction('terminal')">Open Terminal</div>
+  <div class="context-menu-item" onclick="contextAction('settings')">Display Settings</div>
+  <div class="context-menu-divider"></div>
+  <div class="context-menu-item" onclick="contextAction('wallpaper')">Change Wallpaper</div>
+</div>
+
+<!-- Global Search -->
+<div id="global-search" onclick="if(event.target===this)this.classList.remove('open')">
+  <div class="search-box">
+    <input class="search-input" id="global-search-input"
+           placeholder="Search apps and files..."
+           oninput="renderSearchResults(this.value)"
+           onkeydown="if(event.key==='Escape'){this.closest('#global-search').classList.remove('open')}">
+    <div class="search-results" id="search-results"></div>
+  </div>
+</div>
+
+<!-- Desktop Widgets -->
+<div id="desktop-widgets" style="position:absolute;top:16px;right:16px;z-index:2;display:flex;flex-direction:column;gap:8px"></div>
+
+<script src="/static/js/aweos.js"></script>
+</body>
+</html>

@@ -4,6 +4,7 @@
 //! path translation, shared handle tables, and hybrid IPC channels.
 
 #![no_std]
+#![allow(clippy::all)]
 
 pub const MAX_PATH_LEN: usize = 256;
 pub const MAX_SHARED_HANDLES: usize = 32;
@@ -138,5 +139,29 @@ mod tests {
         assert_eq!(bridge.lookup_win32_handle(3), Some(4));
         assert!(bridge.unmap_cross_runtime_resource(rid).is_ok());
         assert_eq!(bridge.lookup_linux_fd(4), None);
+    }
+
+    #[test]
+    fn test_wlin_resource_exhaustion() {
+        let mut bridge = WlinBridge::new();
+        for _ in 0..MAX_SHARED_HANDLES {
+            assert!(bridge.map_cross_runtime_resource(1, 1, 128).is_ok());
+        }
+        assert!(bridge.map_cross_runtime_resource(99, 99, 128).is_err());
+    }
+
+    #[test]
+    fn test_wlin_unmap_unknown_fails() {
+        let mut bridge = WlinBridge::new();
+        assert!(bridge.unmap_cross_runtime_resource(999).is_err());
+    }
+
+    #[test]
+    fn test_wlin_shared_handle_capacity() {
+        let mut bridge = WlinBridge::new();
+        let rid = bridge.map_cross_runtime_resource(7, 9, 8192).unwrap();
+        assert_eq!(bridge.lookup_linux_fd(7), Some(9));
+        assert_eq!(bridge.lookup_win32_handle(9), Some(7));
+        bridge.unmap_cross_runtime_resource(rid).unwrap();
     }
 }

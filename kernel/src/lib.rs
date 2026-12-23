@@ -43,6 +43,7 @@ pub mod engineering_contracts;
 pub mod entry;
 pub mod execution_core;
 pub mod formats;
+pub mod gfx;
 pub mod interrupts;
 pub mod ipc;
 pub mod logging;

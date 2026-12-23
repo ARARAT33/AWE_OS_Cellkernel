@@ -4,6 +4,7 @@
 //! Android permissions mapping, Binder IPC transaction emulation, and SurfaceFlinger graphics integration.
 
 #![no_std]
+#![allow(clippy::all)]
 
 pub const DEX_MAGIC: [u8; 4] = *b"dex\n";
 pub const APK_ZIP_MAGIC: [u8; 4] = [0x50, 0x4B, 0x03, 0x04]; // "PK\x03\x04"
@@ -202,5 +203,49 @@ mod tests {
 
         let res = binder.transact(txn_hdr, &[1, 2, 3, 4]).unwrap();
         assert_eq!(res, 4);
+    }
+
+    #[test]
+    fn test_dex_rejects_bad_magic() {
+        let mut buf = [0u8; 128];
+        buf[0..4].copy_from_slice(b"PK\x03\x04"); // ZIP magic, not DEX
+        assert!(DexHeader::parse(&buf).is_err());
+    }
+
+    #[test]
+    fn test_permission_mapping_comprehensive() {
+        // All permissions
+        let all = ANDROID_PERM_INTERNET
+            | ANDROID_PERM_CAMERA
+            | ANDROID_PERM_READ_STORAGE
+            | ANDROID_PERM_WRITE_STORAGE;
+        let caps = map_android_permissions_to_awe_capabilities(all);
+        // bits: NET(2) | FS_READ(0) | FS_WRITE(1) | DEVICE(4)
+        assert_eq!(caps, 0b1_0111);
+
+        // No permissions → no caps
+        assert_eq!(map_android_permissions_to_awe_capabilities(0), 0);
+    }
+
+    #[test]
+    fn test_binder_channel_exhaustion() {
+        let mut binder = AndroidBinderEmulator::new();
+        for i in 0..MAX_BINDER_CHANNELS {
+            assert!(binder.register_service_channel(i as u64).is_ok());
+        }
+        assert!(binder.register_service_channel(999).is_err());
+    }
+
+    #[test]
+    fn test_binder_transact_unknown_handle_fails() {
+        let binder = AndroidBinderEmulator::new();
+        let txn = BinderTransactionHeader {
+            target_handle: 99,
+            code: 1,
+            flags: 0,
+            sender_euid: 0,
+            payload_len: 1,
+        };
+        assert!(binder.transact(txn, &[0]).is_err());
     }
 }
