@@ -1,15 +1,16 @@
 # AWE_OS Product Readiness
 
-## Latest exact-main evidence checkpoint — 2026-12-22 (Run 72)
+## Latest exact-main evidence checkpoint — 2026-12-24 (Run 76)
 
-Source-code head: `1a07b49aae5b6e7173992696aa09b6895c73ba18`. All seven workflow families passed on this exact head: Quality Gate, CI Pipeline, VirtIO Runtime, Bootable Image Pipeline, Cloud Security, Multi-Architecture image build and AOSIN installer artifact builds. The exact run links and smoke evidence are recorded in [Run 72](docs/AI-DEVELOPMENT-LOG-2026-12-22-run72.md).
+Validated source head: `b118a1540457095b6e784a85205ba68a2757d877`. All seven exact-head workflow families passed: [Quality Gate](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/51614846432) (1,218/0 across 59 targets), [CI Pipeline](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/51614846403) (1,201/0 across 57), [Cloud Security](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/51614846446) (1,241/0 across 66), [VirtIO Runtime](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/51614846480) (1,201/0 across 30), [Bootable Image Pipeline](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/51614846345), [Multi-Architecture Images](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/51614846416), and [AOSIN Installers](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/51614846528).
 
-The QEMU evidence demonstrates the current x86_64 direct/BIOS/ISO paths, UEFI fail-closed behavior, interactive serial shell and raw VirtIO sector read/write/flush/readback/restore. The positive signed UEFI path uses an ephemeral CI-only trust root (`production_trust=0`); production trust remains unconfigured. Multi-architecture image builds are not alternate-architecture runtime tests, and AOSIN builds are not disk-installation tests.
+The bootable pipeline passed x86_64 kernel/UEFI builds, OVMF entry, QEMU ISO, BIOS/ISO/UEFI, Ring 3/RAMFS/interactive shell and raw VirtIO smoke. The CI-only signed UEFI test reached ExitBootServices and kernel transfer and rejected a tampered KERNEL.EWI. Its ephemeral key has `production_trust=0`; production Secure Boot trust is not configured. Installer artifacts and multi-architecture images are build evidence, not disk-install or alternate-architecture runtime proof.
 
-**Storage is not yet a persistent end-user filesystem.** The boot GPT path selects the first present GPT entry in entry-array order, or grants whole-disk bounds if there are no partitions; it does not require a dedicated AWEOS data type GUID. This is presently a read-only scan/publication path, but it blocks safe writes. `take_service_storage()` has no runtime caller, storaged is still metadata/cache-oriented, AWEFS mount may write during journal recovery, and AWEFS does not yet provide persistent files/directories or file-manager integration.
+Run 76 repaired storage-owner boot exports, storaged tests, product-core integration tests, rustfmt and Clippy. This is build/test validation of the existing supervised owner, not completion of persistent storage.
 
-No physical hardware was tested. The local environment lacks Rust/Cargo/rustfmt/QEMU, so this run adds no source-code validation claim beyond the exact-head GitHub Actions results. The next release gate is documented in [Storage Runtime Next Gate](docs/STORAGE_RUNTIME_NEXT_GATE.md).
+**Storage remains a release blocker.** The image builder still creates an ESP-only GPT disk; the VirtIO Runtime test uses a raw unpartitioned disk and logs `GPT scan error=invalid-metadata` plus `supervised service skipped: no service handle`. AWEFS has not been mounted from a real QEMU GPT data partition, and format/write/flush/reboot/remount/read plus device-backed crash recovery remain unproven. The service object has no authenticated runtime dispatcher, and the VFS/file manager do not yet provide persistent file/directory/inode operations.
 
+No physical hardware was tested. The local container lacks Cargo/Rust/rustfmt/QEMU; exact-head GitHub Actions supplied the evidence. AWE_OS remains an active development project, not a finished daily-driver OS.
 ---
 
 

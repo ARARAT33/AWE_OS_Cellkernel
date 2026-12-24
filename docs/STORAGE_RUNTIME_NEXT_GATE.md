@@ -1,11 +1,13 @@
 # Storage Runtime Next Gate
 
-**Status:** partially implemented in source on `main`; exact-head CI validation of the supervised owner and QEMU persistence are still pending.  
-**Implementation head:** `fe6deea486fd5e1d89140128f36bf4b6833c9ae1` (Run 73).  
-**Run 75 supervised owner:** `SupervisedStorageService` (in `awe_storaged::service`) now provides the supervised storaged owner: it consumes the boot handle once, registers the granted partition as the service volume and mounts it under `SERVICE_MOUNT_PATH_HASH`, mediates all I/O through owner/capability/bounds checks, and hands the device back only on teardown. The kernel boot path calls `boot_supervised_storage()` right after the GPT scan; the service is stored in a single-shot slot (`take_supervised_storage_service()`) for the future dispatch loop. The handle is not exposed to untrusted processes; there is no IPC surface yet. QEMU GPT AWEFS reboot/remount persistence remains unproven.  
-**Run 74 repair target:** duplicate-import/format fixes and ambiguous-volume rejection are committed; format checks passed on `6b2769`, while workspace compilation exposed a missing helper lifetime and a missing `BlockDevice` trait import. On `115c3a2`, formatting and workspace compilation passed, but 839/840 kernel tests passed because partial-sector buffer validation returned `InvalidBlock` instead of `BufferTooSmall`. Run 74 iteration 3 fixes the validation-length calculation. The workspace check/test/fmt/image build and VirtIO QEMU runtime passed on `34927a2`. Clippy is now enforced in CI; the first Clippy pass found two unnecessary `mut` bindings in the new host integration test, corrected in Run 74 iteration 3. GPT-partition reboot/remount persistence remains unproven.
+**Status:** GPT selection and the supervised boot-owner source are implemented; exact-head CI is green. QEMU GPT data-partition/AWEFS reboot persistence is not yet implemented or proven.
+**Validated source head:** `b118a1540457095b6e784a85205ba68a2757d877` (Run 76).
+**Run 76:** the kernel now exports the existing `boot_supervised_storage()` and `take_supervised_storage_service()` boot API; storaged/product-core tests, formatting, workspace checks/tests and Clippy pass. The boot function consumes the handoff once and stores the service object in a single-shot kernel slot. There is still no userspace dispatcher or authenticated IPC.
+**Critical image gap:** `scripts/make_images.py` creates only an EFI System Partition. The VirtIO Runtime workflow attaches a raw unpartitioned 64 MiB disk; its QEMU log reports `GPT scan error=invalid-metadata` and `supervised service skipped: no service handle`. Thus the boot-time owner is not yet exercised on QEMU media.
 
-## Implemented in source (Run 73; CI repair pending)
+## Implemented in source (Runs 73–76; exact-head CI validated)
+
+ (Run 73; CI repair pending)
 
 - A fixed AWEOS data-partition type GUID is defined in GPT on-disk byte order.
 - GPT scan selects by exact type GUID, independent of partition-entry order.
@@ -77,3 +79,9 @@ On `e1110fe85b0e71d356fc48a19dbc8d323aed1f2c`, Quality Gate, CI Pipeline and Clo
 ### Bootable Image Pipeline result — Run 74
 
 The exact-head Bootable Image Pipeline passed OVMF UEFI entry smoke, QEMU ISO boot, direct-kernel/BIOS/ISO smoke, the interactive serial-console shell, exception injection, and raw VirtIO block read/write/flush/readback/restore. The test-only signed UEFI handoff reached ExitBootServices and kernel transfer; tampered KERNEL.EWI was rejected. The test key is ephemeral and not a production trust root. The raw VirtIO smoke disk is not the GPT AWEOS data partition, and the separate exact-head VirtIO Runtime run remains pending.
+
+## Run 76 exact-head evidence
+
+On source head `b118a1540457095b6e784a85205ba68a2757d877`, all seven workflow families passed: Quality Gate 1,218/0 across 59 targets; CI Pipeline 1,201/0 across 57; Cloud Security 1,241/0 across 66; VirtIO Runtime 1,201/0 across 30; Bootable Image Pipeline; Multi-Architecture Images; and AOSIN Installers. Exact links: [Quality](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/51614846432), [CI](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/51614846403), [Cloud Security](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/51614846446), [VirtIO Runtime](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/51614846480), [Bootable Image](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/51614846345), [Multi-Architecture](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/51614846416), [AOSIN](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/51614846528).
+
+The VirtIO QEMU log explicitly confirms the missing data-partition boundary: `GPT scan error=invalid-metadata` and `supervised service skipped: no service handle`. The host AWEFS sentinel-disk remount tests pass, but this is not QEMU reboot persistence. The signed UEFI test is ephemeral CI-only (`production_trust=0`); no physical hardware was tested.

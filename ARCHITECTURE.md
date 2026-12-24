@@ -83,14 +83,15 @@ Native Applications
 - SDK/App Builder
 - optional compatibility layers
 
-## Storage device ownership checkpoint — 2026-12-22
+## Storage device ownership checkpoint — 2026-12-24
 
-The current x86_64 boot path performs a read-only GPT scan over the VirtIO block device, derives bounds from the first validated GPT partition (or the whole disk only when no partition exists), and publishes a single-shot `ExclusivePartitionDevice` handoff. The handle checks its owner token, operation capability and relative LBA bounds before delegating sector I/O. The owner token is currently an in-service consistency value, not authenticated caller identity.
+The x86_64 boot path scans GPT read-only and selects only one partition with the frozen AWEOS data type GUID. ESP-only, unknown-only, unpartitioned and duplicate-AWEOS-partition disks are refused; there is no whole-disk fallback. The exclusive device handle checks its owner token, operation capability and partition-relative LBA bounds.
 
-This is an implemented handoff contract, not a running userspace storage service. `take_service_storage()` has no long-lived storaged consumer yet; `StorageDaemon` remains metadata/cache-oriented; AWEFS is not mounted through the handle. The next boundary must also make `ExclusivePartitionDevice::new` verify that the supplied partition end LBA fits the actual backend capacity, then transfer ownership into a bounded storaged service before filesystem mounting.
+After the GPT scan, `boot_supervised_storage()` consumes the single-shot handoff and stores a `SupervisedStorageService` in a kernel-owned single-shot slot. This is a boot-time owner object, not a running userspace service: `take_supervised_storage_service()` has no authenticated IPC dispatcher/process consumer yet. The owner token remains an in-service consistency value, not authenticated caller identity.
 
-The exact-main Run 71 validation evidence is recorded in [the engineering report](docs/AI-DEVELOPMENT-LOG-2026-12-22-run71.md). QEMU VirtIO and boot smoke evidence does not prove physical-hardware compatibility or durable filesystem reboot persistence.
+The generated disk image is still ESP-only, so it has no matching AWEOS data partition. The QEMU VirtIO Runtime test attaches a raw unpartitioned 64 MiB disk; its serial log reports `GPT scan error=invalid-metadata` and `supervised service skipped: no service handle`. Therefore QEMU has not exercised the supervised owner on a GPT AWEOS partition. AWEFS remount tests still use an in-memory sentinel backend and do not prove reboot persistence.
 
+The exact-main Run 76 build/test/Clippy and emulator evidence is recorded in [the engineering report](docs/AI-DEVELOPMENT-LOG-2026-12-24-run76.md) and [Storage Runtime Next Gate](docs/STORAGE_RUNTIME_NEXT_GATE.md). The CI-only signed UEFI test uses `production_trust=0`; no physical hardware or production Secure Boot trust root was validated.
 ## Completion model
 
 A subsystem has three distinct states:

@@ -1,3 +1,14 @@
+## 2026-12-24 — Run 76: supervised storage boot integration CI repair
+
+- Resumed from `main` at `c28bb8096f5bbbe96a13e0045d764291868434ab`; audited the 589-entry recursive tree, 30-member Rust workspace, 11 workflows, Run 75 report, storage-owner source, boot call site, image builder, QEMU scripts and exact-head Actions diagnostics.
+- Fixed the missing bare-metal re-exports for `boot_supervised_storage()` and `take_supervised_storage_service()`, repaired backend-wrapper and daemon-ownership tests, corrected error assertions, rustfmt drift and the final Clippy `unused_mut` warning. Five fast-forward commits were applied directly to `main`; no other branch or PR was used.
+- Exact source head `b118a1540457095b6e784a85205ba68a2757d877` passed all seven workflow families: Quality Gate 1,218/0 across 59 targets; CI Pipeline 1,201/0 across 57; Cloud Security 1,241/0 across 66; VirtIO Runtime 1,201/0 across 30; Bootable Image Pipeline; Multi-Architecture Images; and all four AOSIN installer jobs. The signed UEFI path is CI-test-only (`production_trust=0`); the tampered image was rejected.
+- Evidence boundary: the QEMU VirtIO Runtime log still says `GPT scan error=invalid-metadata` and `supervised service skipped: no service handle`. The image builder supplies only an ESP, while the VirtIO test disk is raw/unpartitioned. The supervised owner is therefore not yet exercised on a QEMU AWEOS data partition; AWEFS remount remains an in-memory host test, not reboot persistence.
+- Local cargo/rustc/rustfmt/QEMU are unavailable in the execution container. Exact-head GitHub Actions supplied the compilation, test, Clippy and emulator evidence. No physical-hardware test or production Secure Boot claim is made.
+
+See the [Run 76 engineering report](docs/AI-DEVELOPMENT-LOG-2026-12-24-run76.md) and [Storage Runtime Next Gate](docs/STORAGE_RUNTIME_NEXT_GATE.md).
+---
+
 ## 2026-12-22 — Run 72: storage handoff audit and safe AWEFS integration gate
 
 - Re-audited the 582-path recursive tree, 30-member Rust workspace, 11 workflow definitions, current `main`, Run 71 report, boot/GPT/partition-handle/AWEFS/storaged sources and exact-head Actions jobs.
