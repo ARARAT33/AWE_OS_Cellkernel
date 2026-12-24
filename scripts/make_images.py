@@ -20,6 +20,95 @@ from pathlib import Path
 SECTOR_SIZE_ISO = 2048
 SECTOR_SIZE_DISK = 512
 
+# Frozen AWEOS data-partition type GUID, on-disk (GPT) byte order.
+# Canonical UUID: 5ea105e0-0000-4ea1-b7d3-9c2f5e3b1d0a; GPT stores the
+# first three fields little-endian. Must match
+# kernel::storage::AWEOS_DATA_PARTITION_TYPE_GUID byte for byte: the
+# boot GPT scan grants storage only to a partition of exactly this
+# type (docs/STORAGE_RUNTIME_NEXT_GATE.md).
+AWEOS_DATA_PARTITION_TYPE_GUID = bytes.fromhex('e005a15e0000a14eb7d39c2f5e3b1d0a')
+ESP_TYPE_GUID = bytes.fromhex('28732AC11FF8D211BA4B00A0C93EC93B')
+GPT_ENTRY_ARRAY_LBA = 2
+GPT_ENTRY_COUNT = 128
+GPT_ENTRY_SIZE = 128
+GPT_FIRST_USABLE_LBA = 2048
+GPT_ESP_SECTORS = 55296  # 27 MiB ESP; everything up to the backup GPT
+                         # entry array below it is the AWEOS data
+                         # partition.
+
+
+def gpt_layout(total_sectors: int):
+    """Validate and return (esp_start, esp_end, aweos_start, aweos_end,
+    backup_entries_lba) for an AWEOS GPT disk image."""
+    backup_entries_lba = total_sectors - 33
+    esp_start = GPT_FIRST_USABLE_LBA
+    esp_end = esp_start + GPT_ESP_SECTORS - 1
+    aweos_start = esp_end + 1
+    aweos_end = total_sectors - 34
+    if aweos_end < aweos_start or aweos_end - aweos_start + 1 < 1024:
+        raise ValueError(
+            f'disk of {total_sectors} sectors is too small for the ESP '
+            'plus a usable AWEOS data partition'
+        )
+    return esp_start, esp_end, aweos_start, aweos_end, backup_entries_lba
+
+
+def gpt_partition_entry(type_guid: bytes, unique_guid: bytes,
+                        first_lba: int, last_lba: int, name: str) -> bytes:
+    if len(type_guid) != 16 or len(unique_guid) != 16:
+        raise ValueError('GPT GUIDs must be exactly 16 bytes')
+    if first_lba < 1 or last_lba < first_lba:
+        raise ValueError('invalid GPT partition bounds')
+    entry = bytearray(GPT_ENTRY_SIZE)
+    entry[0:16] = type_guid
+    entry[16:32] = unique_guid
+    struct.pack_into('<Q', entry, 32, first_lba)
+    struct.pack_into('<Q', entry, 40, last_lba)
+    entry[56:GPT_ENTRY_SIZE] = name.encode('utf-16le')[:72].ljust(72, b'\x00')
+    return bytes(entry)
+
+
+def build_gpt_metadata(total_sectors: int, entries, disk_guid: bytes):
+    """Primary/backup GPT headers plus the zero-padded entry array for
+    the given 128-byte partition entries; both headers CRC-valid and
+    both entry arrays identical."""
+    if len(disk_guid) != 16:
+        raise ValueError('disk GUID must be exactly 16 bytes')
+    if not 1 <= len(entries) <= GPT_ENTRY_COUNT:
+        raise ValueError('GPT images must carry 1..128 partition entries')
+    esp_start, esp_end, _, _, backup_entries_lba = gpt_layout(total_sectors)
+    if esp_start < GPT_ENTRY_ARRAY_LBA + 1:
+        raise ValueError('first usable LBA overlaps the GPT metadata')
+    _ = (esp_start, esp_end)
+    entry_array = bytearray(GPT_ENTRY_COUNT * GPT_ENTRY_SIZE)
+    for index, entry in enumerate(entries):
+        entry_array[index * GPT_ENTRY_SIZE:(index + 1) * GPT_ENTRY_SIZE] = entry
+
+    header = bytearray(92)
+    header[0:8] = b'EFI PART'
+    header[8:12] = struct.pack('<I', 0x00010000)
+    header[12:16] = struct.pack('<I', 92)
+    header[24:32] = struct.pack('<Q', 1)
+    header[32:40] = struct.pack('<Q', total_sectors - 1)
+    header[40:48] = struct.pack('<Q', GPT_FIRST_USABLE_LBA)
+    header[48:56] = struct.pack('<Q', total_sectors - 34)
+    header[56:72] = disk_guid
+    header[72:80] = struct.pack('<Q', GPT_ENTRY_ARRAY_LBA)
+    header[80:84] = struct.pack('<I', GPT_ENTRY_COUNT)
+    header[84:88] = struct.pack('<I', GPT_ENTRY_SIZE)
+    header[88:92] = struct.pack('<I', zlib.crc32(entry_array) & 0xFFFFFFFF)
+    header[16:20] = struct.pack('<I', zlib.crc32(header) & 0xFFFFFFFF)
+
+    backup_header = bytearray(header)
+    backup_header[24:32] = struct.pack('<Q', total_sectors - 1)
+    backup_header[32:40] = struct.pack('<Q', 1)
+    backup_header[72:80] = struct.pack('<Q', backup_entries_lba)
+    backup_header[16:20] = b'\x00' * 4
+    backup_header[16:20] = struct.pack(
+        '<I', zlib.crc32(backup_header) & 0xFFFFFFFF
+    )
+    return bytes(header), bytes(entry_array), bytes(backup_header)
+
 # Assembled boot/x86/bios/stage1.s (438 bytes), used only when
 # as/ld/objcopy are unavailable. Regenerate whenever stage1.s
 # changes, including the dap_sectors/dap_lba offsets returned by
@@ -535,57 +624,36 @@ def build_gpt_fat_img(kernel_bytes: bytes, efi_loader_bytes: bytes, grub_cfg_byt
     kernel_offset = kernel_lba * SECTOR_SIZE_DISK
     image[kernel_offset:kernel_offset + len(kernel_bytes)] = kernel_bytes
 
-    part_start_lba = 2048
-    part_end_lba = total_sectors - 34
-    part_sectors = part_end_lba - part_start_lba + 1
+    esp_start, esp_end, aweos_start, aweos_end, backup_entries_lba = gpt_layout(
+        total_sectors
+    )
+    part_start_lba = esp_start
+    part_end_lba = esp_end
+    part_sectors = esp_end - esp_start + 1
 
-    gpt_header = bytearray(92)
-    gpt_header[0:8] = b'EFI PART'
-    gpt_header[8:12] = struct.pack('<I', 0x00010000)
-    gpt_header[12:16] = struct.pack('<I', 92)
-    gpt_header[24:32] = struct.pack('<Q', 1)
-    gpt_header[32:40] = struct.pack('<Q', total_sectors - 1)
-    gpt_header[40:48] = struct.pack('<Q', part_start_lba)
-    gpt_header[48:56] = struct.pack('<Q', part_end_lba)
-    disk_guid = bytes([0x12, 0x34, 0x56, 0x78, 0x9A, 0xBC, 0xDE, 0xF0, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88])
-    gpt_header[56:72] = disk_guid
-    gpt_header[72:80] = struct.pack('<Q', 2)
-    gpt_header[80:84] = struct.pack('<I', 128)
-    gpt_header[84:88] = struct.pack('<I', 128)
-
-    gpt_entries = bytearray(128 * 128)
-    esp_type_guid = bytes.fromhex('28732AC11FF8D211BA4B00A0C93EC93B')
     esp_unique_guid = bytes.fromhex('112233445566778899AABBCCDDEEFF00')
-
-    entry1 = bytearray(128)
-    entry1[0:16] = esp_type_guid
-    entry1[16:32] = esp_unique_guid
-    entry1[32:40] = struct.pack('<Q', part_start_lba)
-    entry1[40:48] = struct.pack('<Q', part_end_lba)
-    entry1[48:56] = struct.pack('<Q', 0)
-    entry1[56:128] = "EFI System Partition".encode('utf-16le').ljust(72, b'\x00')
-    gpt_entries[0:128] = entry1
-
-    crc_entries = zlib.crc32(gpt_entries) & 0xFFFFFFFF
-    gpt_header[88:92] = struct.pack('<I', crc_entries)
-
-    crc_hdr = zlib.crc32(gpt_header) & 0xFFFFFFFF
-    gpt_header[16:20] = struct.pack('<I', crc_hdr)
+    aweos_unique_guid = bytes.fromhex('00112233445566778899AABBCCDDEEFF01')
+    disk_guid = bytes([0x12, 0x34, 0x56, 0x78, 0x9A, 0xBC, 0xDE, 0xF0, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88])
+    entries = [
+        gpt_partition_entry(
+            ESP_TYPE_GUID, esp_unique_guid, esp_start, esp_end,
+            'EFI System Partition',
+        ),
+        gpt_partition_entry(
+            AWEOS_DATA_PARTITION_TYPE_GUID, aweos_unique_guid,
+            aweos_start, aweos_end, 'AWEOS Data',
+        ),
+    ]
+    gpt_header, gpt_entries, backup_header = build_gpt_metadata(
+        total_sectors, entries, disk_guid
+    )
 
     image[512:604] = gpt_header
     image[1024:1024 + len(gpt_entries)] = gpt_entries
 
     # GPT requires a backup partition-entry array and header at the end of disk.
-    backup_entries_lba = total_sectors - 33
     backup_entries_offset = backup_entries_lba * SECTOR_SIZE_DISK
     image[backup_entries_offset:backup_entries_offset + len(gpt_entries)] = gpt_entries
-    backup_header = bytearray(gpt_header)
-    backup_header[24:32] = struct.pack('<Q', total_sectors - 1)
-    backup_header[32:40] = struct.pack('<Q', 1)
-    backup_header[72:80] = struct.pack('<Q', backup_entries_lba)
-    backup_header[16:20] = b'\x00' * 4
-    backup_header_crc = zlib.crc32(backup_header) & 0xFFFFFFFF
-    backup_header[16:20] = struct.pack('<I', backup_header_crc)
     backup_header_offset = (total_sectors - 1) * SECTOR_SIZE_DISK
     image[backup_header_offset:backup_header_offset + len(backup_header)] = backup_header
 
@@ -623,7 +691,73 @@ def build_gpt_fat_img(kernel_bytes: bytes, efi_loader_bytes: bytes, grub_cfg_byt
         f.write(image)
     print(f"Created disk image: {out_path} ({len(image)} bytes)")
 
+def build_empty_gpt_disk(out_path: str, total_sectors: int = 131072):
+    """Standalone GPT test disk for CI/QEMU: protective MBR, an
+    unformatted ESP entry and exactly one AWEOS data partition, with
+    CRC-valid primary/backup headers and identical entry arrays. Needs
+    no kernel or loader artifacts, so CI can generate it before any
+    build. The AWEOS partition region stays zero: nothing here formats
+    storage (gate invariant 5)."""
+    esp_start, esp_end, aweos_start, aweos_end, backup_entries_lba = gpt_layout(
+        total_sectors
+    )
+    image = bytearray(total_sectors * SECTOR_SIZE_DISK)
+    mbr = bytearray(SECTOR_SIZE_DISK)
+    mbr[446] = 0x00
+    mbr[447:450] = b'\x00\x02\x00'
+    mbr[450] = 0xEE
+    mbr[451:454] = b'\xFF\xFF\xFF'
+    struct.pack_into('<I', mbr, 454, 1)
+    struct.pack_into('<I', mbr, 458, total_sectors - 1)
+    mbr[510:512] = b'\x55\xAA'
+    image[0:SECTOR_SIZE_DISK] = mbr
+    entries = [
+        gpt_partition_entry(
+            ESP_TYPE_GUID,
+            bytes.fromhex('112233445566778899AABBCCDDEEFF00'),
+            esp_start, esp_end, 'EFI System Partition',
+        ),
+        gpt_partition_entry(
+            AWEOS_DATA_PARTITION_TYPE_GUID,
+            bytes.fromhex('00112233445566778899AABBCCDDEEFF01'),
+            aweos_start, aweos_end, 'AWEOS Data',
+        ),
+    ]
+    gpt_header, gpt_entries, backup_header = build_gpt_metadata(
+        total_sectors, entries, bytes(range(16))
+    )
+    image[512:604] = gpt_header
+    image[1024:1024 + len(gpt_entries)] = gpt_entries
+    backup_entries_offset = backup_entries_lba * SECTOR_SIZE_DISK
+    image[backup_entries_offset:backup_entries_offset + len(gpt_entries)] = gpt_entries
+    backup_header_offset = (total_sectors - 1) * SECTOR_SIZE_DISK
+    image[backup_header_offset:backup_header_offset + len(backup_header)] = backup_header
+    with open(out_path, 'wb') as f:
+        f.write(image)
+    print(
+        f'Created GPT test disk: {out_path} ({len(image)} bytes) '
+        f'ESP={esp_start}..{esp_end} '
+        f'AWEOS_DATA={aweos_start}..{aweos_end} '
+        f'aweos_sectors={aweos_end - aweos_start + 1}'
+    )
+
+
 def main():
+    args = sys.argv[1:]
+    if '--test-gpt-disk' in args:
+        index = args.index('--test-gpt-disk')
+        if index + 1 >= len(args):
+            raise SystemExit('--test-gpt-disk requires an output path')
+        out_path = args[index + 1]
+        total_sectors = 131072
+        if '--size-mib' in args:
+            size_index = args.index('--size-mib')
+            if size_index + 1 >= len(args):
+                raise SystemExit('--size-mib requires a value')
+            total_sectors = int(args[size_index + 1]) * 2048
+        build_empty_gpt_disk(out_path, total_sectors)
+        return
+
     root = Path(__file__).resolve().parent.parent
     out_dir = root / 'dist'
     build_dir = root / 'build'

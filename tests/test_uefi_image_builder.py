@@ -118,7 +118,7 @@ class UefiImageBuilderTests(unittest.TestCase):
         self.assertEqual(struct.unpack_from("<I", backup, 88)[0], entries_crc)
 
         partition_start = 2048 * 512
-        partition = image[partition_start:partition_start + 63455 * 512]
+        partition = image[partition_start:partition_start + BUILDER.GPT_ESP_SECTORS * 512]
         self.assertEqual(partition[54:62], b"FAT16   ")
 
         fat = partition[512:512 + 64 * 512]
@@ -168,7 +168,7 @@ class UefiImageBuilderTests(unittest.TestCase):
             image = image_path.read_bytes()
 
         partition_start = 2048 * 512
-        partition = image[partition_start : partition_start + 63455 * 512]
+        partition = image[partition_start : partition_start + BUILDER.GPT_ESP_SECTORS * 512]
         fat = partition[512 : 512 + 64 * 512]
         root_offset = (1 + 2 * 64) * 512
         root = partition[root_offset : root_offset + 32 * 512]
@@ -279,6 +279,118 @@ class Stage1StagingTests(unittest.TestCase):
         struct.pack_into("<Q", kernel, 64 + 32, 10_000)  # p_filesz past EOF
         with self.assertRaises(ValueError):
             BUILDER.kernel_load_span(bytes(kernel))
+
+
+class GptAweosDataPartitionTests(unittest.TestCase):
+    def read_headers_and_entries(self, image):
+        total_sectors = len(image) // 512
+
+        def header(lba):
+            data = bytearray(image[lba * 512:(lba + 1) * 512])
+            self.assertEqual(data[0:8], b"EFI PART")
+            stored = struct.unpack_from("<I", data, 16)[0]
+            check = bytearray(data[:92])
+            check[16:20] = b"\x00" * 4
+            self.assertEqual(zlib.crc32(check) & 0xFFFFFFFF, stored)
+            return data[:92]
+
+        primary = header(1)
+        backup = header(total_sectors - 1)
+        entry_count = struct.unpack_from("<I", primary, 80)[0]
+        entry_size = struct.unpack_from("<I", primary, 84)[0]
+        entries_lba = struct.unpack_from("<Q", primary, 72)[0]
+        span = entry_count * entry_size
+        entries = image[entries_lba * 512:entries_lba * 512 + span]
+        backup_entries_lba = struct.unpack_from("<Q", backup, 72)[0]
+        self.assertEqual(
+            entries,
+            image[backup_entries_lba * 512:backup_entries_lba * 512 + span],
+        )
+        self.assertEqual(
+            struct.unpack_from("<I", primary, 88)[0],
+            zlib.crc32(entries) & 0xFFFFFFFF,
+        )
+        return primary, backup, entries
+
+    def present_entries(self, entries):
+        result = []
+        for offset in range(0, len(entries), 128):
+            entry = entries[offset:offset + 128]
+            if any(entry):
+                result.append(entry)
+        return result
+
+    def test_aweos_data_partition_type_guid_matches_kernel_constant(self):
+        self.assertEqual(
+            BUILDER.AWEOS_DATA_PARTITION_TYPE_GUID,
+            bytes.fromhex('e005a15e0000a14eb7d39c2f5e3b1d0a'),
+        )
+
+    def test_disk_image_has_exactly_one_aweos_data_partition(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'img'
+            BUILDER.build_gpt_fat_img(
+                valid_kernel_elf(), valid_efi_application(),
+                b"set timeout=0\n", str(path),
+            )
+            image = path.read_bytes()
+        total_sectors = len(image) // 512
+        primary, _, entries = self.read_headers_and_entries(image)
+        esp_start, esp_end, aweos_start, aweos_end, backup_entries_lba = (
+            BUILDER.gpt_layout(total_sectors)
+        )
+        self.assertEqual(backup_entries_lba, total_sectors - 33)
+        self.assertEqual(
+            struct.unpack_from("<Q", primary, 40)[0],
+            BUILDER.GPT_FIRST_USABLE_LBA,
+        )
+        present = self.present_entries(entries)
+        self.assertEqual(len(present), 2)
+        esp, aweos = present
+        self.assertEqual(esp[0:16], BUILDER.ESP_TYPE_GUID)
+        self.assertEqual(aweos[0:16], BUILDER.AWEOS_DATA_PARTITION_TYPE_GUID)
+        self.assertEqual(struct.unpack_from("<Q", esp, 32)[0], esp_start)
+        self.assertEqual(struct.unpack_from("<Q", esp, 40)[0], esp_end)
+        self.assertEqual(struct.unpack_from("<Q", aweos, 32)[0], aweos_start)
+        self.assertEqual(struct.unpack_from("<Q", aweos, 40)[0], aweos_end)
+        self.assertEqual(
+            aweos[56:56 + 18], 'AWEOS Data'.encode('utf-16le')
+        )
+        # The AWEOS partition region stays zero: the image builder never
+        # auto-formats storage (gate invariant 5).
+        partition = image[aweos_start * 512:(aweos_end + 1) * 512]
+        self.assertTrue(all(byte == 0 for byte in partition[:4096]))
+
+    def test_empty_gpt_disk_is_valid_and_carries_aweos_partition(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'gpt.img'
+            BUILDER.build_empty_gpt_disk(str(path))
+            image = path.read_bytes()
+        total_sectors = len(image) // 512
+        mbr = image[:512]
+        self.assertEqual(mbr[510:512], b"\x55\xaa")
+        self.assertEqual(mbr[450], 0xEE)
+        primary, backup, entries = self.read_headers_and_entries(image)
+        _, _, aweos_start, aweos_end, _ = BUILDER.gpt_layout(total_sectors)
+        aweos = [
+            entry for entry in self.present_entries(entries)
+            if entry[0:16] == BUILDER.AWEOS_DATA_PARTITION_TYPE_GUID
+        ]
+        self.assertEqual(len(aweos), 1)
+        self.assertEqual(struct.unpack_from("<Q", aweos[0], 32)[0], aweos_start)
+        self.assertEqual(struct.unpack_from("<Q", aweos[0], 40)[0], aweos_end)
+        self.assertEqual(
+            struct.unpack_from("<Q", backup, 72)[0], total_sectors - 33
+        )
+        self.assertEqual(
+            struct.unpack_from("<Q", backup, 24)[0], total_sectors - 1
+        )
+
+    def test_empty_gpt_disk_refuses_tiny_disk(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'tiny.img'
+            with self.assertRaises(ValueError):
+                BUILDER.build_empty_gpt_disk(str(path), total_sectors=4096)
 
 
 if __name__ == "__main__":

@@ -228,6 +228,74 @@ jobs:
           print(f"PASS virtio-disk-content-restored sha256={actual}")
           PY
 
+      - name: QEMU boot with GPT AWEOS data disk
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 scripts/make_images.py --test-gpt-disk dist/virtio-gpt.img
+          sha256sum dist/virtio-gpt.img > dist/virtio-gpt.before.sha256
+          rm -f dist/qemu-gpt.qmp dist/qemu-gpt.log
+          qemu-system-x86_64 \
+            -M q35 \
+            -m 512M \
+            -cdrom dist/aweos-x86_64.iso \
+            -drive if=none,id=aweblk,format=raw,file=dist/virtio-gpt.img \
+            -device virtio-blk-pci,drive=aweblk \
+            -display none \
+            -serial file:dist/qemu-gpt.log \
+            -no-reboot \
+            -no-shutdown \
+            > dist/qemu-gpt-host.log 2>&1 &
+          qemu_pid=$!
+          trap 'kill "$qemu_pid" 2>/dev/null || true; wait "$qemu_pid" 2>/dev/null || true' EXIT
+          sleep 12
+          kill "$qemu_pid" 2>/dev/null || true
+          wait "$qemu_pid" 2>/dev/null || true
+          trap - EXIT
+
+          cat dist/qemu-gpt.log || true
+          # The GPT scan must see both partitions and the supervised
+          # storaged owner must start on the real AWEOS data partition.
+          grep -qF "AWEOS: [storage] GPT scan OK partitions=2" dist/qemu-gpt.log
+          grep -qF "AWEOS: [storage] service handle published start_lba=" dist/qemu-gpt.log
+          grep -qF "AWEOS: [storage] supervised service ACTIVE volume=" dist/qemu-gpt.log
+          # The boot scan and block exercise are net non-destructive:
+          # the disk image must be byte-identical afterwards.
+          sha256sum -c dist/virtio-gpt.before.sha256
+          python3 - <<'PY'
+          import struct
+          import zlib
+          from pathlib import Path
+
+          image = Path("dist/virtio-gpt.img").read_bytes()
+          total_sectors = len(image) // 512
+
+          def header_crc_ok(lba):
+              header = image[lba * 512:lba * 512 + 512]
+              if header[0:8] != b"EFI PART":
+                  return False
+              check = bytearray(header[:92])
+              check[16:20] = b"\x00" * 4
+              return (
+                  zlib.crc32(check) & 0xFFFFFFFF
+                  == struct.unpack_from("<I", header, 16)[0]
+              )
+
+          if not header_crc_ok(1) or not header_crc_ok(total_sectors - 1):
+              raise SystemExit("GPT header damaged by boot")
+          entries = image[2 * 512:2 * 512 + 128 * 128]
+          aweos = bytes.fromhex("e005a15e0000a14eb7d39c2f5e3b1d0a")
+          matches = [
+              index for index in range(128)
+              if entries[index * 128:index * 128 + 16] == aweos
+          ]
+          if len(matches) != 1:
+              raise SystemExit(
+                  f"expected exactly one AWEOS data partition, got {matches}"
+              )
+          print("PASS qemu-gpt-aweos-partition-intact")
+          PY
+
       - name: Publish VirtIO runtime evidence
         if: always()
         uses: actions/upload-artifact@v7
@@ -236,6 +304,10 @@ jobs:
           path: |
             dist/aweos-x86_64.iso
             dist/virtio-disk.img
+            dist/virtio-gpt.img
+            dist/virtio-gpt.before.sha256
+            dist/qemu-gpt.log
+            dist/qemu-gpt-host.log
             dist/artifact-manifest.txt
             dist/qemu-virtio.log
             dist/qemu-host.log
