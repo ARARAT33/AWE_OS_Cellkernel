@@ -9,7 +9,7 @@
 ## 1. Exact-main baseline
 
 - Resumed from the Run 75 storage-owner implementation. The recursive tree has 589 entries, 30 Rust workspace members plus the root manifest (31 Cargo manifests total), and 11 workflow definitions; the tree response was not truncated.
-- `main` was unprotected at the time of the writes. Five fast-forward source commits and two documentation-only fast-forward commits were applied directly to `main`; the documentation commits used `[skip ci]` because they did not change source. No other branch or pull request was used.
+- `main` was unprotected at the time of the writes. Five fast-forward source commits and subsequent documentation-only fast-forward commits were applied directly to `main`; the documentation commits used `[skip ci]` because they did not change source. No other branch or pull request was used.
 - The execution container has Git and Python but no `cargo`, `rustc`, `rustfmt` or QEMU. Local Rust compilation and emulator execution were not available; exact-head GitHub Actions supplied the validation evidence.
 
 ## 2. Blockers found on the starting head
