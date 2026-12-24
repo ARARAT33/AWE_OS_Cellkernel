@@ -288,6 +288,7 @@ mod tests {
 
         let (daemon, device) = service.take_device();
         assert_eq!(device.owner(), SERVICE_OWNER);
+        let device = device.into_device();
         assert_eq!(device.word(12), 0x51E5);
         assert_eq!(device.word(39), 0x51E5);
         assert_eq!(device.word(7), 0);
@@ -318,26 +319,19 @@ mod tests {
         let handle =
             ExclusivePartitionDevice::new(FakeDevice::new(), bounds(), full_caps(), SERVICE_OWNER)
                 .expect("handle");
-        assert_eq!(
+        assert!(matches!(
             SupervisedStorageService::new(handle, OwnerToken::new(0), SERVICE_MOUNT_PATH_HASH),
             Err(ServiceError::Daemon("Supervised owner must be non-zero"))
-        );
+        ));
     }
 
     #[test]
     fn daemon_metadata_children_stay_owner_checked() {
         let mut service = service();
         let foreign = OwnerToken::new(SERVICE_OWNER.id() + 1);
-        let daemon = service.daemon();
-        assert!(
-            daemon
-                .mount_volume(foreign.id(), service.volume_id(), 2)
-                .is_err()
-        );
-        assert!(
-            daemon
-                .mount_volume(SERVICE_OWNER.id(), service.volume_id(), 2)
-                .is_ok()
-        );
+        let volume_id = service.volume_id();
+        let (mut daemon, _device) = service.take_device();
+        assert!(daemon.mount_volume(foreign.id(), volume_id, 2).is_err());
+        assert!(daemon.mount_volume(SERVICE_OWNER.id(), volume_id, 2).is_ok());
     }
 }
