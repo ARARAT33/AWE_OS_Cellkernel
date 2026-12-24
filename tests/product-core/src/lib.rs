@@ -1149,7 +1149,7 @@ mod storaged_exclusive_device {
         SECTOR_SIZE, SectorIo,
     };
     use awe_storaged::{
-        ServiceError, StorageDaemon, SupervisedStorageService, VolumeType, SERVICE_MOUNT_PATH_HASH,
+        SERVICE_MOUNT_PATH_HASH, ServiceError, StorageDaemon, SupervisedStorageService, VolumeType,
     };
 
     const OWNER: OwnerToken = OwnerToken::new(0x5354_4F52);
@@ -1317,9 +1317,8 @@ mod storaged_exclusive_device {
         let caps = DeviceCapabilities::READ
             .union(DeviceCapabilities::WRITE)
             .union(DeviceCapabilities::FLUSH);
-        let handle =
-            ExclusivePartitionDevice::new(FakeDevice::new(), bounds, caps, SERVICE_OWNER)
-                .expect("handle");
+        let handle = ExclusivePartitionDevice::new(FakeDevice::new(), bounds, caps, SERVICE_OWNER)
+            .expect("handle");
         let mut service =
             SupervisedStorageService::new(handle, SERVICE_OWNER, SERVICE_MOUNT_PATH_HASH)
                 .expect("supervised service starts");
@@ -1332,11 +1331,18 @@ mod storaged_exclusive_device {
         // Owner-checked I/O lands inside the partition.
         let mut data = [0u8; SECTOR_SIZE];
         data[0..8].copy_from_slice(&0x51E5u64.to_le_bytes());
-        service.write(SERVICE_OWNER, 4, &data).expect("service write");
+        service
+            .write(SERVICE_OWNER, 4, &data)
+            .expect("service write");
         service.flush(SERVICE_OWNER).expect("service flush");
         let mut out = [0u8; SECTOR_SIZE];
-        service.read(SERVICE_OWNER, 4, &mut out).expect("service read");
-        assert_eq!(u64::from_le_bytes(out[0..8].try_into().expect("8 bytes")), 0x51E5);
+        service
+            .read(SERVICE_OWNER, 4, &mut out)
+            .expect("service read");
+        assert_eq!(
+            u64::from_le_bytes(out[0..8].try_into().expect("8 bytes")),
+            0x51E5
+        );
 
         // A foreign owner is denied before any I/O happens.
         let foreign = OwnerToken::new(SERVICE_OWNER.id() + 1);
@@ -1362,6 +1368,7 @@ mod storaged_exclusive_device {
         // and the sentinel sectors untouched.
         let (daemon, device) = service.take_device();
         assert_eq!(device.owner(), SERVICE_OWNER);
+        let device = device.into_device();
         assert_eq!(device.last_write_sector, Some(12));
         assert_eq!(device.word(12), 0x51E5);
         assert_eq!(device.word(7), 0);
@@ -1376,13 +1383,12 @@ mod storaged_exclusive_device {
         const SERVICE_OWNER: OwnerToken = OwnerToken::new(0x5354_4F52);
         let bounds = PartitionBounds::new(8, 32, 64).expect("valid bounds");
         let caps = DeviceCapabilities::READ.union(DeviceCapabilities::WRITE);
-        let handle =
-            ExclusivePartitionDevice::new(FakeDevice::new(), bounds, caps, SERVICE_OWNER)
-                .expect("handle");
-        assert_eq!(
+        let handle = ExclusivePartitionDevice::new(FakeDevice::new(), bounds, caps, SERVICE_OWNER)
+            .expect("handle");
+        assert!(matches!(
             SupervisedStorageService::new(handle, OwnerToken::new(0), SERVICE_MOUNT_PATH_HASH),
             Err(ServiceError::Daemon("Supervised owner must be non-zero"))
-        );
+        ));
     }
 
     use aweos_kernel::storage::{

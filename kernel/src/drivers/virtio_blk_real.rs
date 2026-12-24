@@ -40,12 +40,14 @@
 //! roots), one sector per request, boot-time exercise plus a published
 //! runtime SectorDevice handle: scan_boot_gpt() takes the device,
 //! wraps it in the 512→4096 storage adapter, runs the storage
-//! layer's GPT scan against real device sectors and then publishes
-//! one exclusive, capability-checked storaged device handle bounded
-//! to the first validated GPT partition (whole-disk bounds only
-//! when the disk has no partitions). A crash between the pattern
-//! write and the restore would leave the last sector holding the
-//! pattern.
+//! layer's GPT scan against real device sectors and publishes an
+//! exclusive storaged handle only for exactly one partition with the
+//! AWEOS data type GUID. ESP-only, unknown-only, unpartitioned and
+//! ambiguous disks are refused; there is no whole-disk fallback.
+//! The supervised service is stored separately for a future trusted
+//! dispatch loop; no untrusted IPC is exposed yet. A crash between
+//! the pattern write and the restore would leave the last sector
+//! holding the pattern.
 
 #[cfg(all(target_arch = "x86_64", target_os = "none"))]
 use super::pci::{ConfigSpace, Enumerator, PortConfigSpace};
@@ -913,9 +915,7 @@ mod hw {
                 }
             }
             Err(ServiceError::Device(error)) => {
-                serial_write_str(
-                    "AWEOS: [storage] supervised service refused: device error code=",
-                );
+                serial_write_str("AWEOS: [storage] supervised service refused: device error code=");
                 serial_write_u64(error as u64);
                 serial_write_str("\r\n");
             }
@@ -1357,7 +1357,10 @@ mod hw {
 }
 
 #[cfg(all(target_arch = "x86_64", target_os = "none"))]
-pub use hw::{probe_block_device, scan_boot_gpt, take_service_storage};
+pub use hw::{
+    boot_supervised_storage, probe_block_device, scan_boot_gpt, take_service_storage,
+    take_supervised_storage_service,
+};
 
 #[cfg(test)]
 mod tests {

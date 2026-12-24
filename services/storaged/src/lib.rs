@@ -9,11 +9,11 @@
 pub mod device;
 pub mod service;
 
-pub use service::{ServiceError, SupervisedStorageService, SERVICE_MOUNT_PATH_HASH};
 pub use device::{
     DeviceCapabilities, DeviceError, ExclusivePartitionDevice, OwnerToken, PartitionBounds,
     SECTOR_SIZE, SectorIo,
 };
+pub use service::{SERVICE_MOUNT_PATH_HASH, ServiceError, SupervisedStorageService};
 
 pub const MAX_VOLUMES: usize = 16;
 pub const MAX_MOUNTS: usize = 16;

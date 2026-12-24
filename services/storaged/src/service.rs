@@ -227,8 +227,9 @@ mod tests {
     }
 
     fn service() -> SupervisedStorageService<FakeDevice> {
-        let handle = ExclusivePartitionDevice::new(FakeDevice::new(), bounds(), full_caps(), SERVICE_OWNER)
-            .expect("handle");
+        let handle =
+            ExclusivePartitionDevice::new(FakeDevice::new(), bounds(), full_caps(), SERVICE_OWNER)
+                .expect("handle");
         SupervisedStorageService::new(handle, SERVICE_OWNER, SERVICE_MOUNT_PATH_HASH)
             .expect("supervised service starts")
     }
@@ -249,11 +250,18 @@ mod tests {
         let mut service = service();
         let mut data = [0u8; SECTOR_SIZE];
         data[0..8].copy_from_slice(&0x51E5u64.to_le_bytes());
-        service.write(SERVICE_OWNER, 4, &data).expect("service write");
+        service
+            .write(SERVICE_OWNER, 4, &data)
+            .expect("service write");
         service.flush(SERVICE_OWNER).expect("service flush");
         let mut out = [0u8; SECTOR_SIZE];
-        service.read(SERVICE_OWNER, 4, &mut out).expect("service read");
-        assert_eq!(u64::from_le_bytes(out[0..8].try_into().expect("8 bytes")), 0x51E5);
+        service
+            .read(SERVICE_OWNER, 4, &mut out)
+            .expect("service read");
+        assert_eq!(
+            u64::from_le_bytes(out[0..8].try_into().expect("8 bytes")),
+            0x51E5
+        );
 
         let foreign = OwnerToken::new(SERVICE_OWNER.id() + 1);
         assert_eq!(
@@ -321,9 +329,15 @@ mod tests {
         let mut service = service();
         let foreign = OwnerToken::new(SERVICE_OWNER.id() + 1);
         let daemon = service.daemon();
-        assert!(daemon.mount_volume(foreign.id(), service.volume_id(), 2).is_err());
-        assert!(daemon
-            .mount_volume(SERVICE_OWNER.id(), service.volume_id(), 2)
-            .is_ok());
+        assert!(
+            daemon
+                .mount_volume(foreign.id(), service.volume_id(), 2)
+                .is_err()
+        );
+        assert!(
+            daemon
+                .mount_volume(SERVICE_OWNER.id(), service.volume_id(), 2)
+                .is_ok()
+        );
     }
 }
