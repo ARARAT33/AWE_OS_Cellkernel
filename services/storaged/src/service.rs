@@ -332,6 +332,10 @@ mod tests {
         let volume_id = service.volume_id();
         let (mut daemon, _device) = service.take_device();
         assert!(daemon.mount_volume(foreign.id(), volume_id, 2).is_err());
-        assert!(daemon.mount_volume(SERVICE_OWNER.id(), volume_id, 2).is_ok());
+        assert!(
+            daemon
+                .mount_volume(SERVICE_OWNER.id(), volume_id, 2)
+                .is_ok()
+        );
     }
 }
