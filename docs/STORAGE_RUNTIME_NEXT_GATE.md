@@ -7,8 +7,6 @@
 
 ## Implemented in source (Runs 73–76; exact-head CI validated)
 
- (Run 73; CI repair pending)
-
 - A fixed AWEOS data-partition type GUID is defined in GPT on-disk byte order.
 - GPT scan selects by exact type GUID, independent of partition-entry order.
 - Unpartitioned, ESP-only and unknown-type-only disks produce no AWEOS handle; whole-disk fallback is removed.
