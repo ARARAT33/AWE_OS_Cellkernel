@@ -1366,7 +1366,7 @@ mod storaged_exclusive_device {
 
         // Teardown hands the exclusive device back with the data intact
         // and the sentinel sectors untouched.
-        let (daemon, device) = service.take_device();
+        let (mut daemon, device) = service.take_device();
         assert_eq!(device.owner(), SERVICE_OWNER);
         let device = device.into_device();
         assert_eq!(device.last_write_sector, Some(12));
