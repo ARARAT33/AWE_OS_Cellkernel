@@ -1,7 +1,7 @@
 # Storage Runtime Next Gate
 
-**Status:** GPT selection and the supervised boot-owner source are implemented; exact-head CI is green. QEMU GPT data-partition/AWEFS reboot persistence is not yet implemented or proven.
-**Validated source head:** `b118a1540457095b6e784a85205ba68a2757d877` (Run 76).
+**Status:** GPT selection, the supervised boot-owner source, and AWEOS data-partition disk images are implemented. Run 77 makes the image builder emit the dedicated AWEOS data partition (frozen type GUID) beside the ESP, adds a standalone GPT test-disk generator, and extends the VirtIO Runtime workflow to boot the kernel against a real GPT disk and require the GPT scan + supervised-service-ACTIVE serial evidence with a byte-identical-disk guarantee. AWEFS-on-QEMU reboot persistence is still not proven.
+**Validated source head:** Run 77 commit (CI pending at write time; no pass claimed).
 **Run 76:** the kernel now exports the existing `boot_supervised_storage()` and `take_supervised_storage_service()` boot API; storaged/product-core tests, formatting, workspace checks/tests and Clippy pass. The boot function consumes the handoff once and stores the service object in a single-shot kernel slot. There is still no userspace dispatcher or authenticated IPC.
 **Critical image gap:** `scripts/make_images.py` creates only an EFI System Partition. The VirtIO Runtime workflow attaches a raw unpartitioned 64 MiB disk; its QEMU log reports `GPT scan error=invalid-metadata` and `supervised service skipped: no service handle`. Thus the boot-time owner is not yet exercised on QEMU media.
 
@@ -60,6 +60,27 @@
 - Add a crash-injection variant and verify the raw disk image outside the target partition is unchanged.
 - Keep separate evidence labels: compiled, unit-tested, QEMU raw-device-tested, QEMU filesystem-remount-tested, physical-hardware-tested and production-ready.
 
+## Run 77: AWEOS data partition in real disk images
+
+- `scripts/make_images.py` now builds every GPT disk image with the existing
+  EFI System Partition (2048..57343) plus exactly one AWEOS data partition
+  (57344..total-34) typed with the frozen on-disk GUID
+  `e0 05 a1 5e 00 00 a1 4e b7 d3 9c 2f 5e 3b 1d 0a`, byte-identical to
+  `kernel::storage::AWEOS_DATA_PARTITION_TYPE_GUID`; primary/backup headers
+  and the 16 KiB entry array share one CRC-valid implementation.
+- New `build_empty_gpt_disk()` / `--test-gpt-disk` CLI generates a
+  standalone GPT test disk (ESP entry + one AWEOS data entry) without any
+  kernel or loader artifacts; the AWEOS partition region stays zero, so the
+  image never auto-formats storage (invariant 5).
+- `tests/test_uefi_image_builder.py` pins GUID parity with the kernel
+  constant, exactly-one-AWEOS-entry, bounds, both header CRCs, entry-array
+  identity and the tiny-disk refusal.
+- The VirtIO Runtime workflow boots the kernel ISO against the generated
+  GPT disk and requires `GPT scan OK partitions=2`, the published service
+  handle and the supervised service ACTIVE serial lines, then proves the
+  disk is byte-identical after boot and the GPT metadata survived (the
+  boot-time block exercise writes and restores only the last sector).
+
 ## Not yet proven
 
 - A running storaged dispatch loop (IPC/runtime) consuming `take_supervised_storage_service()`; the boot-time supervised owner itself is now wired and host-tested.
@@ -82,4 +103,4 @@ The exact-head Bootable Image Pipeline passed OVMF UEFI entry smoke, QEMU ISO bo
 
 On source head `b118a1540457095b6e784a85205ba68a2757d877`, all seven workflow families passed: Quality Gate 1,218/0 across 59 targets; CI Pipeline 1,201/0 across 57; Cloud Security 1,241/0 across 66; VirtIO Runtime 1,201/0 across 30; Bootable Image Pipeline; Multi-Architecture Images; and AOSIN Installers. Exact links: [Quality](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/51614846432), [CI](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/51614846403), [Cloud Security](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/51614846446), [VirtIO Runtime](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/51614846480), [Bootable Image](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/51614846345), [Multi-Architecture](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/51614846416), [AOSIN](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/51614846528).
 
-The VirtIO QEMU log explicitly confirms the missing data-partition boundary: `GPT scan error=invalid-metadata` and `supervised service skipped: no service handle`. The host AWEFS sentinel-disk remount tests pass, but this is not QEMU reboot persistence. The signed UEFI test is ephemeral CI-only (`production_trust=0`); no physical hardware was tested.
+The raw unpartitioned smoke disk intentionally still reports `GPT scan error=invalid-metadata` / `supervised service skipped`; the new separate GPT-disk boot step is the positive case. The VirtIO QEMU log explicitly confirms the missing data-partition boundary: `GPT scan error=invalid-metadata` and `supervised service skipped: no service handle`. The host AWEFS sentinel-disk remount tests pass, but this is not QEMU reboot persistence. The signed UEFI test is ephemeral CI-only (`production_trust=0`); no physical hardware was tested.
