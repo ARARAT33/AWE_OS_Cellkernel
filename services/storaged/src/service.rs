@@ -327,7 +327,7 @@ mod tests {
 
     #[test]
     fn daemon_metadata_children_stay_owner_checked() {
-        let mut service = service();
+        let service = service();
         let foreign = OwnerToken::new(SERVICE_OWNER.id() + 1);
         let volume_id = service.volume_id();
         let (mut daemon, _device) = service.take_device();
