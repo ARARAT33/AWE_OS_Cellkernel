@@ -632,7 +632,7 @@ def build_gpt_fat_img(kernel_bytes: bytes, efi_loader_bytes: bytes, grub_cfg_byt
     part_sectors = esp_end - esp_start + 1
 
     esp_unique_guid = bytes.fromhex('112233445566778899AABBCCDDEEFF00')
-    aweos_unique_guid = bytes.fromhex('00112233445566778899AABBCCDDEEFF01')
+    aweos_unique_guid = bytes.fromhex('00112233445566778899AABBCCDDEEFF')
     disk_guid = bytes([0x12, 0x34, 0x56, 0x78, 0x9A, 0xBC, 0xDE, 0xF0, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88])
     entries = [
         gpt_partition_entry(
@@ -719,7 +719,7 @@ def build_empty_gpt_disk(out_path: str, total_sectors: int = 131072):
         ),
         gpt_partition_entry(
             AWEOS_DATA_PARTITION_TYPE_GUID,
-            bytes.fromhex('00112233445566778899AABBCCDDEEFF01'),
+            bytes.fromhex('00112233445566778899AABBCCDDEEFF'),
             aweos_start, aweos_end, 'AWEOS Data',
         ),
     ]
