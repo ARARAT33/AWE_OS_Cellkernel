@@ -218,7 +218,7 @@ mod hw {
         feature = "qemu-storage-format-test",
         feature = "qemu-storage-remount-test"
     ))]
-    use crate::storage::{AwefsVolume, BLOCK_SIZE, ServiceBlockDevice};
+    use crate::storage::{AwefsError, AwefsVolume, BLOCK_SIZE, ServiceBlockDevice};
     use crate::storage::{GptScanSummary, StorageError, scan_gpt};
     use awe_storaged::device::{
         DeviceCapabilities, DeviceError, ExclusivePartitionDevice, OwnerToken, PartitionBounds,
@@ -878,6 +878,25 @@ mod hw {
         feature = "qemu-storage-format-test",
         feature = "qemu-storage-remount-test"
     ))]
+    const fn qemu_awefs_error_name(error: AwefsError) -> &'static str {
+        match error {
+            AwefsError::Io(_) => "io",
+            AwefsError::VolumeTooSmall => "volume-too-small",
+            AwefsError::VolumeTooLarge => "volume-too-large",
+            AwefsError::BadSuperblock => "bad-superblock",
+            AwefsError::LayoutMismatch => "layout-mismatch",
+            AwefsError::BitmapCorrupt => "bitmap-corrupt",
+            AwefsError::JournalCorrupt => "journal-corrupt",
+            AwefsError::InvalidBlock => "invalid-block",
+            AwefsError::OutOfSpace => "out-of-space",
+            AwefsError::VolumePoisoned => "volume-poisoned",
+        }
+    }
+
+    #[cfg(any(
+        feature = "qemu-storage-format-test",
+        feature = "qemu-storage-remount-test"
+    ))]
     fn qemu_storage_test_adapter(
         service: SupervisedStorageService<VirtioSectorIo>,
     ) -> Option<SectorBlockAdapter<ServiceBlockDevice<VirtioSectorIo>>> {
@@ -924,15 +943,26 @@ mod hw {
         };
         let layout = match AwefsVolume::format(&mut adapter) {
             Ok(layout) => layout,
-            Err(_) => {
-                serial_write_str("AWEOS: [awefs-qemu] FAIL stage=explicit-format\r\n");
+            Err(error) => {
+                serial_write_str("AWEOS: [awefs-qemu] FAIL stage=explicit-format error=");
+                serial_write_str(qemu_awefs_error_name(error));
+                serial_write_str("\r\n");
                 return;
             }
         };
+        let mut superblock_probe = [0u8; BLOCK_SIZE];
+        if adapter.read_block(0, &mut superblock_probe).is_err()
+            || superblock_probe[..4] != *b"AWE1"
+        {
+            serial_write_str("AWEOS: [awefs-qemu] FAIL stage=superblock-readback\r\n");
+            return;
+        }
         let (mut volume, recovery) = match AwefsVolume::mount(adapter) {
             Ok(volume) => volume,
-            Err(_) => {
-                serial_write_str("AWEOS: [awefs-qemu] FAIL stage=mount-after-format\r\n");
+            Err(error) => {
+                serial_write_str("AWEOS: [awefs-qemu] FAIL stage=mount-after-format error=");
+                serial_write_str(qemu_awefs_error_name(error));
+                serial_write_str("\r\n");
                 return;
             }
         };
@@ -970,8 +1000,10 @@ mod hw {
         };
         let (mut volume, recovery) = match AwefsVolume::mount(adapter) {
             Ok(volume) => volume,
-            Err(_) => {
-                serial_write_str("AWEOS: [awefs-qemu] FAIL stage=reboot-remount\r\n");
+            Err(error) => {
+                serial_write_str("AWEOS: [awefs-qemu] FAIL stage=reboot-remount error=");
+                serial_write_str(qemu_awefs_error_name(error));
+                serial_write_str("\r\n");
                 return;
             }
         };

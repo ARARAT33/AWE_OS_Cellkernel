@@ -358,6 +358,9 @@ jobs:
                 found=1
                 break
               fi
+              if grep -qF "AWEOS: [awefs-qemu] FAIL" "$log" 2>/dev/null; then
+                break
+              fi
               if ! kill -0 "$pid" 2>/dev/null; then
                 break
               fi
