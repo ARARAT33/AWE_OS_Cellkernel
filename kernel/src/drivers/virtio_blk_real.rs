@@ -957,6 +957,25 @@ mod hw {
             serial_write_str("AWEOS: [awefs-qemu] FAIL stage=superblock-readback\r\n");
             return;
         }
+        let mut bitmap_probe = [0u8; BLOCK_SIZE];
+        if crate::storage::BlockDevice::read_block(
+            &mut adapter,
+            layout.bitmap_start,
+            &mut bitmap_probe,
+        )
+        .is_err()
+        {
+            serial_write_str("AWEOS: [awefs-qemu] FAIL stage=bitmap-readback-io\r\n");
+            return;
+        }
+        if let Some(index) = bitmap_probe.iter().position(|byte| *byte != 0) {
+            serial_write_str("AWEOS: [awefs-qemu] FAIL stage=bitmap-not-zero offset=");
+            serial_write_u64(index as u64);
+            serial_write_str(" byte=");
+            serial_write_u64(bitmap_probe[index] as u64);
+            serial_write_str("\r\n");
+            return;
+        }
         let (mut volume, recovery) = match AwefsVolume::mount(adapter) {
             Ok(volume) => volume,
             Err(error) => {
