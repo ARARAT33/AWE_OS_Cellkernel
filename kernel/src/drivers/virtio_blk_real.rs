@@ -937,6 +937,7 @@ mod hw {
     }
 
     #[cfg(feature = "qemu-storage-format-test")]
+    #[inline(never)]
     fn run_qemu_storage_format_test(service: SupervisedStorageService<VirtioSectorIo>) {
         let Some(mut adapter) = qemu_storage_test_adapter(service) else {
             return;
@@ -1013,6 +1014,7 @@ mod hw {
     }
 
     #[cfg(feature = "qemu-storage-remount-test")]
+    #[inline(never)]
     fn run_qemu_storage_remount_test(service: SupervisedStorageService<VirtioSectorIo>) {
         let Some(adapter) = qemu_storage_test_adapter(service) else {
             return;

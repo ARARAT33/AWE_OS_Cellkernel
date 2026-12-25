@@ -55,6 +55,15 @@ const MULTIBOOT2_MIN_SIZE: usize = 16;
 #[cfg(not(test))]
 const MULTIBOOT2_MAX_SIZE: usize = 1024 * 1024;
 
+// Boot-time storage and image validation can nest several 4 KiB buffers.
+// Keep this stack separate from the static VirtIO DMA page and reserve
+// canaries to detect both hard overflow and regression past the old budget.
+const BOOT_STACK_SIZE: usize = 128 * 1024;
+const BOOT_STACK_GUARD_SIZE: usize = 4 * 1024;
+const BOOT_STACK_GUARD_BYTE: u8 = 0xA5;
+const LEGACY_BOOT_STACK_SIZE: usize = 64 * 1024;
+const BOOT_STACK_LEGACY_BOUNDARY_OFFSET: usize = BOOT_STACK_SIZE - LEGACY_BOOT_STACK_SIZE;
+
 fn multiboot1_mmap_entry_valid(size: usize, remaining: usize) -> bool {
     size >= 20
         && size
@@ -137,7 +146,38 @@ static mut BOOT_PD: [u64; 512] = [0; 512];
 #[cfg(not(test))]
 #[unsafe(link_section = ".bss.stack")]
 #[unsafe(no_mangle)]
-static mut BOOT_STACK: [u8; 65536] = [0; 65536];
+static mut BOOT_STACK: [u8; BOOT_STACK_SIZE] = [0; BOOT_STACK_SIZE];
+
+#[cfg(not(test))]
+fn initialize_boot_stack_guard() {
+    let stack_base = core::ptr::addr_of_mut!(BOOT_STACK).cast::<u8>();
+    for offset in 0..BOOT_STACK_GUARD_SIZE {
+        unsafe {
+            stack_base.add(offset).write_volatile(BOOT_STACK_GUARD_BYTE);
+            stack_base
+                .add(BOOT_STACK_LEGACY_BOUNDARY_OFFSET + offset)
+                .write_volatile(BOOT_STACK_GUARD_BYTE);
+        }
+    }
+}
+
+#[cfg(not(test))]
+fn boot_stack_guard_region_intact(offset: usize) -> bool {
+    let stack_base = core::ptr::addr_of!(BOOT_STACK).cast::<u8>();
+    (0..BOOT_STACK_GUARD_SIZE).all(|index| unsafe {
+        stack_base.add(offset + index).read_volatile() == BOOT_STACK_GUARD_BYTE
+    })
+}
+
+#[cfg(not(test))]
+fn boot_stack_guard_intact() -> bool {
+    boot_stack_guard_region_intact(0)
+}
+
+#[cfg(not(test))]
+fn boot_stack_legacy_boundary_intact() -> bool {
+    boot_stack_guard_region_intact(BOOT_STACK_LEGACY_BOUNDARY_OFFSET)
+}
 
 #[cfg(not(test))]
 core::arch::global_asm!(
@@ -211,7 +251,7 @@ long_mode_entry:
     mov es, ax
     mov ss, ax
 
-    lea rsp, [rip + BOOT_STACK + 65536]
+    lea rsp, [rip + BOOT_STACK + {boot_stack_size}]
     and rsp, -16
     xor rbp, rbp
 
@@ -245,6 +285,7 @@ gdt64_descriptor:
 "#,
     table_flags = const BOOTSTRAP_TABLE_FLAGS,
     leaf_flags = const BOOTSTRAP_LEAF_FLAGS,
+    boot_stack_size = const BOOT_STACK_SIZE,
 );
 
 #[cfg(test)]
@@ -252,7 +293,10 @@ fn main() {}
 
 #[cfg(test)]
 mod bootstrap_paging_tests {
-    use super::{multiboot1_mmap_entry_valid, normalize_multiboot_memory_kind};
+    use super::{
+        BOOT_STACK_GUARD_SIZE, BOOT_STACK_LEGACY_BOUNDARY_OFFSET, BOOT_STACK_SIZE,
+        multiboot1_mmap_entry_valid, normalize_multiboot_memory_kind,
+    };
     use aweos_kernel::memory::{
         PageFlags,
         x86_64::{BOOTSTRAP_LEAF_FLAGS, BOOTSTRAP_TABLE_FLAGS},
@@ -264,6 +308,14 @@ mod bootstrap_paging_tests {
         assert_eq!(table_flags & PageFlags::USER.0, 0);
         assert!(leaf_flags & PageFlags::HUGE.0 != 0);
         assert_eq!(leaf_flags & PageFlags::USER.0, 0);
+    }
+
+    #[test]
+    fn boot_stack_budget_has_a_hard_guard_and_legacy_boundary_probe() {
+        assert_eq!(BOOT_STACK_SIZE, 128 * 1024);
+        assert_eq!(BOOT_STACK_GUARD_SIZE, 4 * 1024);
+        assert_eq!(BOOT_STACK_LEGACY_BOUNDARY_OFFSET, 64 * 1024);
+        assert!(BOOT_STACK_LEGACY_BOUNDARY_OFFSET + BOOT_STACK_GUARD_SIZE < BOOT_STACK_SIZE);
     }
 
     #[test]
@@ -328,6 +380,7 @@ mod bootstrap_paging_tests {
 #[cfg(not(test))]
 #[unsafe(no_mangle)]
 pub extern "C" fn rust_main(boot_magic: u32, boot_info_addr: u64) -> ! {
+    initialize_boot_stack_guard();
     serial_init();
     serial_write(b"============================================================\r\n");
     serial_write(b"  AWEOS Bootloader (AWELoader v1.0)\r\n");
@@ -407,6 +460,17 @@ pub extern "C" fn rust_main(boot_magic: u32, boot_info_addr: u64) -> ! {
             // awe_storaged::service and docs/STORAGE_RUNTIME_NEXT_GATE.md.
             #[cfg(all(target_arch = "x86_64", target_os = "none"))]
             aweos_kernel::drivers::virtio_blk_real::boot_supervised_storage();
+            if !boot_stack_guard_intact() {
+                serial_write(b"AWEOS: FATAL: boot stack guard corrupted\r\n");
+                halt_forever();
+            }
+            serial_write(b"AWEOS: [boot-stack] guard intact size=131072 guard=4096 legacy64k=");
+            if boot_stack_legacy_boundary_intact() {
+                serial_write(b"WITHIN");
+            } else {
+                serial_write(b"EXCEEDED");
+            }
+            serial_write(b"\r\n");
             serial_write(b"AWEOS: kernel state = RUNNING\r\n");
         }
         KernelBootStatus::InvalidBootInfo => {

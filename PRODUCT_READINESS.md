@@ -1,5 +1,14 @@
 # AWE_OS Product Readiness
 
+## Latest exact-main evidence checkpoint — 2026-12-25 (Run 78)
+
+Baseline source head: `97dd990f3667302592dc7ddad3f01cbce73c7f67`. The prior Run 77 [VirtIO Runtime run](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/51812122810) failed at second-VM AWEFS mount (`bitmap-corrupt`). Artifact inspection found invalid bitmap words containing VirtIO descriptor records; the test ELF places the DMA page adjacent to the 64 KiB boot stack, pointing to stack-scratch/DMA overlap.
+
+Run 78 raises the boot stack to 128 KiB, adds a 4 KiB low-end canary and a former-64-KiB boundary sentinel, prevents QEMU storage-test entrypoint inlining, and requires canary evidence in the QEMU workflow. The fix is **pending exact-head CI**; no QEMU remount/readback pass is claimed yet. AWEFS reboot persistence remains a release blocker until the same GPT disk survives the second VM and exact payload verification.
+
+No local Rust/QEMU toolchain or physical hardware was available in this run. The CI-only UEFI signing key remains ephemeral (`production_trust=0`); production trust provisioning, full native desktop, network services, end-user installation, update and recovery remain incomplete.
+
+
 ## Latest exact-main evidence checkpoint — 2026-12-24 (Run 76)
 
 Validated source head: `b118a1540457095b6e784a85205ba68a2757d877`. All seven exact-head workflow families passed: [Quality Gate](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/51614846432) (1,218/0 across 59 targets), [CI Pipeline](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/51614846403) (1,201/0 across 57), [Cloud Security](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/51614846446) (1,241/0 across 66), [VirtIO Runtime](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/51614846480) (1,201/0 across 30), [Bootable Image Pipeline](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/51614846345), [Multi-Architecture Images](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/51614846416), and [AOSIN Installers](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/51614846528).

@@ -1,5 +1,14 @@
 # AWEOS CellKernel - Implementation Roadmap to 100%
 
+## Verified engineering checkpoint — 2026-12-25 (Run 78)
+
+The immediate blocker is the failed second-VM AWEFS mount. The prior exact-head [VirtIO Runtime run](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/51812122810) formatted/wrote/flushed in VM 1 but failed VM 2 with `bitmap-corrupt`; the bitmap contained VirtIO descriptor records. The test ELF places the DMA page next to the 64 KiB boot stack, making stack-scratch/DMA overlap the leading diagnosis.
+
+Run 78 increases the x86_64 boot stack to 128 KiB, adds a low-end canary and a sentinel at the old 64 KiB boundary, keeps the large QEMU storage test entrypoints out-of-line, and makes CI require canary evidence after raw/GPT/format/remount boots. Exact-head CI is pending; do not mark AWEFS reboot persistence complete until the second QEMU VM prints `REMOUNT_READBACK PASS`, the low guard is intact, the 4096-byte payload matches, and partition-boundary/GPT checks pass.
+
+Next sequence: (1) close this exact-head QEMU gate; (2) inject crashes at journal flush boundaries and prove recovery; (3) add an authenticated bounded storage dispatcher; (4) persist VFS inode/directory/file operations and connect the file manager. Never auto-format on ordinary boot.
+
+
 ## Verified engineering checkpoint — 2026-12-24 (Run 76)
 
 Validated source head: `b118a1540457095b6e784a85205ba68a2757d877`. The tree has 589 entries, 30 Rust workspace members plus the root manifest, and 11 workflow definitions. All seven exact-head workflow families passed: Quality Gate 1,218/0 across 59 targets; CI Pipeline 1,201/0 across 57; Cloud Security 1,241/0 across 66; VirtIO Runtime 1,201/0 across 30; Bootable Image Pipeline; Multi-Architecture image generation; and all four AOSIN installer jobs. See [Run 76](docs/AI-DEVELOPMENT-LOG-2026-12-24-run76.md).

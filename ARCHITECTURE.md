@@ -115,3 +115,10 @@ This hierarchy prevents older progress documents from being mistaken for the cur
 ## Long-term target
 
 AWE_OS should evolve into a reproducible, secure, modular operating system whose core can be independently validated on virtual and real hardware. The architecture deliberately favors incremental, testable progress over unsupported completion percentages.
+
+
+## Boot stack and DMA isolation — 2026-12-25
+
+The x86_64 boot context now reserves a 128 KiB stack with a 4 KiB low-end canary and a second 4 KiB sentinel at the former 64 KiB budget boundary. The long-mode entry derives the stack top from the same Rust constant, avoiding a second hard-coded size. The low-end canary is checked after supervised storage bring-up and a failure halts boot; the legacy-boundary sentinel reports whether the previous stack budget would have been crossed. QEMU storage test entrypoints are kept out-of-line to bound the owner caller's frame.
+
+These sentinels cover the boot context only; they are not a claim that every kernel thread has guarded stacks. The VirtIO DMA page remains a separate statically aligned page and must never be used as spill space for boot-time scratch buffers. The exact-head VirtIO workflow requires the post-storage canary marker on raw, GPT, format and remount boots.

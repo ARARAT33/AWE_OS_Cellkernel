@@ -1,5 +1,18 @@
 # AWE_OS CellKernel — Project Status
 
+## Latest audit checkpoint — Run 78 (2026-12-25)
+
+Baseline main head: `97dd990f3667302592dc7ddad3f01cbce73c7f67`. The recursive tree contains 591 paths, the Cargo workspace has 30 members plus the root manifest, and 11 workflow definitions are present.
+
+Run 77's exact-head [VirtIO Runtime workflow](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/51812122810) failed on the second QEMU boot with `bitmap-corrupt` after the first VM's explicit format/write/flush passed. The uploaded disk's invalid bitmap words contained the live VirtIO descriptor records and DMA addresses. The test ELF placed the DMA page at `0x187000` and the 64 KiB boot stack at `0x18b000`; this strongly indicates stack-scratch/DMA overlap. Run 78 adds a 128 KiB boot stack, a low-end canary, and a canary at the former 64 KiB budget boundary so the exact QEMU run can confirm whether that budget is exceeded.
+
+The QEMU format/remount test entrypoints are now out-of-line, and the VirtIO Runtime workflow requires post-storage guard evidence on raw, GPT, format and remount boots. AWEFS reboot persistence is **not yet counted as passed**: exact-head CI must prove the second-VM remount and 4096-byte readback.
+
+The execution container has no Cargo, rustc, rustfmt or QEMU, and a local clone failed because outbound GitHub DNS/network access is unavailable. No local build/boot result is claimed. Exact-head GitHub Actions validation is pending. No physical hardware was tested.
+
+Next objective: pass the exact-head QEMU format/write/flush/reboot/remount/read gate with an intact stack canary; then add journal-boundary crash injection, an authenticated bounded storage dispatcher and persistent VFS file/directory/inode operations.
+
+
 ## Latest audit checkpoint — Run 76 (2026-12-24)
 
 Validated source-code head: `b118a1540457095b6e784a85205ba68a2757d877`. The recursive tree contains 589 paths, the Cargo workspace has 30 members plus the root manifest (31 Cargo manifests total), and 11 workflow definitions are present. Five fast-forward source commits were applied directly to `main`; no other branch or PR was used.

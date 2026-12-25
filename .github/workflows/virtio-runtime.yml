@@ -192,6 +192,7 @@ jobs:
           grep -q "AWEOS: boot protocol validated" dist/qemu-virtio.log
           grep -q "AWEOS: kernel state = RUNNING" dist/qemu-virtio.log
           grep -q "AWEOS: kernel is alive" dist/qemu-virtio.log
+          grep -qF "AWEOS: [boot-stack] guard intact size=131072 guard=4096 legacy64k=" dist/qemu-virtio.log
 
           # Require the actual modern VirtIO block data path, not only PCI
           # enumeration or kernel boot. The kernel performs a bounded read,
@@ -262,6 +263,7 @@ jobs:
           grep -qF "AWEOS: [storage] GPT scan OK partitions=2" dist/qemu-gpt.log
           grep -qF "AWEOS: [storage] service handle published start_lba=" dist/qemu-gpt.log
           grep -qF "AWEOS: [storage] supervised service ACTIVE volume=" dist/qemu-gpt.log
+          grep -qF "AWEOS: [boot-stack] guard intact size=131072 guard=4096 legacy64k=" dist/qemu-gpt.log
           # The boot scan and block exercise are net non-destructive:
           # the disk image must be byte-identical afterwards.
           sha256sum -c dist/virtio-gpt.before.sha256
@@ -341,6 +343,7 @@ jobs:
             local label="$1"
             local iso="$2"
             local expected="$3"
+            local stack_guard="AWEOS: [boot-stack] guard intact size=131072 guard=4096 legacy64k="
             local log="dist/$label.log"
             local host="dist/$label-host.log"
             rm -f "$log" "$host"
@@ -354,11 +357,11 @@ jobs:
             local pid=$!
             local found=0
             for _ in $(seq 1 120); do
-              if grep -qF "$expected" "$log" 2>/dev/null; then
+              if grep -qF "$expected" "$log" 2>/dev/null && grep -qF "$stack_guard" "$log" 2>/dev/null; then
                 found=1
                 break
               fi
-              if grep -qF "AWEOS: [awefs-qemu] FAIL" "$log" 2>/dev/null; then
+              if grep -qF "AWEOS: [awefs-qemu] FAIL" "$log" 2>/dev/null || grep -qF "AWEOS: FATAL: boot stack guard corrupted" "$log" 2>/dev/null; then
                 break
               fi
               if ! kill -0 "$pid" 2>/dev/null; then
@@ -371,7 +374,7 @@ jobs:
             cat "$log" || true
             if [ "$found" -ne 1 ]; then
               cat "$host" || true
-              echo "Missing QEMU storage evidence: $expected" >&2
+              echo "Missing QEMU storage evidence: $expected and $stack_guard" >&2
               return 1
             fi
           }

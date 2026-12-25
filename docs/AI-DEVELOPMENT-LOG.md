@@ -1,5 +1,12 @@
 ## 2026-12-24 — Run 76: supervised storage boot integration CI repair
 
+### Run 78 — boot-stack/DMA isolation for QEMU AWEFS persistence (2026-12-25)
+
+The Run 77 [VirtIO Runtime workflow](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/51812122810) passed the first-VM format/write/flush but failed the second-VM remount with `bitmap-corrupt`. The uploaded bitmap contained VirtIO descriptor records. Run 78 raises the boot stack to 128 KiB, adds a low-end canary plus a former-64-KiB boundary sentinel, keeps large QEMU storage-test entrypoints out-of-line, and requires canary evidence after raw/GPT/format/remount boots.
+
+Exact-head validation is pending; no remount pass is claimed yet. See [Run 78 engineering report](docs/AI-DEVELOPMENT-LOG-2026-12-25-run78.md) and [Storage Runtime Next Gate](docs/STORAGE_RUNTIME_NEXT_GATE.md).
+
+
 - Resumed from `main` at `c28bb8096f5bbbe96a13e0045d764291868434ab`; audited the 589-entry recursive tree, 30-member Rust workspace, 11 workflows, Run 75 report, storage-owner source, boot call site, image builder, QEMU scripts and exact-head Actions diagnostics.
 - Fixed the missing bare-metal re-exports for `boot_supervised_storage()` and `take_supervised_storage_service()`, repaired backend-wrapper and daemon-ownership tests, corrected error assertions, rustfmt drift and the final Clippy `unused_mut` warning. Five fast-forward source commits and subsequent documentation-only fast-forward commits were applied directly to `main`; no other branch or PR was used.
 - Exact source head `b118a1540457095b6e784a85205ba68a2757d877` passed all seven workflow families: Quality Gate 1,218/0 across 59 targets; CI Pipeline 1,201/0 across 57; Cloud Security 1,241/0 across 66; VirtIO Runtime 1,201/0 across 30; Bootable Image Pipeline; Multi-Architecture Images; and all four AOSIN installer jobs. The signed UEFI path is CI-test-only (`production_trust=0`); the tampered image was rejected.
