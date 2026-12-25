@@ -67,7 +67,14 @@ jobs:
           cmp target/x86_64-unknown-uefi/release/aweloader.efi dist/verified-BOOTX64.EFI
 
       - name: Extract ESP for removable-media firmware smoke
-        run: dd if=dist/aweos-uefi.img of=dist/esp.fat bs=512 skip=2048 count=63455 status=none
+        run: |
+          read -r esp_start esp_sectors < <(python3 - <<'PY'
+          import runpy
+          image_builder = runpy.run_path("scripts/make_images.py")
+          print(image_builder["GPT_FIRST_USABLE_LBA"], image_builder["GPT_ESP_SECTORS"])
+          PY
+          )
+          dd if=dist/aweos-uefi.img of=dist/esp.fat bs=512 skip="$esp_start" count="$esp_sectors" status=none
 
       - name: Smoke Test UEFI entry with OVMF
         shell: bash

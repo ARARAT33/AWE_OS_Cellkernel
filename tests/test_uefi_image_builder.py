@@ -353,9 +353,8 @@ class GptAweosDataPartitionTests(unittest.TestCase):
         self.assertEqual(struct.unpack_from("<Q", esp, 40)[0], esp_end)
         self.assertEqual(struct.unpack_from("<Q", aweos, 32)[0], aweos_start)
         self.assertEqual(struct.unpack_from("<Q", aweos, 40)[0], aweos_end)
-        self.assertEqual(
-            aweos[56:56 + 18], 'AWEOS Data'.encode('utf-16le')
-        )
+        data_name = 'AWEOS Data'.encode('utf-16le')
+        self.assertEqual(aweos[56:56 + len(data_name)], data_name)
         # The AWEOS partition region stays zero: the image builder never
         # auto-formats storage (gate invariant 5).
         partition = image[aweos_start * 512:(aweos_end + 1) * 512]
