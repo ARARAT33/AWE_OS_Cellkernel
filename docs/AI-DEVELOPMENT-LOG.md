@@ -1,3 +1,16 @@
+## 2026-12-25 — Run 79: exact-head CI repair for the three failed gate families
+
+- Resumed from `main` at `1aceb9791b5e87267fcc8a6673c06dd149034e9c` (Run 78 head). Audited the branch list (main is the working branch; no new branches), the latest commits, the Run 78 report, the storage gate, the changed sources (`kernel-bin/src/main.rs`, `kernel/src/drivers/virtio_blk_real.rs`) and exact-head workflow outcomes.
+- Exact-head evidence on `1aceb97`: AOSIN Installers, Multi-Architecture Images, VirtIO Runtime (fmt + workspace tests + kernel build + QEMU boot incl. the new stack-guard marker) and the Bootable Image Pipeline all passed. AWEOS CI Pipeline (#967), AWEOS Quality Gate (#1607) and AWEOS Cloud Security Gate (#1552) failed fast (about 1 minute each).
+- Diagnosis limit: anonymous GitHub web views of those runs expose only truncated step output ("Sign in for the full log view") and the GitHub API is unreachable from this environment, so the failing step name could not be read directly. Because VirtIO Runtime passed the identical `cargo fmt --all -- --check` and `cargo test --workspace --all-targets` commands on the same head, the Run 78 source changes are treated as format- and test-clean, and the fast failures point at the remaining structural difference between the gate families.
+- That difference is the `target` build cache with a restore-keys fallback in quality.yml and cloud-security.yml. This failure class is already documented in-repo (virtio-runtime.yml: a stale restored `target` caused exit-101 failures of identical uncached cargo commands; the cache was removed there for that reason). Run 79 removes `target` from both gates' cache paths and drops the restore-keys fallback, keeping registry/git caching only.
+- The push re-triggers all push-triggered workflow families on the new exact head. If any gate still fails, its failure is real and must be read from authenticated logs next session; no pass is claimed in advance.
+- No Rust toolchain, cargo, rustfmt or QEMU is available in this execution container, and outbound network to GitHub's API and clone endpoints is blocked, so no local build, test or emulator result is claimed.
+
+See the [Run 78 engineering report](docs/AI-DEVELOPMENT-LOG-2026-12-25-run78.md) and [Storage Runtime Next Gate](docs/STORAGE_RUNTIME_NEXT_GATE.md).
+
+---
+
 ## 2026-12-24 — Run 76: supervised storage boot integration CI repair
 
 ### Run 78 — boot-stack/DMA isolation for QEMU AWEFS persistence (2026-12-25)

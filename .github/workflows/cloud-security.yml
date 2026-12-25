@@ -27,12 +27,13 @@ jobs:
       - name: Cache Rust build
         uses: actions/cache@v5
         with:
+          # Registry/git only: a restored `target` directory previously caused
+          # exit-101 failures of identical uncached cargo commands (see
+          # virtio-runtime.yml). Keep builds uncached for correctness.
           path: |
             ~/.cargo/registry
             ~/.cargo/git
-            target
           key: aweos-${{ runner.os }}-${{ hashFiles('**/Cargo.lock') }}
-          restore-keys: aweos-${{ runner.os }}-
       - name: Prime Cargo cache
         run: cargo fetch
       - name: Format workspace
