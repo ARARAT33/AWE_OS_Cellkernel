@@ -235,8 +235,11 @@ jobs:
           python3 scripts/make_images.py --test-gpt-disk dist/virtio-gpt.img
           sha256sum dist/virtio-gpt.img > dist/virtio-gpt.before.sha256
           rm -f dist/qemu-gpt.qmp dist/qemu-gpt.log
+          # The protective GPT MBR has a valid 0x55AA signature but no boot code.
+          # Force the bootable ISO first; otherwise SeaBIOS may select the data disk.
           qemu-system-x86_64 \
             -M q35 \
+            -boot order=d \
             -m 512M \
             -cdrom dist/aweos-x86_64.iso \
             -drive if=none,id=aweblk,format=raw,file=dist/virtio-gpt.img \
