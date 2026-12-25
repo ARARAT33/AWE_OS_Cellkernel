@@ -15,3 +15,6 @@ awe-boot-protocol = { workspace = true }
 [features]
 # Enables the kernel QEMU exception-injection self-test in this binary.
 selftest = ["aweos-kernel/kernel-selftest"]
+# Explicit CI-only AWEFS disk tests; do not enable in production images.
+qemu-storage-format-test = ["aweos-kernel/qemu-storage-format-test"]
+qemu-storage-remount-test = ["aweos-kernel/qemu-storage-remount-test"]

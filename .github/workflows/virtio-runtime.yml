@@ -299,6 +299,142 @@ jobs:
           print("PASS qemu-gpt-aweos-partition-intact")
           PY
 
+      - name: QEMU AWEFS format/write/flush/reboot/remount/read
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Preserve hashes for every byte outside the explicitly granted
+          # AWEOS data partition. Formatting is confined to that partition.
+          python3 - <<'PY'
+          import hashlib
+          import json
+          import runpy
+          from pathlib import Path
+
+          builder = runpy.run_path("scripts/make_images.py")
+          image = Path("dist/virtio-gpt.img").read_bytes()
+          total_sectors = len(image) // 512
+          _, _, start_lba, end_lba, _ = builder["gpt_layout"](total_sectors)
+          prefix = image[:start_lba * 512]
+          suffix = image[(end_lba + 1) * 512:]
+          Path("dist/awefs-qemu-boundary-before.json").write_text(json.dumps({
+              "start_lba": start_lba,
+              "end_lba": end_lba,
+              "prefix_sha256": hashlib.sha256(prefix).hexdigest(),
+              "suffix_sha256": hashlib.sha256(suffix).hexdigest(),
+          }, sort_keys=True))
+          PY
+
+          build_storage_iso() {
+            local feature="$1"
+            local label="$2"
+            cargo build --release -p aweos-kernel-bin \
+              --target x86_64-unknown-none --features "$feature"
+            local root="dist/$label-iso"
+            mkdir -p "$root/boot/grub"
+            cp target/x86_64-unknown-none/release/aweos "$root/boot/aweos"
+            cp kernel-bin/grub.cfg "$root/boot/grub/grub.cfg"
+            grub-mkrescue -o "dist/$label.iso" "$root"
+          }
+
+          run_storage_qemu() {
+            local label="$1"
+            local iso="$2"
+            local expected="$3"
+            local log="dist/$label.log"
+            local host="dist/$label-host.log"
+            rm -f "$log" "$host"
+            qemu-system-x86_64 \
+              -M q35 -boot order=d -m 512M \
+              -cdrom "$iso" \
+              -drive if=none,id=aweblk,format=raw,file=dist/virtio-gpt.img \
+              -device virtio-blk-pci,drive=aweblk \
+              -display none -serial "file:$log" \
+              -no-reboot -no-shutdown > "$host" 2>&1 &
+            local pid=$!
+            local found=0
+            for _ in $(seq 1 120); do
+              if grep -qF "$expected" "$log" 2>/dev/null; then
+                found=1
+                break
+              fi
+              if ! kill -0 "$pid" 2>/dev/null; then
+                break
+              fi
+              sleep 1
+            done
+            kill "$pid" 2>/dev/null || true
+            wait "$pid" 2>/dev/null || true
+            cat "$log" || true
+            if [ "$found" -ne 1 ]; then
+              cat "$host" || true
+              echo "Missing QEMU storage evidence: $expected" >&2
+              return 1
+            fi
+          }
+
+          # First VM: the feature-gated CI path explicitly formats only the
+          # GPT-identified AWEOS partition, allocates a block, writes a
+          # deterministic payload through the AWEFS journal and flushes it.
+          build_storage_iso qemu-storage-format-test aweos-storage-format
+          run_storage_qemu awefs-format dist/aweos-storage-format.iso \
+            "AWEOS: [awefs-qemu] FORMAT_WRITE_FLUSH PASS"
+
+          # Second VM: a separately built kernel sees the same disk file,
+          # mounts the on-disk volume and verifies the persisted bitmap and
+          # exact 4096-byte payload after the first VM has stopped.
+          build_storage_iso qemu-storage-remount-test aweos-storage-remount
+          run_storage_qemu awefs-remount dist/aweos-storage-remount.iso \
+            "AWEOS: [awefs-qemu] REMOUNT_READBACK PASS"
+
+          python3 - <<'PY'
+          import hashlib
+          import json
+          import runpy
+          import struct
+          import zlib
+          from pathlib import Path
+
+          builder = runpy.run_path("scripts/make_images.py")
+          image = Path("dist/virtio-gpt.img").read_bytes()
+          before = json.loads(Path("dist/awefs-qemu-boundary-before.json").read_text())
+          total_sectors = len(image) // 512
+          _, _, start_lba, end_lba, _ = builder["gpt_layout"](total_sectors)
+          prefix = image[:start_lba * 512]
+          suffix = image[(end_lba + 1) * 512:]
+          if hashlib.sha256(prefix).hexdigest() != before["prefix_sha256"]:
+              raise SystemExit("AWEFS test changed bytes before the AWEOS partition")
+          if hashlib.sha256(suffix).hexdigest() != before["suffix_sha256"]:
+              raise SystemExit("AWEFS test changed bytes after the AWEOS partition")
+
+          partition_offset = start_lba * 512
+          superblock = image[partition_offset:partition_offset + 4096]
+          if superblock[:4] != b"AWE1":
+              raise SystemExit("AWEFS superblock missing after QEMU remount")
+          stored_crc = struct.unpack_from("<I", superblock, 64)[0]
+          if zlib.crc32(superblock[:64]) & 0xFFFFFFFF != stored_crc:
+              raise SystemExit("AWEFS superblock CRC mismatch after QEMU remount")
+          bitmap_start = struct.unpack_from("<Q", superblock, 16)[0]
+          data_start = struct.unpack_from("<Q", superblock, 48)[0]
+          bitmap_offset = partition_offset + bitmap_start * 4096
+          if struct.unpack_from("<Q", image, bitmap_offset)[0] & 1 == 0:
+              raise SystemExit("AWEFS allocation bit was not persisted")
+          payload_offset = partition_offset + data_start * 4096
+          payload = image[payload_offset:payload_offset + 4096]
+          expected = bytearray(4096)
+          expected[:16] = b"AWEOS-AWEFS-QEMU"
+          struct.pack_into("<Q", expected, 16, 0xA0E0202612250001)
+          for index in range(4096 - 24):
+              expected[24 + index] = ((index * 37) + 0x5A) & 0xFF
+          if payload != expected:
+              raise SystemExit("AWEFS persisted payload differs from the expected bytes")
+          print(
+              "PASS QEMU AWEFS format/write/flush/reboot/remount/read "
+              f"blocks={struct.unpack_from('<Q', superblock, 8)[0]} "
+              f"data_lba={start_lba}"
+          )
+          PY
+
       - name: Publish VirtIO runtime evidence
         if: always()
         uses: actions/upload-artifact@v7
@@ -309,6 +445,11 @@ jobs:
             dist/virtio-disk.img
             dist/virtio-gpt.img
             dist/virtio-gpt.before.sha256
+            dist/aweos-storage-format.iso
+            dist/aweos-storage-remount.iso
+            dist/awefs-format.log
+            dist/awefs-remount.log
+            dist/awefs-qemu-boundary-before.json
             dist/qemu-gpt.log
             dist/qemu-gpt-host.log
             dist/artifact-manifest.txt

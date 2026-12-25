@@ -49,6 +49,12 @@
 //! the pattern write and the restore would leave the last sector
 //! holding the pattern.
 
+#[cfg(all(
+    feature = "qemu-storage-format-test",
+    feature = "qemu-storage-remount-test"
+))]
+compile_error!("select only one AWEFS QEMU storage test mode");
+
 #[cfg(all(target_arch = "x86_64", target_os = "none"))]
 use super::pci::{ConfigSpace, Enumerator, PortConfigSpace};
 #[cfg(all(target_arch = "x86_64", target_os = "none"))]
@@ -209,6 +215,11 @@ mod hw {
     use crate::storage::sector_block::SectorBlockAdapter;
     use crate::storage::sector_device::{SECTOR_SIZE, SectorDevice, validate_sector_range};
     use crate::storage::{GptScanSummary, StorageError, scan_gpt};
+    #[cfg(any(
+        feature = "qemu-storage-format-test",
+        feature = "qemu-storage-remount-test"
+    ))]
+    use crate::storage::{AwefsVolume, ServiceBlockDevice, BLOCK_SIZE};
     use awe_storaged::device::{
         DeviceCapabilities, DeviceError, ExclusivePartitionDevice, OwnerToken, PartitionBounds,
         SectorIo,
@@ -863,6 +874,134 @@ mod hw {
         unsafe { core::ptr::replace(core::ptr::addr_of_mut!(STORAGE_SERVICE), None) }
     }
 
+    #[cfg(any(
+        feature = "qemu-storage-format-test",
+        feature = "qemu-storage-remount-test"
+    ))]
+    fn qemu_storage_test_adapter(
+        service: SupervisedStorageService<VirtioSectorIo>,
+    ) -> Option<SectorBlockAdapter<ServiceBlockDevice<VirtioSectorIo>>> {
+        let capabilities = service.capabilities();
+        if service.read_only()
+            || !capabilities.contains(DeviceCapabilities::READ)
+            || !capabilities.contains(DeviceCapabilities::WRITE)
+            || !capabilities.contains(DeviceCapabilities::FLUSH)
+        {
+            serial_write_str("AWEOS: [awefs-qemu] FAIL stage=write-flush-capabilities\r\n");
+            return None;
+        }
+        let (_daemon, handle) = service.take_device();
+        match SectorBlockAdapter::new(
+            ServiceBlockDevice::new(handle, SERVICE_STORAGE_OWNER),
+            false,
+        ) {
+            Ok(adapter) => Some(adapter),
+            Err(_) => {
+                serial_write_str("AWEOS: [awefs-qemu] FAIL stage=aligned-partition-adapter\r\n");
+                None
+            }
+        }
+    }
+
+    #[cfg(any(
+        feature = "qemu-storage-format-test",
+        feature = "qemu-storage-remount-test"
+    ))]
+    fn qemu_storage_payload() -> [u8; BLOCK_SIZE] {
+        let mut payload = [0u8; BLOCK_SIZE];
+        payload[..16].copy_from_slice(b"AWEOS-AWEFS-QEMU");
+        payload[16..24].copy_from_slice(&0xA0E0_2026_1225_0001u64.to_le_bytes());
+        for (index, byte) in payload[24..].iter_mut().enumerate() {
+            *byte = (index as u8).wrapping_mul(37).wrapping_add(0x5a);
+        }
+        payload
+    }
+
+    #[cfg(feature = "qemu-storage-format-test")]
+    fn run_qemu_storage_format_test(service: SupervisedStorageService<VirtioSectorIo>) {
+        let Some(mut adapter) = qemu_storage_test_adapter(service) else {
+            return;
+        };
+        let layout = match AwefsVolume::format(&mut adapter) {
+            Ok(layout) => layout,
+            Err(_) => {
+                serial_write_str("AWEOS: [awefs-qemu] FAIL stage=explicit-format\r\n");
+                return;
+            }
+        };
+        let (mut volume, recovery) = match AwefsVolume::mount(adapter) {
+            Ok(volume) => volume,
+            Err(_) => {
+                serial_write_str("AWEOS: [awefs-qemu] FAIL stage=mount-after-format\r\n");
+                return;
+            }
+        };
+        if recovery.replayed != 0
+            || recovery.cleared_invalid != 0
+            || volume.used_blocks() != 0
+        {
+            serial_write_str("AWEOS: [awefs-qemu] FAIL stage=empty-volume-check\r\n");
+            return;
+        }
+        let block = match volume.alloc_block() {
+            Ok(block) if block == layout.data_start => block,
+            _ => {
+                serial_write_str("AWEOS: [awefs-qemu] FAIL stage=durable-allocation\r\n");
+                return;
+            }
+        };
+        let payload = qemu_storage_payload();
+        if volume.write_block(block, &payload).is_err() {
+            serial_write_str("AWEOS: [awefs-qemu] FAIL stage=journaled-write\r\n");
+            return;
+        }
+        if volume.sync().is_err() {
+            serial_write_str("AWEOS: [awefs-qemu] FAIL stage=final-flush\r\n");
+            return;
+        }
+        serial_write_str("AWEOS: [awefs-qemu] FORMAT_WRITE_FLUSH PASS block=");
+        serial_write_u64(block);
+        serial_write_str(" blocks=");
+        serial_write_u64(layout.total_blocks);
+        serial_write_str("\r\n");
+    }
+
+    #[cfg(feature = "qemu-storage-remount-test")]
+    fn run_qemu_storage_remount_test(service: SupervisedStorageService<VirtioSectorIo>) {
+        let Some(adapter) = qemu_storage_test_adapter(service) else {
+            return;
+        };
+        let (mut volume, recovery) = match AwefsVolume::mount(adapter) {
+            Ok(volume) => volume,
+            Err(_) => {
+                serial_write_str("AWEOS: [awefs-qemu] FAIL stage=reboot-remount\r\n");
+                return;
+            }
+        };
+        if recovery.replayed != 0
+            || recovery.cleared_invalid != 0
+            || volume.used_blocks() != 1
+        {
+            serial_write_str("AWEOS: [awefs-qemu] FAIL stage=persisted-allocation\r\n");
+            return;
+        }
+        let block = volume.layout().data_start;
+        let mut actual = [0u8; BLOCK_SIZE];
+        if volume.read_block(block, &mut actual).is_err() || actual != qemu_storage_payload() {
+            serial_write_str("AWEOS: [awefs-qemu] FAIL stage=payload-readback\r\n");
+            return;
+        }
+        if volume.sync().is_err() {
+            serial_write_str("AWEOS: [awefs-qemu] FAIL stage=remount-flush\r\n");
+            return;
+        }
+        serial_write_str("AWEOS: [awefs-qemu] REMOUNT_READBACK PASS used_blocks=");
+        serial_write_u64(volume.used_blocks());
+        serial_write_str(" block=");
+        serial_write_u64(block);
+        serial_write_str("\r\n");
+    }
+
     /// Boot-time supervised storaged owner: consume the single-shot
     /// exclusive partition handle, register the granted partition as
     /// the service volume and mount it, and keep the device exclusively
@@ -908,10 +1047,20 @@ mod hw {
                 serial_write_str(" path_hash=");
                 serial_write_u64(service.path_hash());
                 serial_write_str("\r\n");
-                // SAFETY: occupancy was checked above in the same
-                // interrupt-masked boot context; no other writer exists.
-                unsafe {
-                    *core::ptr::addr_of_mut!(STORAGE_SERVICE) = Some(service);
+                #[cfg(feature = "qemu-storage-format-test")]
+                run_qemu_storage_format_test(service);
+                #[cfg(feature = "qemu-storage-remount-test")]
+                run_qemu_storage_remount_test(service);
+                #[cfg(not(any(
+                    feature = "qemu-storage-format-test",
+                    feature = "qemu-storage-remount-test"
+                )))]
+                {
+                    // SAFETY: occupancy was checked above in the same
+                    // interrupt-masked boot context; no other writer exists.
+                    unsafe {
+                        *core::ptr::addr_of_mut!(STORAGE_SERVICE) = Some(service);
+                    }
                 }
             }
             Err(ServiceError::Device(error)) => {

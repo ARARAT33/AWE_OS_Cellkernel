@@ -32,9 +32,8 @@ GPT_ENTRY_ARRAY_LBA = 2
 GPT_ENTRY_COUNT = 128
 GPT_ENTRY_SIZE = 128
 GPT_FIRST_USABLE_LBA = 2048
-GPT_ESP_SECTORS = 55296  # 27 MiB ESP; everything up to the backup GPT
-                         # entry array below it is the AWEOS data
-                         # partition.
+GPT_ESP_SECTORS = 55296  # 27 MiB ESP; the AWEOS partition follows and is
+                         # aligned to complete 4 KiB AWEFS blocks.
 
 
 def gpt_layout(total_sectors: int):
@@ -44,12 +43,18 @@ def gpt_layout(total_sectors: int):
     esp_start = GPT_FIRST_USABLE_LBA
     esp_end = esp_start + GPT_ESP_SECTORS - 1
     aweos_start = esp_end + 1
-    aweos_end = total_sectors - 34
-    if aweos_end < aweos_start or aweos_end - aweos_start + 1 < 1024:
+    last_usable_lba = total_sectors - 34
+    available_sectors = last_usable_lba - aweos_start + 1
+    # The kernel's SectorBlockAdapter exposes complete 4096-byte blocks
+    # only. Keep the GPT partition itself sector-aligned to that contract;
+    # the final 0..7 usable sectors remain unallocated before backup GPT.
+    aweos_sector_count = available_sectors - (available_sectors % 8)
+    if aweos_sector_count < 1024:
         raise ValueError(
             f'disk of {total_sectors} sectors is too small for the ESP '
-            'plus a usable AWEOS data partition'
+            'plus a usable, 4 KiB-aligned AWEOS data partition'
         )
+    aweos_end = aweos_start + aweos_sector_count - 1
     return esp_start, esp_end, aweos_start, aweos_end, backup_entries_lba
 
 
@@ -691,7 +696,7 @@ def build_gpt_fat_img(kernel_bytes: bytes, efi_loader_bytes: bytes, grub_cfg_byt
         f.write(image)
     print(f"Created disk image: {out_path} ({len(image)} bytes)")
 
-def build_empty_gpt_disk(out_path: str, total_sectors: int = 131072):
+def build_empty_gpt_disk(out_path: str, total_sectors: int = 44 * 2048):
     """Standalone GPT test disk for CI/QEMU: protective MBR, an
     unformatted ESP entry and exactly one AWEOS data partition, with
     CRC-valid primary/backup headers and identical entry arrays. Needs
@@ -749,7 +754,7 @@ def main():
         if index + 1 >= len(args):
             raise SystemExit('--test-gpt-disk requires an output path')
         out_path = args[index + 1]
-        total_sectors = 131072
+        total_sectors = 44 * 2048
         if '--size-mib' in args:
             size_index = args.index('--size-mib')
             if size_index + 1 >= len(args):

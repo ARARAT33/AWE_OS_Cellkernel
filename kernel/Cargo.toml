@@ -15,3 +15,8 @@ awe-storaged = { workspace = true }
 # QEMU exception-injection validation builds. Never enable in production
 # images: the self-test deliberately faults the CPU to exercise IST paths.
 kernel-selftest = []
+
+# CI-only destructive storage integration tests. These features are never
+# enabled in normal or release images.
+qemu-storage-format-test = []
+qemu-storage-remount-test = []

@@ -353,6 +353,8 @@ class GptAweosDataPartitionTests(unittest.TestCase):
         self.assertEqual(struct.unpack_from("<Q", esp, 40)[0], esp_end)
         self.assertEqual(struct.unpack_from("<Q", aweos, 32)[0], aweos_start)
         self.assertEqual(struct.unpack_from("<Q", aweos, 40)[0], aweos_end)
+        self.assertEqual((aweos_end - aweos_start + 1) % 8, 0)
+        self.assertLessEqual(aweos_end, total_sectors - 34)
         data_name = 'AWEOS Data'.encode('utf-16le')
         self.assertEqual(aweos[56:56 + len(data_name)], data_name)
         # The AWEOS partition region stays zero: the image builder never
@@ -378,12 +380,22 @@ class GptAweosDataPartitionTests(unittest.TestCase):
         self.assertEqual(len(aweos), 1)
         self.assertEqual(struct.unpack_from("<Q", aweos[0], 32)[0], aweos_start)
         self.assertEqual(struct.unpack_from("<Q", aweos[0], 40)[0], aweos_end)
+        self.assertEqual((aweos_end - aweos_start + 1) % 8, 0)
+        self.assertLessEqual(aweos_end, total_sectors - 34)
         self.assertEqual(
             struct.unpack_from("<Q", backup, 72)[0], total_sectors - 33
         )
         self.assertEqual(
             struct.unpack_from("<Q", backup, 24)[0], total_sectors - 1
         )
+
+    def test_default_qemu_disk_fits_the_bounded_awefs_volume(self):
+        total_sectors = 44 * 2048
+        _, _, aweos_start, aweos_end, _ = BUILDER.gpt_layout(total_sectors)
+        aweos_blocks = (aweos_end - aweos_start + 1) // 8
+        self.assertEqual((aweos_end - aweos_start + 1) % 8, 0)
+        self.assertGreaterEqual(aweos_blocks, 32)
+        self.assertLessEqual(aweos_blocks, 4096)
 
     def test_empty_gpt_disk_refuses_tiny_disk(self):
         with tempfile.TemporaryDirectory() as directory:
