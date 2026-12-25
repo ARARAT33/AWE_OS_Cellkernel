@@ -214,12 +214,12 @@ mod hw {
     use crate::memory::x86_64::{MmioMapError, map_bootstrap_mmio};
     use crate::storage::sector_block::SectorBlockAdapter;
     use crate::storage::sector_device::{SECTOR_SIZE, SectorDevice, validate_sector_range};
-    use crate::storage::{GptScanSummary, StorageError, scan_gpt};
     #[cfg(any(
         feature = "qemu-storage-format-test",
         feature = "qemu-storage-remount-test"
     ))]
-    use crate::storage::{AwefsVolume, ServiceBlockDevice, BLOCK_SIZE};
+    use crate::storage::{AwefsVolume, BLOCK_SIZE, ServiceBlockDevice};
+    use crate::storage::{GptScanSummary, StorageError, scan_gpt};
     use awe_storaged::device::{
         DeviceCapabilities, DeviceError, ExclusivePartitionDevice, OwnerToken, PartitionBounds,
         SectorIo,
@@ -936,10 +936,7 @@ mod hw {
                 return;
             }
         };
-        if recovery.replayed != 0
-            || recovery.cleared_invalid != 0
-            || volume.used_blocks() != 0
-        {
+        if recovery.replayed != 0 || recovery.cleared_invalid != 0 || volume.used_blocks() != 0 {
             serial_write_str("AWEOS: [awefs-qemu] FAIL stage=empty-volume-check\r\n");
             return;
         }
@@ -978,10 +975,7 @@ mod hw {
                 return;
             }
         };
-        if recovery.replayed != 0
-            || recovery.cleared_invalid != 0
-            || volume.used_blocks() != 1
-        {
+        if recovery.replayed != 0 || recovery.cleared_invalid != 0 || volume.used_blocks() != 1 {
             serial_write_str("AWEOS: [awefs-qemu] FAIL stage=persisted-allocation\r\n");
             return;
         }
