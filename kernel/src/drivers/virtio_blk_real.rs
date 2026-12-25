@@ -951,8 +951,8 @@ mod hw {
             }
         };
         let mut superblock_probe = [0u8; BLOCK_SIZE];
-        if adapter.read_block(0, &mut superblock_probe).is_err()
-            || superblock_probe[..4] != *b"AWE1"
+        if crate::storage::BlockDevice::read_block(&mut adapter, 0, &mut superblock_probe).is_err()
+            || &superblock_probe[..4] != b"AWE1"
         {
             serial_write_str("AWEOS: [awefs-qemu] FAIL stage=superblock-readback\r\n");
             return;
