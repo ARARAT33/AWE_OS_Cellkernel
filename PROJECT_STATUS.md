@@ -1,16 +1,12 @@
-## Latest audit checkpoint — Run 80 (2026-12-26)
+## Latest audit checkpoint — Run 81 (2026-12-26)
 
-Validated source head: `0b14e8541fbd09fd1645d8d2cc0aeccf879eab6e`. The starting tree contained 592 paths, 30 Rust workspace members plus the root manifest, and 11 workflows.
+Starting main: `8e61e5950681f001bbe9e95dd36cb9059194c02e` (Run 80's validated docs head; source head `0b14e8541fbd09fd1645d8d2cc0aeccf879eab6e` passed all seven workflow families).
 
-All seven exact-head workflow families passed: [CI Pipeline](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/51968566904), [Quality Gate](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/51968566844), [Cloud Security](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/51968566819), [VirtIO Runtime](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/51968566833), [Bootable Image Pipeline](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/51968566810), [Multi-Architecture Images](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/51968566907) and [AOSIN Installers](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/51968566940). The Run 79 constant-assertion Clippy failure is fixed.
+Run 81 adds three host `FaultyDisk` crash-injection tests covering the previously missing journal flush boundaries: the third journal-clear flush, interruption during recovery's replay data flush and interruption during recovery's journal-clear flush. All three prove old-or-fully-committed convergence on remount. Exact-head CI is pending; no pass is claimed. QEMU abrupt power-loss injection and the boot-stack high-water measurement remain next, followed by the authenticated storaged dispatch and persistent VFS file layer.
 
-The VirtIO Runtime workflow proves QEMU AWEFS block-volume persistence across two VMs on the same GPT disk: explicit format/write/flush in VM 1, exact 4096-byte remount/readback in VM 2, plus allocation-bit, GPT metadata and partition-boundary checks. It does not prove a userspace storaged process, authenticated IPC, persistent VFS files or abrupt power-loss recovery.
+Remaining release blockers: QEMU power-loss crash testing; authenticated storaged dispatch; persistent VFS inode/directory/file operations; real File Manager integration; NIC-backed networking; full hardware-backed AYUI desktop; production UEFI trust; end-user install/update/recovery and physical-device validation.
 
-The boot-stack test reports `legacy64k=EXCEEDED` while the 128 KiB low guard remains intact. Host FaultyDisk tests simulate selected journal flush failures; missing coverage remains for the post-data/pre-clear flush and interrupted recovery clear flush. No physical hardware was tested.
-
-Remaining release blockers: complete journal crash testing (including QEMU power-loss); authenticated storaged dispatch; persistent VFS inode/directory/file operations; real File Manager integration; NIC-backed networking; full hardware-backed AYUI desktop; production UEFI trust; end-user install/update/recovery and physical-device validation.
-
-See [Run 80 engineering report](docs/AI-DEVELOPMENT-LOG-2026-12-26-run80.md).
+See [Run 81 engineering report](docs/AI-DEVELOPMENT-LOG-2026-12-26-run81.md).
 
 ---
 

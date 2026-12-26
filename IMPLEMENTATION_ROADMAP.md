@@ -1,12 +1,12 @@
-## Verified engineering checkpoint — 2026-12-26 (Run 80)
+## Verified engineering checkpoint — 2026-12-26 (Run 81)
 
-Validated source head `0b14e8541fbd09fd1645d8d2cc0aeccf879eab6e` passed all seven workflow families: [CI](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/51968566904), [Quality](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/51968566844), [Cloud Security](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/51968566819), [VirtIO Runtime](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/51968566833), [Bootable Image](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/51968566810), [Multi-Architecture](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/51968566907) and [AOSIN Installers](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/51968566940).
+Starting head: `8e61e5950681f001bbe9e95dd36cb9059194c02e`; Run 80's source head `0b14e8541fbd09fd1645d8d2cc0aeccf879eab6e` passed all seven workflow families.
 
-The immediate storage milestone is now QEMU-tested: the same GPT image survives a clean VM stop/restart, with AWEFS format/write/flush in VM 1 and exact payload remount/readback in VM 2. The test uses feature-gated kernel code and an exclusive device-handle adapter; it is not a userspace storaged dispatcher or VFS file API.
+Run 81 closes sequence item (1): three new host `FaultyDisk` crash-injection tests in `kernel/src/storage/awefs.rs` now cover (a) a crash after the data flush but before the third journal-clear flush (the pending record replays to the committed payload), (b) a crash during recovery's replay data flush (old data survives, the mount fails closed, the next mount replays and converges), and (c) a crash during recovery's journal-clear flush (the durable replay is re-replayed idempotently). Exact-head CI is pending; no pass is claimed.
 
-Next sequence: (1) add host FaultyDisk tests for the missing third journal-clear flush and interruption during recovery's clear flush; (2) repeat crash injection on QEMU VirtIO to test abrupt power-loss recovery; (3) measure boot-stack high-water more precisely because the old 64 KiB threshold is crossed; (4) implement trusted authenticated storaged dispatch; (5) persist VFS inode/directory/file metadata and bytes; (6) connect File Manager to real filesystem enumeration; (7) add NIC-backed networking and hardware-backed AYUI vertical slices. Never auto-format on ordinary boot.
+Next sequence: (2) repeat crash injection on QEMU VirtIO for abrupt power-loss recovery; (3) measure the boot-stack high-water; (4) implement trusted authenticated storaged dispatch; (5) persist VFS inode/directory/file metadata and bytes; (6) connect File Manager to real filesystem enumeration; (7) NIC-backed networking and hardware-backed AYUI vertical slices. Never auto-format on ordinary boot.
 
-See [Run 80 report](docs/AI-DEVELOPMENT-LOG-2026-12-26-run80.md).
+See [Run 81 report](docs/AI-DEVELOPMENT-LOG-2026-12-26-run81.md).
 
 ---
 

@@ -758,6 +758,108 @@ mod tests {
     }
 
     #[test]
+    fn crash_between_data_flush_and_journal_clear_is_replayed() {
+        let mut disk = ram_disk();
+        {
+            let mut device = FaultyDisk::new(&mut disk);
+            AwefsVolume::format(&mut device).expect("format");
+        }
+        let target;
+        {
+            let (mut volume, _) = AwefsVolume::mount(FaultyDisk::new(&mut disk)).expect("mount");
+            target = volume.alloc_block().expect("alloc");
+            volume
+                .write_block(target, &pattern_block(5))
+                .expect("write");
+        }
+        // Crash after the data block is durable but before the third
+        // journal-clear flush: the pending record must be replayed so the
+        // committed payload converges.
+        let mut device = FaultyDisk::new(&mut disk);
+        device.arm_crash(2);
+        let (mut volume, _) = AwefsVolume::mount(device).expect("mount");
+        let result = volume.write_block(target, &pattern_block(11));
+        assert_eq!(result, Err(AwefsError::Io(StorageError::Io)));
+        let media = volume.into_device().reboot();
+        let (mut volume, report) = AwefsVolume::mount(FaultyDisk::new(media)).expect("remount");
+        assert_eq!(report.replayed, 1);
+        assert_eq!(report.cleared_invalid, 0);
+        let mut out = [0u8; BLOCK_SIZE];
+        volume
+            .read_block(target, &mut out)
+            .expect("read after replay");
+        assert_eq!(out, pattern_block(11));
+    }
+
+    /// Leave a committed-but-uncleared journal record on the media, exactly
+    /// like a power loss between the data flush and the journal clear.
+    async fn leave_pending_record(disk: &mut std::boxed::Box<[u8; RAMDISK_BYTES]>) -> u64 {
+        let mut disk_ref = disk;
+        {
+            let mut device = FaultyDisk::new(&mut disk_ref);
+            AwefsVolume::format(&mut device).expect("format");
+        }
+        let target;
+        {
+            let (mut volume, _) = AwefsVolume::mount(FaultyDisk::new(&mut disk_ref)).expect("mount");
+            target = volume.alloc_block().expect("alloc");
+            volume
+                .write_block(target, &pattern_block(7))
+                .expect("write");
+        }
+        let mut device = FaultyDisk::new(&mut disk_ref);
+        device.arm_crash(1);
+        let (mut volume, _) = AwefsVolume::mount(device).expect("mount");
+        assert_eq!(
+            volume.write_block(target, &pattern_block(9)),
+            Err(AwefsError::Io(StorageError::Io))
+        );
+        let _media = volume.into_device().reboot();
+        target
+    }
+
+    #[test]
+    fn crash_during_recovery_data_flush_leaves_old_data() {
+        let mut disk = ram_disk();
+        let target = leave_pending_record(&mut disk);
+        // Crash the recovery replay's own data flush: the old data must
+        // survive, the mount must fail closed, and the record must remain
+        // so the next mount replays it.
+        let mut device = FaultyDisk::new(&mut disk);
+        device.arm_crash(0);
+        let outcome = AwefsVolume::mount(device);
+        assert!(matches!(outcome, Err(AwefsError::Io(StorageError::Io))));
+        let (mut volume, report) = AwefsVolume::mount(FaultyDisk::new(&mut disk)).expect("remount");
+        assert_eq!(report.replayed, 1);
+        assert_eq!(report.cleared_invalid, 0);
+        let mut out = [0u8; BLOCK_SIZE];
+        volume
+            .read_block(target, &mut out)
+            .expect("read after recovery");
+        assert_eq!(out, pattern_block(9));
+    }
+
+    #[test]
+    fn crash_during_recovery_journal_clear_replays_again() {
+        let mut disk = ram_disk();
+        let target = leave_pending_record(&mut disk);
+        // Crash the recovery's journal-clear flush: the replayed data is
+        // already durable, so the next mount replays the same record
+        // idempotently and converges on the committed payload.
+        let mut device = FaultyDisk::new(&mut disk);
+        device.arm_crash(1);
+        let outcome = AwefsVolume::mount(device);
+        assert!(matches!(outcome, Err(AwefsError::Io(StorageError::Io))));
+        let (mut volume, report) = AwefsVolume::mount(FaultyDisk::new(&mut disk)).expect("remount");
+        assert_eq!(report.replayed, 1);
+        let mut out = [0u8; BLOCK_SIZE];
+        volume
+            .read_block(target, &mut out)
+            .expect("read after second recovery");
+        assert_eq!(out, pattern_block(9));
+    }
+
+    #[test]
     fn mount_rejects_unformatted_media() {
         let mut disk = ram_disk();
         let result = AwefsVolume::mount(FaultyDisk::new(&mut disk));
