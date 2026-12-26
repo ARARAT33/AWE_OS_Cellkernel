@@ -1,9 +1,9 @@
 # Storage Runtime Next Gate
 
-**Status:** GPT selection, the supervised boot-owner source, and AWEOS data-partition disk images are implemented. Run 77 makes the image builder emit the dedicated AWEOS data partition (frozen type GUID) beside the ESP, adds a standalone GPT test-disk generator, and extends the VirtIO Runtime workflow to boot the kernel against a real GPT disk and require the GPT scan + supervised-service-ACTIVE serial evidence with a byte-identical-disk guarantee. AWEFS-on-QEMU reboot persistence is still not proven.
-**Validated source head:** Run 77 commit (CI pending at write time; no pass claimed).
+**Status:** GPT selection, the supervised boot-owner source, AWEOS data-partition disk images, and QEMU AWEFS block-volume reboot persistence are implemented and emulator-tested. The VirtIO Runtime gate proves explicit format/write/flush in VM 1 and exact remount/readback in VM 2 on the same GPT image, with allocation-bit, GPT-metadata and partition-boundary checks. Crash recovery, authenticated userspace storaged dispatch and persistent VFS file semantics are not proven.
+**Validated starting source head:** `042240a95c0d82f4f2eba750df68b5ef4cb5dd7a` (VirtIO Runtime and Bootable Image Pipeline passed; CI/Quality/Cloud Security failed the same Clippy constant-assertion lint, fixed in Run 80 pending exact-head CI).
 **Run 76:** the kernel now exports the existing `boot_supervised_storage()` and `take_supervised_storage_service()` boot API; storaged/product-core tests, formatting, workspace checks/tests and Clippy pass. The boot function consumes the handoff once and stores the service object in a single-shot kernel slot. There is still no userspace dispatcher or authenticated IPC.
-**Critical image gap:** `scripts/make_images.py` creates only an EFI System Partition. The VirtIO Runtime workflow attaches a raw unpartitioned 64 MiB disk; its QEMU log reports `GPT scan error=invalid-metadata` and `supervised service skipped: no service handle`. Thus the boot-time owner is not yet exercised on QEMU media.
+**Current QEMU storage evidence:** the generated GPT image has an ESP and exactly one AWEOS data partition. The same image now passes VM 1 AWEFS format/write/flush and VM 2 remount/readback. The remaining gap is crash recovery and a trusted userspace service/VFS path, not GPT image generation.
 
 ## Implemented in source (Runs 73–76; exact-head CI validated)
 
@@ -83,10 +83,9 @@
 
 ## Not yet proven
 
-- A running storaged dispatch loop (IPC/runtime) consuming `take_supervised_storage_service()`; the boot-time supervised owner itself is now wired and host-tested.
-- AWEFS mounted on the real QEMU VirtIO partition, including reboot/remount.
-- Files/inodes/directories or file-manager persistence.
-- QEMU filesystem reboot persistence or device-backed crash recovery.
+- A supervised userspace storaged dispatch loop with authenticated IPC consuming `take_supervised_storage_service()`; the QEMU test constructs the owner but then consumes its device handle directly in feature-gated kernel test code.
+- Journal crash/power-loss recovery at each write/flush boundary.
+- Persistent VFS inode/directory/file operations and real File Manager enumeration.
 - Physical hardware compatibility or production Secure Boot provisioning.
 
 ## Run 74 exact-head evidence
@@ -114,3 +113,12 @@ Run 78 increases the boot stack to 128 KiB, reserves a 4 KiB low-end canary and 
 **Acceptance gate (pending exact-head CI):** `cargo fmt --all -- --check`; `cargo test --workspace --all-targets`; intact low guard on all QEMU paths; VM 1 `FORMAT_WRITE_FLUSH PASS`; VM 2 `REMOUNT_READBACK PASS`; exact 4096-byte payload; allocation bitmap bit retained; unchanged bytes outside the AWEOS partition; valid primary and backup GPT metadata. No local Rust/QEMU run or physical-hardware test is claimed.
 
 If green, next add journal-flush crash injection; if not, use the new canary and QEMU logs to localize the remaining stack or persistence failure.
+
+
+## Run 80 — QEMU AWEFS reboot persistence passed (2026-12-26)
+
+The exact-main [VirtIO Runtime run #51842804518](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/51842804518) passes the two-VM storage gate. VM 1 prints `FORMAT_WRITE_FLUSH PASS block=18 blocks=4091`; VM 2 prints `REMOUNT_READBACK PASS used_blocks=1 block=18`. The same GPT disk is reused. The workflow checks the 4096-byte expected payload, allocation bitmap bit, primary/backup GPT metadata and unchanged bytes before/after the AWEOS partition.
+
+The kernel boot marker reports `legacy64k=EXCEEDED` with the 128 KiB low guard intact: the storage call path crosses the old 64 KiB threshold, so the stack must not be reduced; exact high-water remains to be measured.
+
+The test adapter consumes the `SupervisedStorageService` device handle through `take_device()` and invokes AWEFS directly. It does not prove a persistent userspace storaged dispatcher, authenticated IPC, VFS file/directory semantics or crash recovery. The next gate is journal-boundary crash injection, followed by the trusted service dispatcher and persistent VFS integration.

@@ -1,3 +1,16 @@
+## 2026-12-26 — Run 80: QEMU AWEFS reboot persistence and Clippy repair
+
+- On starting main `042240a95c0d82f4f2eba750df68b5ef4cb5dd7a`, read the authenticated CI job logs. VirtIO Runtime and Bootable Image Pipeline passed; Multi-Architecture Images and AOSIN installers passed. CI Pipeline, Quality Gate and Cloud Security failed on the same `clippy::assertions_on_constants` at `kernel-bin/src/main.rs:318`.
+- QEMU VirtIO Runtime now proves explicit AWEFS format/write/flush in VM 1 and exact 4096-byte payload remount/readback in VM 2 using the same GPT image; primary/backup GPT metadata, allocation bit and bytes outside the partition are checked. This is QEMU block-volume persistence, not a user-space storaged dispatcher or persistent VFS file system.
+- Moved the stack-boundary invariant into a module-level compile-time assertion. The test still checks the 128 KiB stack, 4 KiB guard and 64 KiB legacy threshold. Exact-head CI after this commit is pending.
+- QEMU reports `legacy64k=EXCEEDED` while the 128 KiB low guard remains intact; the tested storage path exceeds the old 64 KiB threshold, but exact stack high-water remains unknown.
+- No local Cargo/rustc/rustfmt/QEMU or local clone is available. No local build/boot or physical-hardware test is claimed.
+- Next: exact-head CI, journal flush crash injection, authenticated storaged dispatcher, persistent VFS inode/directory/file operations, and real File Manager integration.
+
+See [Run 80 engineering report](docs/AI-DEVELOPMENT-LOG-2026-12-26-run80.md) and [Storage Runtime Next Gate](docs/STORAGE_RUNTIME_NEXT_GATE.md).
+
+---
+
 ## 2026-12-25 — Run 79: exact-head CI repair for the three failed gate families
 
 - Resumed from `main` at `1aceb9791b5e87267fcc8a6673c06dd149034e9c` (Run 78 head). Audited the branch list (main is the working branch; no new branches), the latest commits, the Run 78 report, the storage gate, the changed sources (`kernel-bin/src/main.rs`, `kernel/src/drivers/virtio_blk_real.rs`) and exact-head workflow outcomes.

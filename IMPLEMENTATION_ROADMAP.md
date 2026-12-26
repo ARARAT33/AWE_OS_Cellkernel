@@ -1,3 +1,15 @@
+## Verified engineering checkpoint — 2026-12-26 (Run 80)
+
+The important storage milestone is now real: the exact-main [VirtIO Runtime #51842804518](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/51842804518) formats/writes/flushes an AWEFS volume in one QEMU VM, stops it, then remounts and verifies the exact 4096-byte payload in a second VM using the same GPT disk. The workflow checks the allocation bitmap, GPT metadata and unchanged bytes outside the target partition. Do not overstate this as a complete storaged process or VFS file system: the feature-gated kernel test consumes the supervised service handle and calls AWEFS through a test adapter.
+
+The immediate validation repair is the Run 79 Clippy error `clippy::assertions_on_constants` at `kernel-bin/src/main.rs:318`; Run 80 moves the invariant into a compile-time assertion. Exact-head CI is pending.
+
+Next sequence: (1) close all exact-head CI gates; (2) measure the 128 KiB boot-stack high-water because QEMU crosses the old 64 KiB threshold while the low guard remains intact; (3) inject crashes at every AWEFS journal flush boundary and prove old-or-fully-committed recovery; (4) add a trusted authenticated storaged dispatcher; (5) persist VFS inode/directory/file operations; (6) connect File Manager to actual filesystem enumeration; (7) add NIC-backed networking and hardware-backed AYUI vertical slices. Never auto-format on ordinary boot.
+
+See [Run 80 report](docs/AI-DEVELOPMENT-LOG-2026-12-26-run80.md).
+
+---
+
 # AWEOS CellKernel - Implementation Roadmap to 100%
 
 ## Verified engineering checkpoint — 2026-12-25 (Run 78)

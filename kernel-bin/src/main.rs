@@ -64,6 +64,9 @@ const BOOT_STACK_GUARD_BYTE: u8 = 0xA5;
 const LEGACY_BOOT_STACK_SIZE: usize = 64 * 1024;
 const BOOT_STACK_LEGACY_BOUNDARY_OFFSET: usize = BOOT_STACK_SIZE - LEGACY_BOOT_STACK_SIZE;
 
+// Keep the guard and legacy-boundary probe within the reserved boot stack.
+const _: () = assert!(BOOT_STACK_LEGACY_BOUNDARY_OFFSET + BOOT_STACK_GUARD_SIZE < BOOT_STACK_SIZE);
+
 fn multiboot1_mmap_entry_valid(size: usize, remaining: usize) -> bool {
     size >= 20
         && size
@@ -315,7 +318,6 @@ mod bootstrap_paging_tests {
         assert_eq!(BOOT_STACK_SIZE, 128 * 1024);
         assert_eq!(BOOT_STACK_GUARD_SIZE, 4 * 1024);
         assert_eq!(BOOT_STACK_LEGACY_BOUNDARY_OFFSET, 64 * 1024);
-        assert!(BOOT_STACK_LEGACY_BOUNDARY_OFFSET + BOOT_STACK_GUARD_SIZE < BOOT_STACK_SIZE);
     }
 
     #[test]

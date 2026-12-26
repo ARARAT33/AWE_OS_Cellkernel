@@ -1,3 +1,19 @@
+## Latest audit checkpoint — Run 80 (2026-12-26)
+
+Starting main: `042240a95c0d82f4f2eba750df68b5ef4cb5dd7a`. The recursive tree contains 592 paths, 30 Rust workspace members plus the root manifest, and 11 GitHub Actions workflows.
+
+The exact-head VirtIO Runtime workflow [#51842804518](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/51842804518) now passes a real QEMU GPT AWEOS data-partition test: VM 1 explicitly formats AWEFS, allocates and writes a deterministic 4096-byte payload, then flushes; VM 2 reopens the same disk and passes `REMOUNT_READBACK`. The workflow additionally verifies the allocation bitmap, GPT metadata and unchanged bytes outside the AWEOS partition. This is AWEFS block-volume persistence, not a userspace storaged process or persistent VFS file API.
+
+Run 79's three failing gate families were traced through authenticated job logs to one Clippy error: `clippy::assertions_on_constants` at `kernel-bin/src/main.rs:318`. Run 80 moves that invariant to a compile-time assertion; exact-head CI is pending. Bootable Image, VirtIO Runtime, Multi-Architecture Images and AOSIN installers passed on the starting head; CI, Quality and Cloud Security failed Clippy.
+
+The boot-stack marker is `legacy64k=EXCEEDED` with the 128 KiB low guard intact. The tested storage path crosses the old 64 KiB threshold; exact high-water is not yet measured. No physical hardware was tested.
+
+Remaining release blockers: journal crash/power-loss recovery; authenticated storaged dispatch; persistent VFS files/directories; actual File Manager filesystem integration; NIC-backed networking; complete hardware-backed AYUI desktop; production UEFI trust; end-user installation/update/recovery and physical-device validation.
+
+See [Run 80 engineering report](docs/AI-DEVELOPMENT-LOG-2026-12-26-run80.md).
+
+---
+
 # AWE_OS CellKernel — Project Status
 
 ## Latest audit checkpoint — Run 78 (2026-12-25)

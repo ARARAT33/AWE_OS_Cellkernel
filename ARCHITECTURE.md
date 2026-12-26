@@ -122,3 +122,10 @@ AWE_OS should evolve into a reproducible, secure, modular operating system whose
 The x86_64 boot context now reserves a 128 KiB stack with a 4 KiB low-end canary and a second 4 KiB sentinel at the former 64 KiB budget boundary. The long-mode entry derives the stack top from the same Rust constant, avoiding a second hard-coded size. The low-end canary is checked after supervised storage bring-up and a failure halts boot; the legacy-boundary sentinel reports whether the previous stack budget would have been crossed. QEMU storage test entrypoints are kept out-of-line to bound the owner caller's frame.
 
 These sentinels cover the boot context only; they are not a claim that every kernel thread has guarded stacks. The VirtIO DMA page remains a separate statically aligned page and must never be used as spill space for boot-time scratch buffers. The exact-head VirtIO workflow requires the post-storage canary marker on raw, GPT, format and remount boots.
+
+
+## QEMU AWEFS persistence evidence boundary — 2026-12-26
+
+The VirtIO Runtime gate now creates a GPT disk with an ESP and one AWEOS data partition, explicitly formats AWEFS in a first QEMU VM, allocates/writes/syncs a deterministic 4096-byte block, stops that VM, and mounts the same disk in a second VM for exact readback. Host-side checks verify the allocation bit, primary/backup GPT metadata, payload bytes and partition-boundary preservation. This establishes emulator-tested AWEFS block-volume reboot persistence for the test path.
+
+The test path is feature-gated kernel code: it constructs the boot-time supervised owner and then consumes its exclusive device handle for direct AWEFS testing. It is not evidence of a supervised userspace storaged process, authenticated IPC, VFS inode/directory/file persistence, or crash/power-loss recovery. The same QEMU logs report that the old 64 KiB stack boundary is crossed while the 128 KiB stack's low guard remains intact; exact high-water measurement is still required.
