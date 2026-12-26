@@ -1,9 +1,9 @@
 # Storage Runtime Next Gate
 
-**Status:** GPT selection, the supervised boot-owner source, AWEOS data-partition disk images, and QEMU AWEFS block-volume reboot persistence are implemented and emulator-tested. The VirtIO Runtime gate proves explicit format/write/flush in VM 1 and exact remount/readback in VM 2 on the same GPT image, with allocation-bit, GPT-metadata and partition-boundary checks. Crash recovery, authenticated userspace storaged dispatch and persistent VFS file semantics are not proven.
-**Validated starting source head:** `042240a95c0d82f4f2eba750df68b5ef4cb5dd7a` (VirtIO Runtime and Bootable Image Pipeline passed; CI/Quality/Cloud Security failed the same Clippy constant-assertion lint, fixed in Run 80 pending exact-head CI).
+**Status:** GPT selection, AWEOS data-partition images and QEMU AWEFS block-volume reboot persistence are implemented and emulator-tested. The exact-head VirtIO Runtime gate passes VM 1 format/write/flush and VM 2 remount/readback on the same GPT disk, with allocation-bit, GPT-metadata and partition-boundary checks. Host FaultyDisk tests simulate selected flush failures; complete crash-boundary and QEMU power-loss recovery remain open. Authenticated userspace storaged dispatch and persistent VFS file semantics are not proven.
+**Validated source head:** `0b14e8541fbd09fd1645d8d2cc0aeccf879eab6e` (all seven workflow families passed; exact links in the Run 80 report).
 **Run 76:** the kernel now exports the existing `boot_supervised_storage()` and `take_supervised_storage_service()` boot API; storaged/product-core tests, formatting, workspace checks/tests and Clippy pass. The boot function consumes the handoff once and stores the service object in a single-shot kernel slot. There is still no userspace dispatcher or authenticated IPC.
-**Current QEMU storage evidence:** the generated GPT image has an ESP and exactly one AWEOS data partition. The same image now passes VM 1 AWEFS format/write/flush and VM 2 remount/readback. The remaining gap is crash recovery and a trusted userspace service/VFS path, not GPT image generation.
+**Current QEMU storage evidence:** the generated GPT image has an ESP and exactly one AWEOS data partition. The same image passes VM 1 AWEFS format/write/flush and VM 2 remount/readback. This is a clean VM stop/restart test, not abrupt power-loss injection.
 
 ## Implemented in source (Runs 73–76; exact-head CI validated)
 
@@ -84,7 +84,7 @@
 ## Not yet proven
 
 - A supervised userspace storaged dispatch loop with authenticated IPC consuming `take_supervised_storage_service()`; the QEMU test constructs the owner but then consumes its device handle directly in feature-gated kernel test code.
-- Journal crash/power-loss recovery at each write/flush boundary.
+- Complete host simulated crash coverage for the post-data/pre-journal-clear flush and interruption during recovery's clear flush; then QEMU VirtIO abrupt power-loss recovery.
 - Persistent VFS inode/directory/file operations and real File Manager enumeration.
 - Physical hardware compatibility or production Secure Boot provisioning.
 
@@ -122,3 +122,10 @@ The exact-main [VirtIO Runtime run #51842804518](https://github.com/ARARAT33/AWE
 The kernel boot marker reports `legacy64k=EXCEEDED` with the 128 KiB low guard intact: the storage call path crosses the old 64 KiB threshold, so the stack must not be reduced; exact high-water remains to be measured.
 
 The test adapter consumes the `SupervisedStorageService` device handle through `take_device()` and invokes AWEFS directly. It does not prove a persistent userspace storaged dispatcher, authenticated IPC, VFS file/directory semantics or crash recovery. The next gate is journal-boundary crash injection, followed by the trusted service dispatcher and persistent VFS integration.
+
+
+## Run 80 exact-head validation (2026-12-26)
+
+All seven workflow families passed on `0b14e8541fbd09fd1645d8d2cc0aeccf879eab6e`: [CI](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/51968566904), [Quality](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/51968566844), [Cloud Security](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/51968566819), [VirtIO Runtime](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/51968566833), [Bootable Image](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/51968566810), [Multi-Architecture](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/51968566907), and [AOSIN Installers](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/51968566940).
+
+The QEMU VirtIO run prints `FORMAT_WRITE_FLUSH PASS` in VM 1 and `REMOUNT_READBACK PASS` in VM 2. The bootable-image run also completes extended BIOS/ISO/UEFI/Ring 3/RAMFS/shell/VirtIO smoke and the ephemeral test-trust signed UEFI handoff/tamper-rejection test. Production UEFI trust remains empty/fail-closed. Host FaultyDisk tests already simulate selected crash points; they are not physical power-loss evidence.

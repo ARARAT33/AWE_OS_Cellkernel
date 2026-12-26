@@ -1,12 +1,10 @@
 ## Latest exact-main evidence checkpoint — Run 80 (2026-12-26)
 
-Starting head: `042240a95c0d82f4f2eba750df68b5ef4cb5dd7a`. [VirtIO Runtime #51842804518](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/51842804518) passes a two-VM QEMU test over the same GPT disk image: explicit AWEFS format, allocation, deterministic 4096-byte write and flush in VM 1; remount and exact payload readback in VM 2. The workflow also checks the allocation bit, primary/backup GPT metadata and unchanged sectors outside the AWEOS partition. This closes the earlier QEMU bitmap-corrupt remount failure for this test path.
+Validated source head: `0b14e8541fbd09fd1645d8d2cc0aeccf879eab6e`. All seven workflow families passed: [CI](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/51968566904), [Quality](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/51968566844), [Cloud Security](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/51968566819), [VirtIO Runtime](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/51968566833), [Bootable Image](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/51968566810), [Multi-Architecture](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/51968566907) and [AOSIN Installers](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/51968566940).
 
-The evidence is limited to AWEFS block-volume persistence. The kernel test feature consumes the supervised service's device handle directly; no authenticated userspace storaged dispatcher, persistent VFS inode/directory/file API or real File Manager integration exists yet. Journal crash/power-loss recovery is still unproven.
+The QEMU VirtIO Runtime now proves AWEFS block-volume format/write/flush and exact remount/readback across two VMs using the same GPT disk. This is not a full storaged process, authenticated IPC, persistent VFS file API or abrupt power-loss recovery. Existing host FaultyDisk tests cover selected simulated flush failures; missing cases include the third journal-clear flush and interruption during recovery's clear flush.
 
-On the starting head, Bootable Image, VirtIO Runtime, Multi-Architecture Images and AOSIN installer workflows passed. CI, Quality and Cloud Security failed on the same Clippy constant assertion; Run 80 moves it to a module-level compile-time invariant, with exact-head validation pending.
-
-Product status remains **not production-ready**: the File Manager still displays hard-coded entries, AOSIN GUI contains fixed scan counters and does not prove disk installation, networking is not NIC-backed, AYUI is not a complete hardware-backed desktop, production UEFI trust is unprovisioned, and no physical hardware was tested.
+Product status remains **not production-ready**: File Manager still displays hard-coded entries, AOSIN GUI contains fixed scan counters and does not prove disk installation, networking is not NIC-backed, AYUI is not a complete hardware-backed desktop, production UEFI trust is unprovisioned, and no physical hardware was tested.
 
 See [Run 80 report](docs/AI-DEVELOPMENT-LOG-2026-12-26-run80.md).
 

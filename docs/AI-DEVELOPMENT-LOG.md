@@ -1,4 +1,16 @@
-## 2026-12-26 — Run 80: QEMU AWEFS reboot persistence and Clippy repair
+## 2026-12-26 — Run 80: exact-head 7/7 CI and QEMU AWEFS reboot persistence
+
+- Starting `main` was `042240a95c0d82f4f2eba750df68b5ef4cb5dd7a`. The three Run 79 failures were all `clippy::assertions_on_constants` at `kernel-bin/src/main.rs:318`. Moved the invariant to a module-level compile-time assertion and removed the redundant runtime assertion.
+- Source commit `0b14e8541fbd09fd1645d8d2cc0aeccf879eab6e` passed all seven workflow families: [CI](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/51968566904), [Quality](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/51968566844), [Cloud Security](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/51968566819), [VirtIO Runtime](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/51968566833), [Bootable Image](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/51968566810), [Multi-Architecture](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/51968566907) and [AOSIN Installers](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/51968566940).
+- VirtIO Runtime passes a two-VM QEMU GPT test: VM 1 AWEFS format/allocation/4096-byte write/flush; VM 2 same-disk remount and exact readback. GPT metadata, allocation bit and partition-boundary preservation are checked. This proves AWEFS block-volume reboot persistence, not a userspace storaged dispatcher or persistent VFS files.
+- Bootable Image Pipeline passes BIOS/ISO/UEFI and extended Ring 3/RAMFS/shell/VirtIO smoke, plus signed test-trust UEFI handoff and tamper rejection. The signing key is ephemeral CI-only; production trust remains empty/fail-closed.
+- QEMU reports `legacy64k=EXCEEDED` with the 128 KiB low guard intact; the tested storage path crosses the old 64 KiB threshold, but exact stack high-water is not measured.
+- Host `FaultyDisk` crash tests already simulate selected failures at the first and second write-path flush boundaries. Missing coverage is the third (journal-clear) flush and interruption during recovery's clear flush; QEMU power-loss recovery is not proven.
+- No local Cargo/rustc/rustfmt/QEMU or local clone is available; remote GitHub Actions are the validation evidence. No physical hardware was tested.
+
+See [Run 80 engineering report](docs/AI-DEVELOPMENT-LOG-2026-12-26-run80.md) and [Storage Runtime Next Gate](docs/STORAGE_RUNTIME_NEXT_GATE.md).
+
+---
 
 - On starting main `042240a95c0d82f4f2eba750df68b5ef4cb5dd7a`, read the authenticated CI job logs. VirtIO Runtime and Bootable Image Pipeline passed; Multi-Architecture Images and AOSIN installers passed. CI Pipeline, Quality Gate and Cloud Security failed on the same `clippy::assertions_on_constants` at `kernel-bin/src/main.rs:318`.
 - QEMU VirtIO Runtime now proves explicit AWEFS format/write/flush in VM 1 and exact 4096-byte payload remount/readback in VM 2 using the same GPT image; primary/backup GPT metadata, allocation bit and bytes outside the partition are checked. This is QEMU block-volume persistence, not a user-space storaged dispatcher or persistent VFS file system.

@@ -40,7 +40,7 @@ This is now valid **QEMU AWEFS block-volume reboot/remount evidence**. It closes
 
 ### Boundary of that evidence
 
-The QEMU AWEFS test is feature-gated test code in the kernel. It creates the `SupervisedStorageService`, then the test adapter calls `take_device()` and runs AWEFS directly over the exclusive partition handle. The production boot path stores the service in a single-shot static slot, but there is still no supervised userspace `storaged` process, authenticated IPC dispatcher or user-facing VFS file/inode/directory persistence. This test does not prove journal crash/power-loss recovery.
+The QEMU AWEFS test is feature-gated test code in the kernel. It creates the `SupervisedStorageService`, then the test adapter calls `take_device()` and runs AWEFS directly over the exclusive partition handle. The production boot path stores the service in a single-shot static slot, but there is still no supervised userspace `storaged` process, authenticated IPC dispatcher or user-facing VFS file/inode/directory persistence. This clean-stop/restart QEMU test does not prove abrupt power-loss recovery. Existing host `FaultyDisk` tests simulate selected flush failures (before the first journal flush and after the journal record is durable); they do not yet explicitly cover the third flush (journal clear after durable data) or interruption during recovery's clear flush.
 
 ## 5. Other audited product gaps
 
@@ -52,15 +52,29 @@ The QEMU AWEFS test is feature-gated test code in the kernel. It creates the `Su
 - AYUI has a software UI/compositor library, but no complete hardware-backed desktop/login/session experience is proven.
 - Production UEFI trust provisioning, physical hardware, full installer/update/recovery and production readiness remain open.
 
-## 6. Acceptance and next objective
+## 6. Exact-head validation after the source commit
 
-The new source commit must pass the exact-head CI Pipeline, Quality Gate and Cloud Security Gate Clippy steps. The QEMU persistence result remains valid evidence on the starting head; the new head must rerun the same VirtIO Runtime gate.
+The source commit `0b14e8541fbd09fd1645d8d2cc0aeccf879eab6e` passed all seven push-triggered workflow families:
 
-Next engineering objective:
-1. Measure boot-stack high-water more precisely; the test crosses the former 64 KiB threshold, so do not shrink the 128 KiB reservation.
-2. Add crash injection at each AWEFS journal write/flush boundary and prove old-or-fully-committed recovery after VM restart.
-3. Replace the boot-only service slot with a supervised, authenticated storage service boundary; do not expose the plain owner token as caller authentication.
-4. Connect persistent AWEFS metadata/data to VFS inode, directory and file operations, then replace File Manager's fixed entries with real filesystem enumeration.
-5. Continue NIC-backed networking and the native desktop as complete vertical slices.
+- [AWEOS CI Pipeline #51968566904](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/51968566904) — passed; workspace build/tests, formatting, Clippy and boot-image artifact checks.
+- [AWEOS Quality Gate #51968566844](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/51968566844) — passed; workspace tests, product-core evidence and Clippy.
+- [AWEOS Cloud Security Gate #51968566819](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/51968566819) — passed; storage/network evidence, security-focused tests, Clippy, dependency audit and release-blocker checks.
+- [AWEOS VirtIO Runtime #51968566833](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/51968566833) — passed; 840 kernel tests, 155 product-core tests, real VirtIO GPT partition boot and the two-VM AWEFS format/write/flush/remount/readback test.
+- [AWEOS Bootable Image Pipeline #51968566810](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/51968566810) — passed; BIOS/ISO/UEFI, extended Ring 3/RAMFS/shell/VirtIO smoke, signed test-trust UEFI handoff and tamper rejection.
+- [AWEOS Multi-Architecture Images #51968566907](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/51968566907) — passed image-build checks; this is not proof of ARM64/RISC-V runtime support.
+- [AOSIN Cross-Platform Installers #51968566940](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/51968566940) — all four Linux/Windows GUI/CLI build jobs passed; this is not proof of safe disk installation or migration.
+
+The three Run 79 Clippy failures are closed. The module-level compile-time assertion passes Clippy in CI. The QEMU AWEFS test again reports `FORMAT_WRITE_FLUSH PASS` in VM 1 and `REMOUNT_READBACK PASS` in VM 2, with the same GPT disk and host-side partition-integrity checks.
+
+The UEFI signed-handoff test uses an ephemeral CI test key only. The production trust root remains empty and fail-closed. No physical hardware or local toolchain validation was available.
+
+## 7. Next objective
+
+1. Complete host simulated crash coverage for the missing post-data/pre-journal-clear flush (`arm_crash(2)`) and interruption during recovery's clear flush; prove idempotent recovery after repeated remounts.
+2. Add QEMU VirtIO crash/power-loss injection at those same boundaries; clean VM shutdown/restart is not a power-loss test.
+3. Replace the boot-only service slot with a supervised, authenticated storaged dispatcher; the plain owner token is not caller authentication.
+4. Connect AWEFS blocks to persistent VFS inode/directory/file metadata and bytes, then replace File Manager's fixed entries with real enumeration.
+5. Measure boot-stack high-water more precisely; QEMU crosses the old 64 KiB threshold while the 128 KiB low guard remains intact.
+6. Continue NIC-backed networking and hardware-backed AYUI as complete vertical slices.
 
 No physical-hardware test or production-ready claim is made.

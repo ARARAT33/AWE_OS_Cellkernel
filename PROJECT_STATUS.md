@@ -1,14 +1,14 @@
 ## Latest audit checkpoint — Run 80 (2026-12-26)
 
-Starting main: `042240a95c0d82f4f2eba750df68b5ef4cb5dd7a`. The recursive tree contains 592 paths, 30 Rust workspace members plus the root manifest, and 11 GitHub Actions workflows.
+Validated source head: `0b14e8541fbd09fd1645d8d2cc0aeccf879eab6e`. The starting tree contained 592 paths, 30 Rust workspace members plus the root manifest, and 11 workflows.
 
-The exact-head VirtIO Runtime workflow [#51842804518](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/51842804518) now passes a real QEMU GPT AWEOS data-partition test: VM 1 explicitly formats AWEFS, allocates and writes a deterministic 4096-byte payload, then flushes; VM 2 reopens the same disk and passes `REMOUNT_READBACK`. The workflow additionally verifies the allocation bitmap, GPT metadata and unchanged bytes outside the AWEOS partition. This is AWEFS block-volume persistence, not a userspace storaged process or persistent VFS file API.
+All seven exact-head workflow families passed: [CI Pipeline](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/51968566904), [Quality Gate](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/51968566844), [Cloud Security](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/51968566819), [VirtIO Runtime](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/51968566833), [Bootable Image Pipeline](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/51968566810), [Multi-Architecture Images](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/51968566907) and [AOSIN Installers](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/51968566940). The Run 79 constant-assertion Clippy failure is fixed.
 
-Run 79's three failing gate families were traced through authenticated job logs to one Clippy error: `clippy::assertions_on_constants` at `kernel-bin/src/main.rs:318`. Run 80 moves that invariant to a compile-time assertion; exact-head CI is pending. Bootable Image, VirtIO Runtime, Multi-Architecture Images and AOSIN installers passed on the starting head; CI, Quality and Cloud Security failed Clippy.
+The VirtIO Runtime workflow proves QEMU AWEFS block-volume persistence across two VMs on the same GPT disk: explicit format/write/flush in VM 1, exact 4096-byte remount/readback in VM 2, plus allocation-bit, GPT metadata and partition-boundary checks. It does not prove a userspace storaged process, authenticated IPC, persistent VFS files or abrupt power-loss recovery.
 
-The boot-stack marker is `legacy64k=EXCEEDED` with the 128 KiB low guard intact. The tested storage path crosses the old 64 KiB threshold; exact high-water is not yet measured. No physical hardware was tested.
+The boot-stack test reports `legacy64k=EXCEEDED` while the 128 KiB low guard remains intact. Host FaultyDisk tests simulate selected journal flush failures; missing coverage remains for the post-data/pre-clear flush and interrupted recovery clear flush. No physical hardware was tested.
 
-Remaining release blockers: journal crash/power-loss recovery; authenticated storaged dispatch; persistent VFS files/directories; actual File Manager filesystem integration; NIC-backed networking; complete hardware-backed AYUI desktop; production UEFI trust; end-user installation/update/recovery and physical-device validation.
+Remaining release blockers: complete journal crash testing (including QEMU power-loss); authenticated storaged dispatch; persistent VFS inode/directory/file operations; real File Manager integration; NIC-backed networking; full hardware-backed AYUI desktop; production UEFI trust; end-user install/update/recovery and physical-device validation.
 
 See [Run 80 engineering report](docs/AI-DEVELOPMENT-LOG-2026-12-26-run80.md).
 
