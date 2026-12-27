@@ -242,7 +242,9 @@ mod hw {
         feature = "qemu-storage-crash-write-test",
         feature = "qemu-storage-crash-recovery-test"
     ))]
-    use crate::storage::{AwefsError, AwefsVolume, BlockDevice, BLOCK_SIZE, ServiceBlockDevice, StorageError};
+    use crate::storage::{
+        AwefsError, AwefsVolume, BlockDevice, BLOCK_SIZE, ServiceBlockDevice,
+    };
     use crate::storage::{GptScanSummary, StorageError, scan_gpt};
     use awe_storaged::device::{
         DeviceCapabilities, DeviceError, ExclusivePartitionDevice, OwnerToken, PartitionBounds,
@@ -1119,7 +1121,7 @@ mod hw {
             self.inner.flush()?;
             if self.writes_since_flush >= 2 {
                 serial_write_str(
-                    "AWEOS: [awefs-qemu] CRASH_BOUNDARY PASS stage=journal-flush\\r\\n",
+                    "AWEOS: [awefs-qemu] CRASH_BOUNDARY PASS stage=journal-flush\r\n",
                 );
                 // The host kills this QEMU process as soon as the marker is
                 // observed. No guest shutdown or later filesystem write runs.
@@ -1147,26 +1149,26 @@ mod hw {
             Err(error) => {
                 serial_write_str("AWEOS: [awefs-qemu] FAIL stage=crash-write-mount error=");
                 serial_write_str(qemu_awefs_error_name(error));
-                serial_write_str("\\r\\n");
+                serial_write_str("\r\n");
                 return;
             }
         };
         if recovery.replayed != 0 || recovery.cleared_invalid != 0 || volume.used_blocks() != 1 {
-            serial_write_str("AWEOS: [awefs-qemu] FAIL stage=crash-write-initial-state\\r\\n");
+            serial_write_str("AWEOS: [awefs-qemu] FAIL stage=crash-write-initial-state\r\n");
             return;
         }
         let block = volume.layout().data_start;
         let mut previous = [0u8; BLOCK_SIZE];
         if volume.read_block(block, &mut previous).is_err() || previous != qemu_storage_payload() {
-            serial_write_str("AWEOS: [awefs-qemu] FAIL stage=crash-write-old-payload\\r\\n");
+            serial_write_str("AWEOS: [awefs-qemu] FAIL stage=crash-write-old-payload\r\n");
             return;
         }
         let payload = qemu_storage_crash_payload();
         if volume.write_block(block, &payload).is_err() {
-            serial_write_str("AWEOS: [awefs-qemu] FAIL stage=crash-write-before-journal-flush\\r\\n");
+            serial_write_str("AWEOS: [awefs-qemu] FAIL stage=crash-write-before-journal-flush\r\n");
             return;
         }
-        serial_write_str("AWEOS: [awefs-qemu] FAIL stage=crash-boundary-not-reached\\r\\n");
+        serial_write_str("AWEOS: [awefs-qemu] FAIL stage=crash-boundary-not-reached\r\n");
     }
 
     #[cfg(feature = "qemu-storage-crash-recovery-test")]
@@ -1182,7 +1184,7 @@ mod hw {
             Err(error) => {
                 serial_write_str("AWEOS: [awefs-qemu] FAIL stage=crash-recovery-mount error=");
                 serial_write_str(qemu_awefs_error_name(error));
-                serial_write_str("\\r\\n");
+                serial_write_str("\r\n");
                 return;
             }
         };
@@ -1190,7 +1192,7 @@ mod hw {
             || recovery.cleared_invalid != 0
             || volume.used_blocks() != 1
         {
-            serial_write_str("AWEOS: [awefs-qemu] FAIL stage=crash-recovery-report\\r\\n");
+            serial_write_str("AWEOS: [awefs-qemu] FAIL stage=crash-recovery-report\r\n");
             return;
         }
         let block = volume.layout().data_start;
@@ -1198,16 +1200,16 @@ mod hw {
         if volume.read_block(block, &mut actual).is_err()
             || actual != qemu_storage_crash_payload()
         {
-            serial_write_str("AWEOS: [awefs-qemu] FAIL stage=crash-recovery-payload\\r\\n");
+            serial_write_str("AWEOS: [awefs-qemu] FAIL stage=crash-recovery-payload\r\n");
             return;
         }
         if volume.sync().is_err() {
-            serial_write_str("AWEOS: [awefs-qemu] FAIL stage=crash-recovery-final-flush\\r\\n");
+            serial_write_str("AWEOS: [awefs-qemu] FAIL stage=crash-recovery-final-flush\r\n");
             return;
         }
         serial_write_str("AWEOS: [awefs-qemu] CRASH_RECOVERY PASS replayed=1 block=");
         serial_write_u64(block);
-        serial_write_str("\\r\\n");
+        serial_write_str("\r\n");
     }
 
     /// Boot-time supervised storaged owner: consume the single-shot
