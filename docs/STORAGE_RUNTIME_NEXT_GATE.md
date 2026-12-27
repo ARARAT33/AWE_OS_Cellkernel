@@ -1,3 +1,20 @@
+**Status (Run 83):** GPT AWEOS partition selection, QEMU AWEFS block-volume reboot persistence, and one QEMU journal-flush crash/replay scenario are implemented and emulator-tested. All seven workflow families passed on main head b3139fa463ac800a4b26a593b3da159c8aeb15fb; source head b1be91903d3c6d241a14079d2606aed41598b0d0. This is not physical power-loss testing or persistent VFS file-system readiness.
+**Remaining:** QEMU post-data-flush and recovery-clear-flush crash variants; measured boot-stack high-water; authenticated userspace storaged dispatch; persistent VFS inode/directory/file semantics; real File Manager enumeration; physical-device and production Secure Boot validation.
+
+## Run 83 exact-main verification
+
+The [VirtIO Runtime workflow](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/52131079991) passed. Its job log confirms VM 1 FORMAT_WRITE_FLUSH PASS, VM 2 REMOUNT_READBACK PASS on the same GPT image, CRASH_BOUNDARY PASS after the real journal flush, and a fresh recovery VM with CRASH_RECOVERY PASS replayed=1. Host checks verify the superblock CRC, cleared journal headers, retained allocation, exact payload and unchanged bytes outside the AWEOS partition.
+
+The [Bootable Image Pipeline](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/52131079928) passed direct kernel, BIOS/GRUB stage1, ISO, OVMF UEFI fail-closed, serial shell, raw VirtIO, test-signed UEFI handoff and tamper rejection. The 128 KiB stack's low guard is intact, but the old 64 KiB sentinel is exceeded. Production Secure Boot trust remains unprovisioned.
+
+The next QEMU crash cases must distinguish the second data flush from the first journal flush. For recovery-clear interruption, do not assume whether a host process kill made the clear write durable: allow either a valid pending record or a durably cleared slot, then require a subsequent recovery/mount to converge to the exact committed payload with a clean journal. Keep these results separate from host FaultyDisk unit tests and from physical power-loss claims.
+
+The storage service remains a boot-time owner object; the test path directly consumes its handle in feature-gated kernel code. No authenticated userspace dispatcher exists. VFS inode/name/checksum metadata is volatile and file bytes are not persisted through VFS. Never expose OwnerToken as caller authentication and never auto-format on boot.
+
+---
+
+---
+
 # Storage Runtime Next Gate
 
 **Status:** GPT selection, AWEOS data-partition images, QEMU AWEFS block-volume reboot persistence, and one QEMU journal-flush crash/replay scenario are implemented and emulator-tested. The crash test stops after a successful real VirtIO flush, the host SIGKILLs QEMU, and a fresh VM replays one record from the same disk. Host checks verify exact payload, cleared journal headers, allocation state and partition-boundary preservation. This is not physical power-loss testing.

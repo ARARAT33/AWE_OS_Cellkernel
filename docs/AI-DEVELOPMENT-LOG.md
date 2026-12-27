@@ -1,3 +1,17 @@
+## 2026-12-27 — Run 83: exact-main 7/7 CI and full-stack audit
+
+- Re-read current main at b3139fa463ac800a4b26a593b3da159c8aeb15fb; validated source head remains b1be91903d3c6d241a14079d2606aed41598b0d0.
+- All seven exact-main workflow families completed successfully: CI 52131079918, Quality 52131079946, Cloud Security 52131079906, VirtIO Runtime 52131079991, Bootable Image 52131079928, Multi-Architecture 52131079942, and AOSIN Installers 52131079919.
+- Authenticated job logs report 843 kernel tests and 155 product-core tests passing. QEMU confirms AWEFS format/write/flush, same-image VM restart/remount/readback, one journal-flush crash boundary, and fresh-VM replay with exact payload verification.
+- The 128 KiB boot stack's low guard remains intact, but the legacy 64 KiB sentinel is exceeded; exact high-water remains unknown. The UEFI signature test uses ephemeral CI trust, not a production trust root.
+- Re-audited CellManager, IPC, syscalls, storaged, AWEFS/VFS, netd/cellnetd, initd, AYUI, File Manager and AOSIN. The local Cell runtime has bounded identity/lifecycle/capability/quota/dependency/interface/health/recovery semantics, but the storage owner still has no authenticated userspace dispatcher. VFS metadata and file bytes remain in-memory; File Manager entries remain fixed; networking is not NIC-backed; initd is not yet a process-backed supervisor; AOSIN GUI paths do not prove disk installation.
+- No source code was changed because Cargo, rustc, rustfmt and QEMU are unavailable in the execution container and a local Git clone could not resolve github.com. No uncompiled or untested source was pushed. This run adds a documentation-only exact-main checkpoint.
+- Next: QEMU crash after data flush and during recovery clear flush; measure stack high-water; implement supervisor-derived storage IPC and a real storaged process; persist VFS file/directory metadata and bytes; connect File Manager to real enumeration.
+- Full report: [Run 83 engineering report](docs/AI-DEVELOPMENT-LOG-2026-12-27-run83.md).
+
+
+---
+
 ## 2026-12-27 — Run 82: QEMU journal-flush crash/replay passed
 
 - Continued from actual `main` head `b1be91903d3c6d241a14079d2606aed41598b0d0`. The Run 81 synchronous crash-test helper and rustfmt issues were corrected before final validation.

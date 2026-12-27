@@ -1,3 +1,17 @@
+## Latest exact-main audit checkpoint — Run 83 (2026-12-27)
+
+Current main at audit start: b3139fa463ac800a4b26a593b3da159c8aeb15fb. Validated source head: b1be91903d3c6d241a14079d2606aed41598b0d0. All seven workflow families on the exact main head completed successfully: [CI](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/52131079918), [Quality](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/52131079946), [Cloud Security](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/52131079906), [VirtIO Runtime](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/52131079991), [Bootable Image](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/52131079928), [Multi-Architecture](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/52131079942), and [AOSIN Installers](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/52131079919).
+
+The exact-head logs report 843 kernel and 155 product-core tests passing. QEMU proves AWEFS block-volume format/write/flush, same-image VM restart/remount/readback, one crash after the real journal flush, and fresh-VM replay/readback. The 128 KiB stack's low guard is intact, but legacy64k=EXCEEDED; exact high-water is not measured. Signed UEFI evidence is ephemeral CI trust only.
+
+The full-stack audit confirms the largest remaining product blocker is authenticated userspace storaged plus persistent VFS file/directory semantics. The current supervised storage owner is a boot-time object, OwnerToken is not authenticated caller identity, VFS inode/name/checksum state is volatile, and File Manager uses fixed entries. netd is not NIC-backed; cellnetd is transport-neutral; initd state transitions do not yet prove process-backed service supervision; AYUI lacks verified hardware display/input integration; AOSIN build success does not prove safe disk installation.
+
+No source change was made in this run: the execution container has no Cargo, rustc, rustfmt or QEMU, and local clone DNS failed. No untested kernel or service code was committed. See [Run 83 report](docs/AI-DEVELOPMENT-LOG-2026-12-27-run83.md).
+
+---
+
+---
+
 ## Latest audit checkpoint — Run 82 (2026-12-27)
 
 Validated source head: `b1be91903d3c6d241a14079d2606aed41598b0d0`. QEMU VirtIO Runtime now passes a journal-flush crash/replay scenario: the guest confirms a successful real device flush, stops at that boundary, the host kills QEMU, and a fresh VM replays one record from the same GPT/AWEFS disk. Host checks confirm exact payload, cleared journal headers, retained allocation and unchanged partition boundaries.

@@ -1,3 +1,15 @@
+## Latest exact-main readiness checkpoint — Run 83 (2026-12-27)
+
+All seven workflow families passed on main head b3139fa463ac800a4b26a593b3da159c8aeb15fb. The [VirtIO Runtime](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/52131079991) proves QEMU AWEFS block-volume reboot persistence and one journal-flush crash/replay boundary; the [Bootable Image Pipeline](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/52131079928) proves the recorded x86_64 BIOS/ISO/OVMF and signed test-trust paths. CI logs report 843 kernel tests and 155 product-core tests passing.
+
+**Release status remains NOT PRODUCTION-READY.** The block-volume test is not a persistent file system. Authenticated userspace storaged dispatch is absent; OwnerToken is not authenticated identity; VFS inode/directory/file metadata and file bytes are not persisted; File Manager still displays fixed entries; network services are not NIC-backed; cellnetd has no socket transport; initd is not yet a process-backed service supervisor; AYUI has no verified hardware display/input session; AOSIN builds do not prove safe disk installation; production Secure Boot trust is unprovisioned; no physical hardware was tested. The 128 KiB boot stack guard is intact but the former 64 KiB sentinel is exceeded and exact high-water remains unknown.
+
+The current run made documentation-only changes because the local Rust/QEMU toolchain and clone path are unavailable. See [Run 83 report](docs/AI-DEVELOPMENT-LOG-2026-12-27-run83.md).
+
+---
+
+---
+
 ## Latest exact-main evidence checkpoint — Run 82 (2026-12-27)
 
 Source head `b1be91903d3c6d241a14079d2606aed41598b0d0` passed CI, Quality, Cloud Security, VirtIO Runtime, Multi-Architecture and AOSIN Installer workflows. The Bootable Image Pipeline was still in progress at the checkpoint. Workspace tests include 843 kernel and 155 product-core tests; formatting, workspace compilation and Clippy passed.

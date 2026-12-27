@@ -1,3 +1,27 @@
+## Verified engineering checkpoint — Run 83 (2026-12-27)
+
+Current main at audit start: b3139fa463ac800a4b26a593b3da159c8aeb15fb. All seven workflow families passed on this exact head; see [CI](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/52131079918), [Quality](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/52131079946), [Cloud Security](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/52131079906), [VirtIO Runtime](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/52131079991), [Bootable Image](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/52131079928), [Multi-Architecture](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/52131079942), and [AOSIN Installers](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/52131079919).
+
+The QEMU AWEFS block-volume path passes clean reboot/remount/readback and one controlled crash after the journal flush followed by replay in a fresh VM. The host FaultyDisk tests cover selected later flush failures, but do not substitute for QEMU or physical power-loss evidence.
+
+Next implementation sequence:
+
+1. Add QEMU crash injection after the data flush and interruption during recovery's journal-clear flush. Accept only a clean old state or the fully committed replacement after a subsequent recovery; preserve partition boundaries.
+2. Measure the boot-stack high-water. The 128 KiB low guard is intact, but the former 64 KiB boundary is exceeded. Do not shrink the stack without a measured worst case and safety margin.
+3. Implement a real supervised storaged process and authenticated, versioned IPC. Derive caller identity from kernel-owned process/cell context, use revocable capabilities, bounded queues/buffers/quotas, and keep the exclusive device handle inside the service.
+4. Persist VFS inode, directory, name, permission, size, generation, allocation and file-data records on AWEFS with atomic journal transactions and crash recovery.
+5. Add QEMU create/write/flush/reboot/remount/read/list/rename/unlink tests using the same GPT image.
+6. Replace File Manager fixed entries and hard-coded mounted state with service-backed VFS enumeration and explicit errors.
+7. Continue with NIC-backed networking, hardware display/input and session integration, package lifecycle, safe disk installation, update/rollback, rescue/recovery and physical-hardware validation.
+
+Never auto-format on ordinary boot. AWENET remains optional; the local OS must work without network services. Installer success must mean a verified safe disk operation, not merely a built GUI/CLI artifact.
+
+See [Run 83 report](docs/AI-DEVELOPMENT-LOG-2026-12-27-run83.md).
+
+---
+
+---
+
 ## Verified engineering checkpoint — 2026-12-27 (Run 82)
 
 Source head: `b1be91903d3c6d241a14079d2606aed41598b0d0`. The QEMU VirtIO storage sequence now covers: GPT AWEOS partition discovery → supervised owner creation → AWEFS format/write/flush → clean VM restart/remount/readback → controlled crash after a successful journal flush → host SIGKILL of QEMU → fresh VM journal replay and exact readback. Host-side checks verify cleared journal headers, allocation state and unchanged bytes outside the partition.

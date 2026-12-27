@@ -1,3 +1,19 @@
+## Run 83 verified integration boundaries — 2026-12-27
+
+The exact main head b3139fa passed all seven workflow families. The source includes a bounded local CellManager with real identity, lifecycle, capabilities, quotas, dependencies, versioned interfaces, health and recovery policy, plus bounded local IPC transport primitives. CellManager binds to an existing ProcessManager process; it does not itself create an address space or prove memory isolation. The service IPC transport primitives are not yet wired to an authenticated storaged dispatcher.
+
+The storage owner remains a boot-time kernel object. Its OwnerToken is an in-service identifier, not authenticated caller identity. AWEFS persists block-volume superblock, bitmap and journal state and has QEMU reboot plus one journal-flush crash/replay evidence path. The VFS inode/name/journal/checksum structures remain in-memory; file bytes are not persisted through that VFS.
+
+The Ring 3 cell ABI provides a limited RAMFS-backed syscall set; the generic SyscallContext remains fail-closed until authoritative process and address-space context is supplied. netd currently manages bounded socket/interface/firewall metadata, while cellnetd is a transport-neutral authenticated protocol layer and does not open sockets. initd service-table state transitions do not yet prove process spawning/supervision. AYUI has software framebuffer/compositor/input primitives but no verified hardware display/input path. File Manager still uses fixed entries; AOSIN build artifacts are not a safe disk-installation proof.
+
+The next end-to-end slice is authenticated storaged IPC → persistent VFS file operations → File Manager enumeration, with QEMU reboot and crash recovery evidence. Do not auto-format on ordinary boot; keep AWENET optional and local operation independent of it.
+
+See [Run 83 report](docs/AI-DEVELOPMENT-LOG-2026-12-27-run83.md).
+
+---
+
+---
+
 # AWE_OS CellKernel Architecture
 
 **Architecture status:** Active development baseline  
