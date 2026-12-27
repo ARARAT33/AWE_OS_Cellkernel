@@ -793,28 +793,28 @@ mod tests {
 
     /// Leave a committed-but-uncleared journal record on the media, exactly
     /// like a power loss between the data flush and the journal clear.
-    async fn leave_pending_record(disk: &mut std::boxed::Box<[u8; RAMDISK_BYTES]>) -> u64 {
-        let mut disk_ref = disk;
+    fn leave_pending_record(disk: &mut [u8; RAMDISK_BYTES]) -> u64 {
         {
-            let mut device = FaultyDisk::new(&mut disk_ref);
+            let mut device = FaultyDisk::new(disk);
             AwefsVolume::format(&mut device).expect("format");
         }
         let target;
         {
-            let (mut volume, _) = AwefsVolume::mount(FaultyDisk::new(&mut disk_ref)).expect("mount");
+            let (mut volume, _) =
+                AwefsVolume::mount(FaultyDisk::new(disk)).expect("mount");
             target = volume.alloc_block().expect("alloc");
             volume
                 .write_block(target, &pattern_block(7))
                 .expect("write");
         }
-        let mut device = FaultyDisk::new(&mut disk_ref);
+        let mut device = FaultyDisk::new(disk);
         device.arm_crash(1);
         let (mut volume, _) = AwefsVolume::mount(device).expect("mount");
         assert_eq!(
             volume.write_block(target, &pattern_block(9)),
             Err(AwefsError::Io(StorageError::Io))
         );
-        let _media = volume.into_device().reboot();
+        let _ = volume.into_device().reboot();
         target
     }
 
