@@ -18,3 +18,5 @@ selftest = ["aweos-kernel/kernel-selftest"]
 # Explicit CI-only AWEFS disk tests; do not enable in production images.
 qemu-storage-format-test = ["aweos-kernel/qemu-storage-format-test"]
 qemu-storage-remount-test = ["aweos-kernel/qemu-storage-remount-test"]
+qemu-storage-crash-write-test = ["aweos-kernel/qemu-storage-crash-write-test"]
+qemu-storage-crash-recovery-test = ["aweos-kernel/qemu-storage-crash-recovery-test"]
