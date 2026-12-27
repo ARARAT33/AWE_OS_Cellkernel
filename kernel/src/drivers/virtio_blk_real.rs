@@ -1188,7 +1188,8 @@ mod hw {
         }
         let block = volume.layout().data_start;
         let mut actual = [0u8; BLOCK_SIZE];
-        if volume.read_block(block, &mut actual).is_err() || actual != qemu_storage_crash_payload() {
+        if volume.read_block(block, &mut actual).is_err() || actual != qemu_storage_crash_payload()
+        {
             serial_write_str("AWEOS: [awefs-qemu] FAIL stage=crash-recovery-payload\r\n");
             return;
         }
