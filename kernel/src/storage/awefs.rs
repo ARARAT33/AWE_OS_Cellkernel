@@ -800,8 +800,7 @@ mod tests {
         }
         let target;
         {
-            let (mut volume, _) =
-                AwefsVolume::mount(FaultyDisk::new(disk)).expect("mount");
+            let (mut volume, _) = AwefsVolume::mount(FaultyDisk::new(disk)).expect("mount");
             target = volume.alloc_block().expect("alloc");
             volume
                 .write_block(target, &pattern_block(7))
