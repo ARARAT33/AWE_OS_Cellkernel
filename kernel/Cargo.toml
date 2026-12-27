@@ -20,3 +20,5 @@ kernel-selftest = []
 # enabled in normal or release images.
 qemu-storage-format-test = []
 qemu-storage-remount-test = []
+qemu-storage-crash-write-test = []
+qemu-storage-crash-recovery-test = []
