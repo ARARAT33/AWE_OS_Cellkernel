@@ -242,9 +242,7 @@ mod hw {
         feature = "qemu-storage-crash-write-test",
         feature = "qemu-storage-crash-recovery-test"
     ))]
-    use crate::storage::{
-        AwefsError, AwefsVolume, BlockDevice, BLOCK_SIZE, ServiceBlockDevice,
-    };
+    use crate::storage::{AwefsError, AwefsVolume, BLOCK_SIZE, BlockDevice, ServiceBlockDevice};
     use crate::storage::{GptScanSummary, StorageError, scan_gpt};
     use awe_storaged::device::{
         DeviceCapabilities, DeviceError, ExclusivePartitionDevice, OwnerToken, PartitionBounds,
@@ -1120,9 +1118,7 @@ mod hw {
         fn flush(&mut self) -> Result<(), StorageError> {
             self.inner.flush()?;
             if self.writes_since_flush >= 2 {
-                serial_write_str(
-                    "AWEOS: [awefs-qemu] CRASH_BOUNDARY PASS stage=journal-flush\r\n",
-                );
+                serial_write_str("AWEOS: [awefs-qemu] CRASH_BOUNDARY PASS stage=journal-flush\r\n");
                 // The host kills this QEMU process as soon as the marker is
                 // observed. No guest shutdown or later filesystem write runs.
                 loop {
@@ -1173,9 +1169,7 @@ mod hw {
 
     #[cfg(feature = "qemu-storage-crash-recovery-test")]
     #[inline(never)]
-    fn run_qemu_storage_crash_recovery_test(
-        service: SupervisedStorageService<VirtioSectorIo>,
-    ) {
+    fn run_qemu_storage_crash_recovery_test(service: SupervisedStorageService<VirtioSectorIo>) {
         let Some(adapter) = qemu_storage_test_adapter(service) else {
             return;
         };
@@ -1188,18 +1182,13 @@ mod hw {
                 return;
             }
         };
-        if recovery.replayed != 1
-            || recovery.cleared_invalid != 0
-            || volume.used_blocks() != 1
-        {
+        if recovery.replayed != 1 || recovery.cleared_invalid != 0 || volume.used_blocks() != 1 {
             serial_write_str("AWEOS: [awefs-qemu] FAIL stage=crash-recovery-report\r\n");
             return;
         }
         let block = volume.layout().data_start;
         let mut actual = [0u8; BLOCK_SIZE];
-        if volume.read_block(block, &mut actual).is_err()
-            || actual != qemu_storage_crash_payload()
-        {
+        if volume.read_block(block, &mut actual).is_err() || actual != qemu_storage_crash_payload() {
             serial_write_str("AWEOS: [awefs-qemu] FAIL stage=crash-recovery-payload\r\n");
             return;
         }
