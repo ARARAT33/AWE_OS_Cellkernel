@@ -1,3 +1,15 @@
+## Latest exact-main evidence checkpoint — Run 82 (2026-12-27)
+
+Source head `b1be91903d3c6d241a14079d2606aed41598b0d0` passed CI, Quality, Cloud Security, VirtIO Runtime, Multi-Architecture and AOSIN Installer workflows. The Bootable Image Pipeline was still in progress at the checkpoint. Workspace tests include 843 kernel and 155 product-core tests; formatting, workspace compilation and Clippy passed.
+
+The strongest new product evidence is a QEMU VirtIO AWEFS journal-flush crash/replay test. After the real device flush succeeds, the test guest stops; the host SIGKILLs QEMU; a fresh VM replays one journal record from the same GPT disk and verifies exact data. Host checks verify the journal header is cleared, allocation is retained and bytes outside the AWEOS partition are unchanged.
+
+This remains a block-volume test, not production filesystem readiness. Product status remains **not production-ready**: authenticated userspace storaged IPC is absent; VFS file/directory metadata and file bytes are not persistently integrated; File Manager still has fixed entries; networking is not NIC-backed; AYUI is not a complete hardware-backed desktop; AOSIN builds do not prove safe disk installation; production UEFI trust is unprovisioned; and no physical hardware was tested. The 128 KiB boot stack guard is intact but the former 64 KiB boundary is exceeded.
+
+See [Run 82 engineering report](docs/AI-DEVELOPMENT-LOG-2026-12-27-run82.md).
+
+---
+
 ## Latest exact-main evidence checkpoint — Run 81 (2026-12-26)
 
 Starting head: `8e61e5950681f001bbe9e95dd36cb9059194c02e` (Run 80's validated docs head; source head `0b14e8541fbd09fd1645d8d2cc0aeccf879eab6e` passed all seven workflow families).

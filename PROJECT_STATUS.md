@@ -1,3 +1,15 @@
+## Latest audit checkpoint — Run 82 (2026-12-27)
+
+Validated source head: `b1be91903d3c6d241a14079d2606aed41598b0d0`. QEMU VirtIO Runtime now passes a journal-flush crash/replay scenario: the guest confirms a successful real device flush, stops at that boundary, the host kills QEMU, and a fresh VM replays one record from the same GPT/AWEFS disk. Host checks confirm exact payload, cleared journal headers, retained allocation and unchanged partition boundaries.
+
+Six workflow families passed at this checkpoint: CI, Quality, Cloud Security, VirtIO Runtime, Multi-Architecture and AOSIN Installers. Bootable Image Pipeline was still running; see [Run 82 report](docs/AI-DEVELOPMENT-LOG-2026-12-27-run82.md) for exact run links and pending steps.
+
+Run 81's three host FaultyDisk crash tests also compile and pass on this source head. Workspace tests include 843 kernel and 155 product-core tests; formatting, workspace compilation and Clippy pass.
+
+The product is still not production-ready. The QEMU crash path is feature-gated kernel test code, not a userspace storaged daemon. Authenticated IPC, persistent VFS inode/directory/file semantics, real File Manager enumeration, NIC-backed networking, hardware-backed AYUI, production UEFI trust, safe end-user installation/update/recovery and physical-hardware validation remain open. The 128 KiB boot stack's 4 KiB low guard remains intact, but the old 64 KiB boundary is exceeded and exact high-water measurement is still required.
+
+---
+
 ## Latest audit checkpoint — Run 81 (2026-12-26)
 
 Starting main: `8e61e5950681f001bbe9e95dd36cb9059194c02e` (Run 80's validated docs head; source head `0b14e8541fbd09fd1645d8d2cc0aeccf879eab6e` passed all seven workflow families).

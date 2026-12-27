@@ -83,15 +83,19 @@ Native Applications
 - SDK/App Builder
 - optional compatibility layers
 
-## Storage device ownership checkpoint — 2026-12-24
+## Storage ownership and QEMU crash-recovery checkpoint — 2026-12-27
 
-The x86_64 boot path scans GPT read-only and selects only one partition with the frozen AWEOS data type GUID. ESP-only, unknown-only, unpartitioned and duplicate-AWEOS-partition disks are refused; there is no whole-disk fallback. The exclusive device handle checks its owner token, operation capability and partition-relative LBA bounds.
+The x86_64 boot path scans GPT read-only and selects exactly one partition with the frozen AWEOS data type GUID. The generated test disk contains an ESP plus one AWEOS data partition; the QEMU log confirms `GPT scan OK partitions=2` and the supervised owner reports the partition's start LBA and sector count. No whole-disk fallback or automatic format is allowed.
 
-After the GPT scan, `boot_supervised_storage()` consumes the single-shot handoff and stores a `SupervisedStorageService` in a kernel-owned single-shot slot. This is a boot-time owner object, not a running userspace service: `take_supervised_storage_service()` has no authenticated IPC dispatcher/process consumer yet. The owner token remains an in-service consistency value, not authenticated caller identity.
+The boot path consumes the single-shot handoff and creates a `SupervisedStorageService` owner object. This remains a boot-time kernel owner, not a running userspace daemon. Its `OwnerToken` is an in-service consistency value, not authenticated caller identity; there is no authenticated IPC dispatcher consuming requests.
 
-The generated disk image is still ESP-only, so it has no matching AWEOS data partition. The QEMU VirtIO Runtime test attaches a raw unpartitioned 64 MiB disk; its serial log reports `GPT scan error=invalid-metadata` and `supervised service skipped: no service handle`. Therefore QEMU has not exercised the supervised owner on a GPT AWEOS partition. AWEFS remount tests still use an in-memory sentinel backend and do not prove reboot persistence.
+The feature-gated VirtIO Runtime path proves AWEFS block-volume format/write/flush and clean VM restart/remount/readback on the same GPT image. A second feature-gated path wraps the real block adapter, counts the journal payload/header writes, delegates the first journal flush to VirtIO, emits a crash marker only after the device flush succeeds, then stops guest execution. The host SIGKILLs QEMU. A fresh VM mounts the same image, replays one record and verifies the exact replacement payload. Host checks verify cleared journal headers, the allocation bit, superblock CRC and unchanged bytes outside the AWEOS partition.
 
-The exact-main Run 76 build/test/Clippy and emulator evidence is recorded in [the engineering report](docs/AI-DEVELOPMENT-LOG-2026-12-24-run76.md) and [Storage Runtime Next Gate](docs/STORAGE_RUNTIME_NEXT_GATE.md). The CI-only signed UEFI test uses `production_trust=0`; no physical hardware or production Secure Boot trust root was validated.
+This proves one QEMU journal-flush crash/replay boundary. It is not physical power-loss testing, does not cover every later flush boundary in QEMU, and does not exercise userspace storaged or authenticated IPC. The test adapter directly consumes the exclusive device handle in feature-gated kernel code.
+
+The storage service still provides bounded ownership/metadata rather than a complete persistent filesystem. VFS inode/directory/file records and file bytes are not integrated end-to-end; the File Manager still uses fixed entries. No physical hardware or production Secure Boot trust root was validated.
+
+See [Run 82 engineering report](docs/AI-DEVELOPMENT-LOG-2026-12-27-run82.md) and [Storage Runtime Next Gate](docs/STORAGE_RUNTIME_NEXT_GATE.md).
 
 ## Completion model
 
@@ -124,8 +128,8 @@ The x86_64 boot context now reserves a 128 KiB stack with a 4 KiB low-end canary
 These sentinels cover the boot context only; they are not a claim that every kernel thread has guarded stacks. The VirtIO DMA page remains a separate statically aligned page and must never be used as spill space for boot-time scratch buffers. The exact-head VirtIO workflow requires the post-storage canary marker on raw, GPT, format and remount boots.
 
 
-## QEMU AWEFS persistence evidence boundary — 2026-12-26
+## QEMU AWEFS reboot and journal-crash evidence — 2026-12-27
 
-The VirtIO Runtime gate now creates a GPT disk with an ESP and one AWEOS data partition, explicitly formats AWEFS in a first QEMU VM, allocates/writes/syncs a deterministic 4096-byte block, stops that VM, and mounts the same disk in a second VM for exact readback. Host-side checks verify the allocation bit, primary/backup GPT metadata, payload bytes and partition-boundary preservation. This establishes emulator-tested AWEFS block-volume reboot persistence for the test path.
+The exact-head VirtIO Runtime workflow passes the clean two-VM GPT/AWEFS test and a controlled crash scenario. VM 1 formats the AWEOS data partition, allocates one block, writes a deterministic 4096-byte payload and flushes. VM 2 mounts the same disk and verifies exact readback. The crash variant clones that clean image, begins a replacement write, waits for the real VirtIO journal flush to succeed, stops the guest at that boundary, and has the host SIGKILL QEMU. A recovery VM on the same raw image reports one replay and verifies the replacement payload. Host-side checks confirm journal headers are cleared, allocation remains set and partition-boundary bytes are unchanged.
 
-The test path is feature-gated kernel code: it constructs the boot-time supervised owner and then consumes its exclusive device handle for direct AWEFS testing. It is not evidence of a supervised userspace storaged process, authenticated IPC, VFS inode/directory/file persistence, or crash/power-loss recovery. The same QEMU logs report that the old 64 KiB stack boundary is crossed while the 128 KiB stack's low guard remains intact; exact high-water measurement is still required.
+The test is emulator-only and feature-gated. It does not prove a physical power cut, all crash points, authenticated userspace storaged, persistent VFS file semantics, production Secure Boot or physical hardware compatibility.

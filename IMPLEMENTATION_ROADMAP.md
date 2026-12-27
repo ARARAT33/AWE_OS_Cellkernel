@@ -1,3 +1,22 @@
+## Verified engineering checkpoint — 2026-12-27 (Run 82)
+
+Source head: `b1be91903d3c6d241a14079d2606aed41598b0d0`. The QEMU VirtIO storage sequence now covers: GPT AWEOS partition discovery → supervised owner creation → AWEFS format/write/flush → clean VM restart/remount/readback → controlled crash after a successful journal flush → host SIGKILL of QEMU → fresh VM journal replay and exact readback. Host-side checks verify cleared journal headers, allocation state and unchanged bytes outside the partition.
+
+Six of seven workflow families had passed when recorded; the Bootable Image Pipeline remained in progress. See [Run 82 report](docs/AI-DEVELOPMENT-LOG-2026-12-27-run82.md).
+
+Next sequence:
+1. Add QEMU crash variants after the data flush and during recovery's journal-clear flush; verify idempotent recovery and old-or-fully-committed state.
+2. Measure boot-stack high-water; the 128 KiB low guard is intact, but the former 64 KiB boundary is exceeded.
+3. Implement authenticated storage IPC with supervisor-derived caller identity and a real userspace storaged loop.
+4. Persist VFS inode, directory, filename, permission and file-content records on AWEFS.
+5. Replace File Manager fixed entries with real filesystem enumeration and persistent operations.
+6. Implement a NIC-backed network vertical slice, then hardware-backed AYUI display/input/session integration.
+7. Finish safe disk installation, update/rollback and recovery, then validate on physical hardware.
+
+Never auto-format on ordinary boot. Keep AWENET optional and keep the local OS useful without network services.
+
+---
+
 ## Verified engineering checkpoint — 2026-12-26 (Run 81)
 
 Starting head: `8e61e5950681f001bbe9e95dd36cb9059194c02e`; Run 80's source head `0b14e8541fbd09fd1645d8d2cc0aeccf879eab6e` passed all seven workflow families.

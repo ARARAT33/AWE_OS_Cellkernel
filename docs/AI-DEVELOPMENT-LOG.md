@@ -1,3 +1,15 @@
+## 2026-12-27 — Run 82: QEMU journal-flush crash/replay passed
+
+- Continued from actual `main` head `b1be91903d3c6d241a14079d2606aed41598b0d0`. The Run 81 synchronous crash-test helper and rustfmt issues were corrected before final validation.
+- Added CI-only QEMU crash-write and recovery modes. The crash writer delegates two journal block writes and a real VirtIO flush, then emits a marker and stops guest execution. The host SIGKILLs QEMU; a new VM mounts the same GPT disk and must replay exactly one record.
+- [VirtIO Runtime](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/52129986511) passed: GPT partitions=2; format/write/flush; clean reboot/remount/readback; journal-flush crash boundary; recovery replayed=1; host-side exact payload, journal-clear, allocation and partition-boundary checks.
+- [CI](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/52129986510), [Quality](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/52129986490), [Cloud Security](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/52129986559), [Multi-Architecture](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/52129986526) and [AOSIN Installers](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/52129986618) passed. [Bootable Image Pipeline](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/52129986572) was still in progress at the checkpoint; its unfinished jobs are not counted as passing.
+- Workspace CI passed 843 kernel tests and 155 product-core tests, formatting, workspace compilation and Clippy.
+- This proves a test-only QEMU process kill after a successful VirtIO journal flush and replay on reboot. It does not prove physical power-loss behavior, userspace storaged IPC, persistent VFS files, production Secure Boot or physical hardware compatibility.
+- Next: QEMU crash points after data flush and during recovery clear flush; boot-stack high-water; authenticated storaged dispatcher; persistent VFS and real File Manager enumeration.
+
+---
+
 ## 2026-12-26 — Run 80: exact-head 7/7 CI and QEMU AWEFS reboot persistence
 
 - Starting `main` was `042240a95c0d82f4f2eba750df68b5ef4cb5dd7a`. The three Run 79 failures were all `clippy::assertions_on_constants` at `kernel-bin/src/main.rs:318`. Moved the invariant to a module-level compile-time assertion and removed the redundant runtime assertion.
