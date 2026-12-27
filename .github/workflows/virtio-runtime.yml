@@ -17,7 +17,7 @@ concurrency:
 jobs:
   virtio-block-contract-and-qemu:
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@v7
         with:
@@ -343,6 +343,7 @@ jobs:
             local label="$1"
             local iso="$2"
             local expected="$3"
+            local disk="${4:-dist/virtio-gpt.img}"
             local stack_guard="AWEOS: [boot-stack] guard intact size=131072 guard=4096 legacy64k="
             local log="dist/$label.log"
             local host="dist/$label-host.log"
@@ -350,7 +351,7 @@ jobs:
             qemu-system-x86_64 \
               -M q35 -boot order=d -m 512M \
               -cdrom "$iso" \
-              -drive if=none,id=aweblk,format=raw,file=dist/virtio-gpt.img \
+              -drive if=none,id=aweblk,format=raw,file="$disk" \
               -device virtio-blk-pci,drive=aweblk \
               -display none -serial "file:$log" \
               -no-reboot -no-shutdown > "$host" 2>&1 &
@@ -379,6 +380,47 @@ jobs:
             fi
           }
 
+          # The crash writer stops inside the guest immediately after a
+          # successful real VirtIO flush. The host then SIGKILLs QEMU, so no
+          # guest shutdown or filesystem unmount can alter the pending record.
+          run_crash_storage_qemu() {
+            local label="$1"
+            local iso="$2"
+            local expected="$3"
+            local disk="$4"
+            local log="dist/$label.log"
+            local host="dist/$label-host.log"
+            rm -f "$log" "$host"
+            qemu-system-x86_64 -M q35 -boot order=d -m 512M -cdrom "$iso" -drive if=none,id=aweblk,format=raw,file="$disk" -device virtio-blk-pci,drive=aweblk -display none -serial "file:$log" -no-reboot -no-shutdown > "$host" 2>&1 &
+            local pid=$!
+            local found=0
+            for _ in $(seq 1 120); do
+              if grep -qF "$expected" "$log" 2>/dev/null; then
+                found=1
+                break
+              fi
+              if grep -qF "AWEOS: [awefs-qemu] FAIL" "$log" 2>/dev/null; then
+                break
+              fi
+              if ! kill -0 "$pid" 2>/dev/null; then
+                break
+              fi
+              sleep 1
+            done
+            if [ "$found" -eq 1 ]; then
+              kill -9 "$pid" 2>/dev/null || true
+              wait "$pid" 2>/dev/null || true
+              cat "$log" || true
+            else
+              kill -9 "$pid" 2>/dev/null || true
+              wait "$pid" 2>/dev/null || true
+              cat "$log" || true
+              cat "$host" || true
+              echo "Missing QEMU crash-boundary evidence: $expected" >&2
+              return 1
+            fi
+          }
+
           # First VM: the feature-gated CI path explicitly formats only the
           # GPT-identified AWEOS partition, allocates a block, writes a
           # deterministic payload through the AWEFS journal and flushes it.
@@ -392,6 +434,17 @@ jobs:
           build_storage_iso qemu-storage-remount-test aweos-storage-remount
           run_storage_qemu awefs-remount dist/aweos-storage-remount.iso \
             "AWEOS: [awefs-qemu] REMOUNT_READBACK PASS"
+
+          # Clone the cleanly persisted image so crash injection cannot alter
+          # the ordinary reboot-persistence evidence above.
+          cp dist/virtio-gpt.img dist/virtio-crash.img
+          build_storage_iso qemu-storage-crash-write-test aweos-storage-crash-write
+          run_crash_storage_qemu awefs-crash-write dist/aweos-storage-crash-write.iso "AWEOS: [awefs-qemu] CRASH_BOUNDARY PASS stage=journal-flush" dist/virtio-crash.img
+
+          # Reboot a fresh kernel on the exact same disk. Mount must replay the
+          # durable journal record and expose the replacement payload.
+          build_storage_iso qemu-storage-crash-recovery-test aweos-storage-crash-recovery
+          run_storage_qemu awefs-crash-recovery dist/aweos-storage-crash-recovery.iso "AWEOS: [awefs-qemu] CRASH_RECOVERY PASS replayed=1" dist/virtio-crash.img
 
           python3 - <<'PY'
           import hashlib
@@ -441,6 +494,59 @@ jobs:
           )
           PY
 
+          # Verify the recovered crash image on the host as well as in
+          # the guest: journal cleared, allocation retained, payload exact,
+          # and all bytes outside the granted partition unchanged.
+          python3 - <<'PY'
+          import hashlib
+          import json
+          import runpy
+          import struct
+          import zlib
+          from pathlib import Path
+
+          builder = runpy.run_path("scripts/make_images.py")
+          image = Path("dist/virtio-crash.img").read_bytes()
+          before = json.loads(Path("dist/awefs-qemu-boundary-before.json").read_text())
+          total_sectors = len(image) // 512
+          _, _, start_lba, end_lba, _ = builder["gpt_layout"](total_sectors)
+          prefix = image[:start_lba * 512]
+          suffix = image[(end_lba + 1) * 512:]
+          if hashlib.sha256(prefix).hexdigest() != before["prefix_sha256"]:
+              raise SystemExit("crash recovery changed bytes before the AWEOS partition")
+          if hashlib.sha256(suffix).hexdigest() != before["suffix_sha256"]:
+              raise SystemExit("crash recovery changed bytes after the AWEOS partition")
+
+          partition_offset = start_lba * 512
+          superblock = image[partition_offset:partition_offset + 4096]
+          if superblock[:4] != b"AWE1":
+              raise SystemExit("AWEFS superblock missing after crash recovery")
+          stored_crc = struct.unpack_from("<I", superblock, 64)[0]
+          if zlib.crc32(superblock[:64]) & 0xFFFFFFFF != stored_crc:
+              raise SystemExit("AWEFS superblock CRC mismatch after crash recovery")
+          journal_start = struct.unpack_from("<Q", superblock, 32)[0]
+          journal_blocks = struct.unpack_from("<Q", superblock, 40)[0]
+          for slot in range(journal_blocks // 2):
+              header_offset = partition_offset + (journal_start + slot * 2) * 4096
+              if any(image[header_offset:header_offset + 4096]):
+                  raise SystemExit(f"journal header slot {slot} was not cleared")
+          bitmap_start = struct.unpack_from("<Q", superblock, 16)[0]
+          bitmap_offset = partition_offset + bitmap_start * 4096
+          if struct.unpack_from("<Q", image, bitmap_offset)[0] & 1 == 0:
+              raise SystemExit("crash recovery lost the allocated data block")
+          data_start = struct.unpack_from("<Q", superblock, 48)[0]
+          payload_offset = partition_offset + data_start * 4096
+          payload = image[payload_offset:payload_offset + 4096]
+          expected = bytearray(4096)
+          expected[:16] = b"AWEOS-AWEFS-CRSH"
+          struct.pack_into("<Q", expected, 16, 0xA0E0202612270001)
+          for index in range(4096 - 24):
+              expected[24 + index] = ((index * 53) + 0xC3) & 0xFF
+          if payload != expected:
+              raise SystemExit("crash-recovered payload differs from expected bytes")
+          print("PASS QEMU VirtIO journal-flush crash, reboot replay and exact readback")
+          PY
+
       - name: Publish VirtIO runtime evidence
         if: always()
         uses: actions/upload-artifact@v7
@@ -450,11 +556,18 @@ jobs:
             dist/aweos-x86_64.iso
             dist/virtio-disk.img
             dist/virtio-gpt.img
+            dist/virtio-crash.img
             dist/virtio-gpt.before.sha256
             dist/aweos-storage-format.iso
             dist/aweos-storage-remount.iso
+            dist/aweos-storage-crash-write.iso
+            dist/aweos-storage-crash-recovery.iso
             dist/awefs-format.log
             dist/awefs-remount.log
+            dist/awefs-crash-write.log
+            dist/awefs-crash-write-host.log
+            dist/awefs-crash-recovery.log
+            dist/awefs-crash-recovery-host.log
             dist/awefs-qemu-boundary-before.json
             dist/qemu-gpt.log
             dist/qemu-gpt-host.log
