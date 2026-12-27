@@ -446,6 +446,24 @@ jobs:
           build_storage_iso qemu-storage-crash-recovery-test aweos-storage-crash-recovery
           run_storage_qemu awefs-crash-recovery dist/aweos-storage-crash-recovery.iso "AWEOS: [awefs-qemu] CRASH_RECOVERY PASS replayed=1" dist/virtio-crash.img
 
+          # Gate A item 1: crash boundary after the second (data-write)
+          # flush. The journal record is committed and the replacement
+          # payload is durable, but the journal is still pending.
+          cp dist/virtio-gpt.img dist/virtio-crash-dataflush.img
+          build_storage_iso qemu-storage-crash-dataflush-test aweos-storage-crash-dataflush
+          run_crash_storage_qemu awefs-crash-dataflush dist/aweos-storage-crash-dataflush.iso "AWEOS: [awefs-qemu] CRASH_BOUNDARY PASS stage=data-flush" dist/virtio-crash-dataflush.img
+          run_storage_qemu awefs-crash-dataflush-recovery dist/aweos-storage-crash-recovery.iso "AWEOS: [awefs-qemu] CRASH_RECOVERY PASS replayed=1" dist/virtio-crash-dataflush.img
+
+          # Gate A item 2: interrupt the recovery journal-clear flush.
+          # VM 1 leaves a pending record (journal-flush crash writer),
+          # VM 2 replays it and is killed right after its journal-clear
+          # flush, and VM 3 must converge again on the same payload.
+          cp dist/virtio-gpt.img dist/virtio-crash-clearflush.img
+          run_crash_storage_qemu awefs-clearflush-write dist/aweos-storage-crash-write.iso "AWEOS: [awefs-qemu] CRASH_BOUNDARY PASS stage=journal-flush" dist/virtio-crash-clearflush.img
+          build_storage_iso qemu-storage-crash-clearflush-test aweos-storage-crash-clearflush
+          run_crash_storage_qemu awefs-crash-clearflush dist/aweos-storage-crash-clearflush.iso "AWEOS: [awefs-qemu] CRASH_BOUNDARY PASS stage=recovery-clear-flush" dist/virtio-crash-clearflush.img
+          run_storage_qemu awefs-crash-clearflush-recovery dist/aweos-storage-crash-recovery.iso "AWEOS: [awefs-qemu] CRASH_RECOVERY PASS replayed=1" dist/virtio-crash-clearflush.img
+
           python3 - <<'PY'
           import hashlib
           import json
@@ -547,6 +565,59 @@ jobs:
           print("PASS QEMU VirtIO journal-flush crash, reboot replay and exact readback")
           PY
 
+          # Gate A: the data-flush and recovery-clear-flush crash images
+          # must converge to the same committed state as the
+          # journal-flush crash image, with everything outside the
+          # granted AWEOS partition untouched.
+          python3 - <<'PY'
+          import hashlib
+          import json
+          import runpy
+          import struct
+          import zlib
+          from pathlib import Path
+
+          builder = runpy.run_path("scripts/make_images.py")
+          before = json.loads(Path("dist/awefs-qemu-boundary-before.json").read_text())
+          expected = bytearray(4096)
+          expected[:16] = b"AWEOS-AWEFS-CRSH"
+          struct.pack_into("<Q", expected, 16, 0xA0E0202612270001)
+          for index in range(4096 - 24):
+              expected[24 + index] = ((index * 53) + 0xC3) & 0xFF
+          for name in ("dist/virtio-crash-dataflush.img", "dist/virtio-crash-clearflush.img"):
+              image = Path(name).read_bytes()
+              total_sectors = len(image) // 512
+              _, _, start_lba, end_lba, _ = builder["gpt_layout"](total_sectors)
+              prefix = image[:start_lba * 512]
+              suffix = image[(end_lba + 1) * 512:]
+              if hashlib.sha256(prefix).hexdigest() != before["prefix_sha256"]:
+                  raise SystemExit(f"{name}: recovery changed bytes before the AWEOS partition")
+              if hashlib.sha256(suffix).hexdigest() != before["suffix_sha256"]:
+                  raise SystemExit(f"{name}: recovery changed bytes after the AWEOS partition")
+              partition_offset = start_lba * 512
+              superblock = image[partition_offset:partition_offset + 4096]
+              if superblock[:4] != b"AWE1":
+                  raise SystemExit(f"{name}: AWEFS superblock missing after recovery")
+              stored_crc = struct.unpack_from("<I", superblock, 64)[0]
+              if zlib.crc32(superblock[:64]) & 0xFFFFFFFF != stored_crc:
+                  raise SystemExit(f"{name}: AWEFS superblock CRC mismatch after recovery")
+              journal_start = struct.unpack_from("<Q", superblock, 32)[0]
+              journal_blocks = struct.unpack_from("<Q", superblock, 40)[0]
+              for slot in range(journal_blocks // 2):
+                  header_offset = partition_offset + (journal_start + slot * 2) * 4096
+                  if any(image[header_offset:header_offset + 4096]):
+                      raise SystemExit(f"{name}: journal header slot {slot} was not cleared")
+              bitmap_start = struct.unpack_from("<Q", superblock, 16)[0]
+              bitmap_offset = partition_offset + bitmap_start * 4096
+              if struct.unpack_from("<Q", image, bitmap_offset)[0] & 1 == 0:
+                  raise SystemExit(f"{name}: recovery lost the allocated data block")
+              data_start = struct.unpack_from("<Q", superblock, 48)[0]
+              payload_offset = partition_offset + data_start * 4096
+              if image[payload_offset:payload_offset + 4096] != bytes(expected):
+                  raise SystemExit(f"{name}: recovered payload differs from expected bytes")
+              print(f"PASS {name} converged after crash recovery")
+          PY
+
       - name: Publish VirtIO runtime evidence
         if: always()
         uses: actions/upload-artifact@v7
@@ -557,6 +628,8 @@ jobs:
             dist/virtio-disk.img
             dist/virtio-gpt.img
             dist/virtio-crash.img
+            dist/virtio-crash-dataflush.img
+            dist/virtio-crash-clearflush.img
             dist/virtio-gpt.before.sha256
             dist/aweos-storage-format.iso
             dist/aweos-storage-remount.iso
@@ -568,6 +641,10 @@ jobs:
             dist/awefs-crash-write-host.log
             dist/awefs-crash-recovery.log
             dist/awefs-crash-recovery-host.log
+            dist/awefs-crash-dataflush.log
+            dist/awefs-crash-dataflush-host.log
+            dist/awefs-crash-clearflush.log
+            dist/awefs-crash-clearflush-host.log
             dist/awefs-qemu-boundary-before.json
             dist/qemu-gpt.log
             dist/qemu-gpt-host.log
