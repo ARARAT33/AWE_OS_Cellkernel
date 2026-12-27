@@ -49,9 +49,31 @@
 //! the pattern write and the restore would leave the last sector
 //! holding the pattern.
 
-#[cfg(all(
-    feature = "qemu-storage-format-test",
-    feature = "qemu-storage-remount-test"
+#[cfg(any(
+    all(
+        feature = "qemu-storage-format-test",
+        feature = "qemu-storage-remount-test"
+    ),
+    all(
+        feature = "qemu-storage-format-test",
+        feature = "qemu-storage-crash-write-test"
+    ),
+    all(
+        feature = "qemu-storage-format-test",
+        feature = "qemu-storage-crash-recovery-test"
+    ),
+    all(
+        feature = "qemu-storage-remount-test",
+        feature = "qemu-storage-crash-write-test"
+    ),
+    all(
+        feature = "qemu-storage-remount-test",
+        feature = "qemu-storage-crash-recovery-test"
+    ),
+    all(
+        feature = "qemu-storage-crash-write-test",
+        feature = "qemu-storage-crash-recovery-test"
+    )
 ))]
 compile_error!("select only one AWEFS QEMU storage test mode");
 
@@ -216,9 +238,11 @@ mod hw {
     use crate::storage::sector_device::{SECTOR_SIZE, SectorDevice, validate_sector_range};
     #[cfg(any(
         feature = "qemu-storage-format-test",
-        feature = "qemu-storage-remount-test"
+        feature = "qemu-storage-remount-test",
+        feature = "qemu-storage-crash-write-test",
+        feature = "qemu-storage-crash-recovery-test"
     ))]
-    use crate::storage::{AwefsError, AwefsVolume, BLOCK_SIZE, ServiceBlockDevice};
+    use crate::storage::{AwefsError, AwefsVolume, BlockDevice, BLOCK_SIZE, ServiceBlockDevice, StorageError};
     use crate::storage::{GptScanSummary, StorageError, scan_gpt};
     use awe_storaged::device::{
         DeviceCapabilities, DeviceError, ExclusivePartitionDevice, OwnerToken, PartitionBounds,
@@ -876,7 +900,9 @@ mod hw {
 
     #[cfg(any(
         feature = "qemu-storage-format-test",
-        feature = "qemu-storage-remount-test"
+        feature = "qemu-storage-remount-test",
+        feature = "qemu-storage-crash-write-test",
+        feature = "qemu-storage-crash-recovery-test"
     ))]
     const fn qemu_awefs_error_name(error: AwefsError) -> &'static str {
         match error {
@@ -895,7 +921,9 @@ mod hw {
 
     #[cfg(any(
         feature = "qemu-storage-format-test",
-        feature = "qemu-storage-remount-test"
+        feature = "qemu-storage-remount-test",
+        feature = "qemu-storage-crash-write-test",
+        feature = "qemu-storage-crash-recovery-test"
     ))]
     fn qemu_storage_test_adapter(
         service: SupervisedStorageService<VirtioSectorIo>,
@@ -924,7 +952,9 @@ mod hw {
 
     #[cfg(any(
         feature = "qemu-storage-format-test",
-        feature = "qemu-storage-remount-test"
+        feature = "qemu-storage-remount-test",
+        feature = "qemu-storage-crash-write-test",
+        feature = "qemu-storage-crash-recovery-test"
     ))]
     fn qemu_storage_payload() -> [u8; BLOCK_SIZE] {
         let mut payload = [0u8; BLOCK_SIZE];
@@ -932,6 +962,20 @@ mod hw {
         payload[16..24].copy_from_slice(&0xA0E0_2026_1225_0001u64.to_le_bytes());
         for (index, byte) in payload[24..].iter_mut().enumerate() {
             *byte = (index as u8).wrapping_mul(37).wrapping_add(0x5a);
+        }
+        payload
+    }
+
+    #[cfg(any(
+        feature = "qemu-storage-crash-write-test",
+        feature = "qemu-storage-crash-recovery-test"
+    ))]
+    fn qemu_storage_crash_payload() -> [u8; BLOCK_SIZE] {
+        let mut payload = [0u8; BLOCK_SIZE];
+        payload[..16].copy_from_slice(b"AWEOS-AWEFS-CRSH");
+        payload[16..24].copy_from_slice(&0xA0E0_2026_1227_0001u64.to_le_bytes());
+        for (index, byte) in payload[24..].iter_mut().enumerate() {
+            *byte = (index as u8).wrapping_mul(53).wrapping_add(0xc3);
         }
         payload
     }
@@ -1049,6 +1093,123 @@ mod hw {
         serial_write_str("\r\n");
     }
 
+    #[cfg(feature = "qemu-storage-crash-write-test")]
+    struct CrashAfterJournalFlush<D> {
+        inner: D,
+        writes_since_flush: u8,
+    }
+
+    #[cfg(feature = "qemu-storage-crash-write-test")]
+    impl<D: BlockDevice> BlockDevice for CrashAfterJournalFlush<D> {
+        fn block_count(&self) -> u64 {
+            self.inner.block_count()
+        }
+
+        fn read_block(&mut self, block: u64, out: &mut [u8]) -> Result<(), StorageError> {
+            self.inner.read_block(block, out)
+        }
+
+        fn write_block(&mut self, block: u64, data: &[u8]) -> Result<(), StorageError> {
+            self.inner.write_block(block, data)?;
+            self.writes_since_flush = self.writes_since_flush.saturating_add(1);
+            Ok(())
+        }
+
+        fn flush(&mut self) -> Result<(), StorageError> {
+            self.inner.flush()?;
+            if self.writes_since_flush >= 2 {
+                serial_write_str(
+                    "AWEOS: [awefs-qemu] CRASH_BOUNDARY PASS stage=journal-flush\\r\\n",
+                );
+                // The host kills this QEMU process as soon as the marker is
+                // observed. No guest shutdown or later filesystem write runs.
+                loop {
+                    core::hint::spin_loop();
+                }
+            }
+            self.writes_since_flush = 0;
+            Ok(())
+        }
+    }
+
+    #[cfg(feature = "qemu-storage-crash-write-test")]
+    #[inline(never)]
+    fn run_qemu_storage_crash_write_test(service: SupervisedStorageService<VirtioSectorIo>) {
+        let Some(adapter) = qemu_storage_test_adapter(service) else {
+            return;
+        };
+        let device = CrashAfterJournalFlush {
+            inner: adapter,
+            writes_since_flush: 0,
+        };
+        let (mut volume, recovery) = match AwefsVolume::mount(device) {
+            Ok(volume) => volume,
+            Err(error) => {
+                serial_write_str("AWEOS: [awefs-qemu] FAIL stage=crash-write-mount error=");
+                serial_write_str(qemu_awefs_error_name(error));
+                serial_write_str("\\r\\n");
+                return;
+            }
+        };
+        if recovery.replayed != 0 || recovery.cleared_invalid != 0 || volume.used_blocks() != 1 {
+            serial_write_str("AWEOS: [awefs-qemu] FAIL stage=crash-write-initial-state\\r\\n");
+            return;
+        }
+        let block = volume.layout().data_start;
+        let mut previous = [0u8; BLOCK_SIZE];
+        if volume.read_block(block, &mut previous).is_err() || previous != qemu_storage_payload() {
+            serial_write_str("AWEOS: [awefs-qemu] FAIL stage=crash-write-old-payload\\r\\n");
+            return;
+        }
+        let payload = qemu_storage_crash_payload();
+        if volume.write_block(block, &payload).is_err() {
+            serial_write_str("AWEOS: [awefs-qemu] FAIL stage=crash-write-before-journal-flush\\r\\n");
+            return;
+        }
+        serial_write_str("AWEOS: [awefs-qemu] FAIL stage=crash-boundary-not-reached\\r\\n");
+    }
+
+    #[cfg(feature = "qemu-storage-crash-recovery-test")]
+    #[inline(never)]
+    fn run_qemu_storage_crash_recovery_test(
+        service: SupervisedStorageService<VirtioSectorIo>,
+    ) {
+        let Some(adapter) = qemu_storage_test_adapter(service) else {
+            return;
+        };
+        let (mut volume, recovery) = match AwefsVolume::mount(adapter) {
+            Ok(volume) => volume,
+            Err(error) => {
+                serial_write_str("AWEOS: [awefs-qemu] FAIL stage=crash-recovery-mount error=");
+                serial_write_str(qemu_awefs_error_name(error));
+                serial_write_str("\\r\\n");
+                return;
+            }
+        };
+        if recovery.replayed != 1
+            || recovery.cleared_invalid != 0
+            || volume.used_blocks() != 1
+        {
+            serial_write_str("AWEOS: [awefs-qemu] FAIL stage=crash-recovery-report\\r\\n");
+            return;
+        }
+        let block = volume.layout().data_start;
+        let mut actual = [0u8; BLOCK_SIZE];
+        if volume.read_block(block, &mut actual).is_err()
+            || actual != qemu_storage_crash_payload()
+        {
+            serial_write_str("AWEOS: [awefs-qemu] FAIL stage=crash-recovery-payload\\r\\n");
+            return;
+        }
+        if volume.sync().is_err() {
+            serial_write_str("AWEOS: [awefs-qemu] FAIL stage=crash-recovery-final-flush\\r\\n");
+            return;
+        }
+        serial_write_str("AWEOS: [awefs-qemu] CRASH_RECOVERY PASS replayed=1 block=");
+        serial_write_u64(block);
+        serial_write_str("\\r\\n");
+    }
+
     /// Boot-time supervised storaged owner: consume the single-shot
     /// exclusive partition handle, register the granted partition as
     /// the service volume and mount it, and keep the device exclusively
@@ -1098,9 +1259,15 @@ mod hw {
                 run_qemu_storage_format_test(service);
                 #[cfg(feature = "qemu-storage-remount-test")]
                 run_qemu_storage_remount_test(service);
+                #[cfg(feature = "qemu-storage-crash-write-test")]
+                run_qemu_storage_crash_write_test(service);
+                #[cfg(feature = "qemu-storage-crash-recovery-test")]
+                run_qemu_storage_crash_recovery_test(service);
                 #[cfg(not(any(
                     feature = "qemu-storage-format-test",
-                    feature = "qemu-storage-remount-test"
+                    feature = "qemu-storage-remount-test",
+                    feature = "qemu-storage-crash-write-test",
+                    feature = "qemu-storage-crash-recovery-test"
                 )))]
                 {
                     // SAFETY: occupancy was checked above in the same
