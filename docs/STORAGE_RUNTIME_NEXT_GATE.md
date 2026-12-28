@@ -1,3 +1,24 @@
+## Run 86 — authenticated storaged dispatch boundary (2026-12-28)
+
+`services/storaged/src/auth.rs` adds the trusted request boundary in front of
+`SupervisedStorageService`: dependency-free SHA-256/HMAC-SHA256 (FIPS/RFC
+vector-tested), bounded sessions with dispatcher-held keys, all-zero-key
+refusal, constant-time tag comparison, strictly increasing per-session
+sequence numbers (replay/reorder rejected), fail-closed session lockout after
+four consecutive authentication failures, sector-aligned payloads, exact
+read-buffer matching, read-only write refusal, and malformed-header refusals
+that never reach the device. The supervised service's owner/capability/bounds
+checks remain authoritative underneath. Thirteen unit tests cover the vectors
+and every refusal path.
+
+Limits: the dispatcher is still an in-process trusted component, not kernel
+IPC; keys are provisioned by the boot path, no transport or revocation exists;
+no local toolchain, so exact-head CI is the authority and no pass is claimed.
+
+Next: wire the dispatcher to `take_supervised_storage_service()` in kernel-bin
+and prove authenticated write -> flush -> reboot -> read-back in QEMU; measure
+boot-stack high-water; then persistent VFS.
+
 ## Run 85 storage gate status (2026-12-28)
 
 Validated source head: `04f5c526d4e8e94ea24711668ef0c7fd3cca0387` on `main`.
