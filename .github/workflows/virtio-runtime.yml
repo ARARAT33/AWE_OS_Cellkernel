@@ -454,15 +454,16 @@ jobs:
           run_crash_storage_qemu awefs-crash-dataflush dist/aweos-storage-crash-dataflush.iso "AWEOS: [awefs-qemu] CRASH_BOUNDARY PASS stage=data-flush" dist/virtio-crash-dataflush.img
           run_storage_qemu awefs-crash-dataflush-recovery dist/aweos-storage-crash-recovery.iso "AWEOS: [awefs-qemu] CRASH_RECOVERY PASS replayed=1" dist/virtio-crash-dataflush.img
 
-          # Gate A item 2: interrupt the recovery journal-clear flush.
-          # VM 1 leaves a pending record (journal-flush crash writer),
-          # VM 2 replays it and is killed right after its journal-clear
-          # flush, and VM 3 must converge again on the same payload.
+          # Gate A item 2: interrupt the recovery journal-clear flush before
+          # the flush completes. The next VM accepts either host-persisted
+          # clear or a still-pending record, but requires exact payload and
+          # a clean journal after recovery.
           cp dist/virtio-gpt.img dist/virtio-crash-clearflush.img
           run_crash_storage_qemu awefs-clearflush-write dist/aweos-storage-crash-write.iso "AWEOS: [awefs-qemu] CRASH_BOUNDARY PASS stage=journal-flush" dist/virtio-crash-clearflush.img
           build_storage_iso qemu-storage-crash-clearflush-test aweos-storage-crash-clearflush
           run_crash_storage_qemu awefs-crash-clearflush dist/aweos-storage-crash-clearflush.iso "AWEOS: [awefs-qemu] CRASH_BOUNDARY PASS stage=recovery-clear-flush" dist/virtio-crash-clearflush.img
-          run_storage_qemu awefs-crash-clearflush-recovery dist/aweos-storage-crash-recovery.iso "AWEOS: [awefs-qemu] CRASH_RECOVERY PASS replayed=1" dist/virtio-crash-clearflush.img
+          build_storage_iso qemu-storage-crash-clearflush-recovery-test aweos-storage-crash-clearflush-recovery
+          run_storage_qemu awefs-crash-clearflush-recovery dist/aweos-storage-crash-clearflush-recovery.iso "AWEOS: [awefs-qemu] CRASH_CLEARFLUSH_RECOVERY PASS" dist/virtio-crash-clearflush.img
 
           python3 - <<'PY'
           import hashlib
@@ -635,6 +636,7 @@ jobs:
             dist/aweos-storage-remount.iso
             dist/aweos-storage-crash-write.iso
             dist/aweos-storage-crash-recovery.iso
+            dist/aweos-storage-crash-clearflush-recovery.iso
             dist/awefs-format.log
             dist/awefs-remount.log
             dist/awefs-crash-write.log
@@ -645,6 +647,8 @@ jobs:
             dist/awefs-crash-dataflush-host.log
             dist/awefs-crash-clearflush.log
             dist/awefs-crash-clearflush-host.log
+            dist/awefs-crash-clearflush-recovery.log
+            dist/awefs-crash-clearflush-recovery-host.log
             dist/awefs-qemu-boundary-before.json
             dist/qemu-gpt.log
             dist/qemu-gpt-host.log
