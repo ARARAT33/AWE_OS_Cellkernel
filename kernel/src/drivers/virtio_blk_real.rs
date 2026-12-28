@@ -1378,9 +1378,7 @@ mod hw {
         let (mut volume, recovery) = match AwefsVolume::mount(adapter) {
             Ok(volume) => volume,
             Err(error) => {
-                serial_write_str(
-                    "AWEOS: [awefs-qemu] FAIL stage=clearflush-recovery-mount error=",
-                );
+                serial_write_str("AWEOS: [awefs-qemu] FAIL stage=clearflush-recovery-mount error=");
                 serial_write_str(qemu_awefs_error_name(error));
                 serial_write_str("\r\n");
                 return;
@@ -1394,30 +1392,21 @@ mod hw {
             || recovery.replayed + recovery.cleared_invalid > 1
             || volume.used_blocks() != 1
         {
-            serial_write_str(
-                "AWEOS: [awefs-qemu] FAIL stage=clearflush-recovery-report\r\n",
-            );
+            serial_write_str("AWEOS: [awefs-qemu] FAIL stage=clearflush-recovery-report\r\n");
             return;
         }
         let block = volume.layout().data_start;
         let mut actual = [0u8; BLOCK_SIZE];
-        if volume.read_block(block, &mut actual).is_err()
-            || actual != qemu_storage_crash_payload()
+        if volume.read_block(block, &mut actual).is_err() || actual != qemu_storage_crash_payload()
         {
-            serial_write_str(
-                "AWEOS: [awefs-qemu] FAIL stage=clearflush-recovery-payload\r\n",
-            );
+            serial_write_str("AWEOS: [awefs-qemu] FAIL stage=clearflush-recovery-payload\r\n");
             return;
         }
         if volume.sync().is_err() {
-            serial_write_str(
-                "AWEOS: [awefs-qemu] FAIL stage=clearflush-recovery-final-flush\r\n",
-            );
+            serial_write_str("AWEOS: [awefs-qemu] FAIL stage=clearflush-recovery-final-flush\r\n");
             return;
         }
-        serial_write_str(
-            "AWEOS: [awefs-qemu] CRASH_CLEARFLUSH_RECOVERY PASS replayed=",
-        );
+        serial_write_str("AWEOS: [awefs-qemu] CRASH_CLEARFLUSH_RECOVERY PASS replayed=");
         serial_write_u64(recovery.replayed);
         serial_write_str(" cleared_invalid=");
         serial_write_u64(recovery.cleared_invalid);
