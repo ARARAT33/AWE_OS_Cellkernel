@@ -1,3 +1,20 @@
+## Verified engineering checkpoint — Run 85 (2026-12-28)
+
+Validated source head: `04f5c526d4e8e94ea24711668ef0c7fd3cca0387` on `main`.
+
+Six of seven workflow families completed successfully on this exact source head: [CI]( https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/52323926508 ), [Quality Gate]( https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/52323926448 ), [Cloud Security]( https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/52323926491 ), [VirtIO Runtime]( https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/52323926505 ), [Multi-Architecture]( https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/52323926479 ), and [AOSIN Installers]( https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/52323926460 ). The [Bootable Image Pipeline]( https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/52323926410 ) was queued behind an earlier still-running image job at this checkpoint and is not counted as passed.
+
+The exact-head workspace logs report 843 kernel tests and 155 product-core tests passing; formatting, workspace check, workspace Clippy, UEFI loader check/Clippy, Cloud Security and all four AOSIN installer jobs passed.
+
+The exact-head QEMU VirtIO run passed AWEFS format/write/flush, same-disk reboot/remount/readback, journal-flush crash/replay, data-flush crash/replay, and interrupted journal-clear-flush recovery. The final clear-flush VM reported `replayed=0 cleared_invalid=0 block=18`: the journal-clear block write was visible to the next VM even though the flush was interrupted. The recovery path verified the exact replacement payload, synced the volume, and the host verified the journal was clean, the allocation bit remained set, the superblock CRC was valid, and bytes outside the AWEOS partition were unchanged. This is a controlled QEMU process-kill test, not a physical power cut.
+
+The 128 KiB boot stack's 4 KiB low guard remains intact, but the legacy 64 KiB sentinel is exceeded; exact high-water is still unknown. Authenticated userspace storaged IPC, persistent VFS inode/directory/file metadata, real File Manager enumeration, production Secure Boot trust, NIC-backed networking, a hardware-backed desktop, safe end-user disk installation and physical-hardware validation remain incomplete.
+
+Local validation was unavailable in this environment: Git 2.47.3 was present, but Cargo, rustc, rustfmt, QEMU, NASM and grub-mkrescue were not. All build/boot evidence above comes from the linked GitHub Actions runs.
+
+Next gate: measure boot-stack high-water; then implement kernel-authenticated caller identity and a real storaged IPC/service path, persistent VFS metadata and file contents, and File Manager enumeration. Do not claim a full desktop OS or production readiness from block-volume tests.
+
+
 ## Verified engineering checkpoint — Run 83 (2026-12-27)
 
 Current main at audit start: b3139fa463ac800a4b26a593b3da159c8aeb15fb. All seven workflow families passed on this exact head; see [CI](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/52131079918), [Quality](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/52131079946), [Cloud Security](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/52131079906), [VirtIO Runtime](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/52131079991), [Bootable Image](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/52131079928), [Multi-Architecture](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/52131079942), and [AOSIN Installers](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/52131079919).
@@ -644,7 +661,9 @@ Next implementation sequence:
 
 ## 📊 Progress Tracking
 
-### Current Estimated Completion: ~60-70%
+### Historical estimates — superseded; not evidence-based
+
+> The percentages in this legacy table are planning estimates, not measured implementation or validation. They are not a valid overall completion score. Use the exact-head evidence checkpoints above instead.
 
 | Category | Weight | Current % | Target % | Status |
 |----------|--------|-----------|----------|--------|
@@ -662,7 +681,7 @@ Next implementation sequence:
 | App Builder/SDK | 3 | 10% | 100% | 🔴 Not Started |
 | Security/update/recovery | 3 | 70% | 100% | ⚠️ In Progress |
 | Testing/hardware/release | 6 | 30% | 100% | ⚠️ In Progress |
-| **Total** | **100** | **~55%** | **100%** | **🎯 Target** |
+| **Total** | **100** | **Not scored** | **100%** | **🎯 Target** |
 
 ---
 

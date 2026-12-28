@@ -149,3 +149,9 @@ These sentinels cover the boot context only; they are not a claim that every ker
 The exact-head VirtIO Runtime workflow passes the clean two-VM GPT/AWEFS test and a controlled crash scenario. VM 1 formats the AWEOS data partition, allocates one block, writes a deterministic 4096-byte payload and flushes. VM 2 mounts the same disk and verifies exact readback. The crash variant clones that clean image, begins a replacement write, waits for the real VirtIO journal flush to succeed, stops the guest at that boundary, and has the host SIGKILL QEMU. A recovery VM on the same raw image reports one replay and verifies the replacement payload. Host-side checks confirm journal headers are cleared, allocation remains set and partition-boundary bytes are unchanged.
 
 The test is emulator-only and feature-gated. It does not prove a physical power cut, all crash points, authenticated userspace storaged, persistent VFS file semantics, production Secure Boot or physical hardware compatibility.
+
+## QEMU AWEFS crash-boundary coverage — 2026-12-28
+
+The VirtIO Runtime test now distinguishes a crash after a successful device flush from interruption before the recovery journal-clear flush completes. The journal-flush and data-flush cases still require one journal replay. The clear-flush case uses a separate recovery feature because either the clear header may already be visible after reboot or the valid journal record may remain pending.
+
+On exact source head `04f5c526d4e8e94ea24711668ef0c7fd3cca0387`, QEMU reported `CRASH_CLEARFLUSH_RECOVERY PASS replayed=0 cleared_invalid=0 block=18`; host checks then verified exact payload, clean journal, retained allocation, valid superblock CRC and unchanged bytes outside the AWEOS partition. This is emulator process-kill evidence only. It does not imply physical power-loss validation, persistent VFS files, authenticated userspace storaged or production readiness.
