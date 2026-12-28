@@ -1261,7 +1261,9 @@ mod hw {
         }
         let payload = qemu_storage_crash_payload();
         if volume.write_block(block, &payload).is_err() {
-            serial_write_str("AWEOS: [awefs-qemu] FAIL stage=crash-dataflush-before-data-flush\r\n");
+            serial_write_str(
+                "AWEOS: [awefs-qemu] FAIL stage=crash-dataflush-before-data-flush\r\n",
+            );
             return;
         }
         serial_write_str("AWEOS: [awefs-qemu] FAIL stage=crash-dataflush-boundary-not-reached\r\n");
@@ -1285,7 +1287,9 @@ mod hw {
             stage: "recovery-clear-flush",
         };
         if AwefsVolume::mount(device).is_ok() {
-            serial_write_str("AWEOS: [awefs-qemu] FAIL stage=crash-clearflush-boundary-not-reached\r\n");
+            serial_write_str(
+                "AWEOS: [awefs-qemu] FAIL stage=crash-clearflush-boundary-not-reached\r\n",
+            );
         }
     }
 
