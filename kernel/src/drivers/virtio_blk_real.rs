@@ -967,7 +967,8 @@ mod hw {
         feature = "qemu-storage-crash-write-test",
         feature = "qemu-storage-crash-recovery-test",
         feature = "qemu-storage-crash-dataflush-test",
-        feature = "qemu-storage-crash-clearflush-test"
+        feature = "qemu-storage-crash-clearflush-test",
+        feature = "qemu-storage-crash-clearflush-recovery-test"
     ))]
     const fn qemu_awefs_error_name(error: AwefsError) -> &'static str {
         match error {
@@ -990,7 +991,8 @@ mod hw {
         feature = "qemu-storage-crash-write-test",
         feature = "qemu-storage-crash-recovery-test",
         feature = "qemu-storage-crash-dataflush-test",
-        feature = "qemu-storage-crash-clearflush-test"
+        feature = "qemu-storage-crash-clearflush-test",
+        feature = "qemu-storage-crash-clearflush-recovery-test"
     ))]
     fn qemu_storage_test_adapter(
         service: SupervisedStorageService<VirtioSectorIo>,
@@ -1023,7 +1025,8 @@ mod hw {
         feature = "qemu-storage-crash-write-test",
         feature = "qemu-storage-crash-recovery-test",
         feature = "qemu-storage-crash-dataflush-test",
-        feature = "qemu-storage-crash-clearflush-test"
+        feature = "qemu-storage-crash-clearflush-test",
+        feature = "qemu-storage-crash-clearflush-recovery-test"
     ))]
     fn qemu_storage_payload() -> [u8; BLOCK_SIZE] {
         let mut payload = [0u8; BLOCK_SIZE];
@@ -1039,7 +1042,8 @@ mod hw {
         feature = "qemu-storage-crash-write-test",
         feature = "qemu-storage-crash-recovery-test",
         feature = "qemu-storage-crash-dataflush-test",
-        feature = "qemu-storage-crash-clearflush-test"
+        feature = "qemu-storage-crash-clearflush-test",
+        feature = "qemu-storage-crash-clearflush-recovery-test"
     ))]
     fn qemu_storage_crash_payload() -> [u8; BLOCK_SIZE] {
         let mut payload = [0u8; BLOCK_SIZE];
