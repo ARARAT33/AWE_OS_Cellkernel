@@ -2835,3 +2835,60 @@ The network service code has bounded protocol/state contracts, but netd is not y
 6. Measure boot-stack high-water while preserving the 4 KiB guard; the legacy 64 KiB sentinel is still exceeded and exact usage remains unknown.
 
 Do not describe AWEOS as a complete or production-ready desktop OS based on these storage block-volume and CI results.
+
+---
+
+# AI Development Log — Run 89
+Date: 2026-12-29
+Repository: ARARAT33/AWE_OS_Cellkernel
+Branch: main
+
+## Scope: kernel-owned storage caller adapter (acceptance gate item 1)
+
+The run started from main at 9cec6aa635012a3984d4897609d769ecab78d5b4 and
+continued Run 88's next gate exactly: the authenticated dispatcher still
+took `client_id` as a plain argument, so a kernel caller could name any
+identity it liked.
+
+## Source changes on main
+
+- New `kernel/src/storage/caller.rs`: the kernel-owned storage call adapter.
+  - `StorageAuthority` is implemented for `CellManager`: caller identity is
+    derived only from the kernel-owned cell table (the Running cell bound to
+    the live process); there is no path from request payload data to an
+    identity.
+  - `StorageGateway::bind` provisions a per-process session only for a
+    Running cell holding `KernelCapability::DeviceGrant`
+    (`STORAGE_CALL_CAPABILITY`); rebinding revokes the previous session.
+  - `submit` re-derives the identity on every call, re-checks the binding
+    and capability, and refuses a tampered/rebound binding with
+    `IdentityMismatch` before the dispatcher is reached. The dispatcher
+    client id is the kernel-allocated `CellId`, never payload data.
+  - `revoke` closes the dispatcher session and frees the bounded binding
+    slot (`MAX_BOUND_SESSIONS = 16`); `StorageDispatcher` is a seam so
+    production always uses `AuthenticatedDispatcher` while gateway policy
+    is testable without the crypto stack.
+- `kernel/src/storage/mod.rs` re-exports the adapter.
+- Session keys are delivered by the trusted supervisor bind path, never
+  read from user payload.
+
+## Tests
+
+New adapter tests drive the real CellManager lifecycle (register, admit,
+begin_start, dispatch, confirm_running) plus a recording dispatcher seam:
+identity-only binding, submit pass-through with the derived client id,
+zero-process refusal, missing-capability refusal, unbound-process refusal,
+rebind revocation, revocation fail-closed while the cell stays Running,
+bounded binding table with slot reuse, and identity-mismatch fail-closed
+before the dispatcher.
+
+## Validation status
+
+Honest state: this environment has no Cargo/rustc/rustfmt/QEMU, so nothing
+in this run was compiled or executed locally. The changes are committed to
+main for CI (fmt, clippy, workspace tests, kernel-selftest, QEMU pipelines)
+to verify. No boot, storage-volume or device evidence is claimed by this
+run. The storaged dispatcher remains an in-process library behind the
+adapter; a supervised userspace service with kernel-delivered keys,
+persistent VFS metadata and real File Manager enumeration remain the
+following gates.

@@ -5,6 +5,7 @@
 #![allow(dead_code)]
 
 pub mod awefs;
+pub mod caller;
 pub mod gpt;
 pub mod journal;
 pub mod ramdisk;
@@ -13,6 +14,10 @@ pub mod sector_device;
 pub mod service_device;
 pub mod vfs;
 
+pub use caller::{
+    StorageAuthority, StorageCallerError, StorageDispatcher, StorageGateway,
+    MAX_BOUND_SESSIONS, STORAGE_CALL_CAPABILITY,
+};
 pub use awefs::{
     AwefsError, AwefsVolume, JOURNAL_SLOTS, MAX_DATA_BLOCKS, RecoveryReport, VolumeLayout,
 };
