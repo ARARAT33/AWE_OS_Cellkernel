@@ -105,7 +105,7 @@ impl Drop for Session {
 }
 
 /// Result of one authenticated dispatch.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct DispatchOutcome {
     pub opcode: u8,
     pub sequence: u64,
