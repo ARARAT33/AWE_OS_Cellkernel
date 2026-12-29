@@ -2,4 +2,7 @@
 rustflags = [
     "-C", "link-arg=-Tkernel-bin/linker.ld",
     "-C", "relocation-model=static",
+    # The freestanding x86_64 target disables SIMD by default. Force sha2's
+    # portable backend so LLVM does not try to legalize unsupported vector ops.
+    "--cfg", "sha2_backend=\"soft\"",
 ]
