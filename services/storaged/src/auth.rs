@@ -18,7 +18,7 @@
 
 use crate::device::{SectorIo, SECTOR_SIZE};
 use crate::service::{ServiceError, SupervisedStorageService};
-use hmac::{Hmac, Mac};
+use hmac::{Hmac, KeyInit, Mac};
 use sha2::Sha256;
 use zeroize::Zeroize;
 /// Wire protocol version accepted by this dispatcher.
