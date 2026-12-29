@@ -775,9 +775,15 @@ mod tests {
         }
         assert_eq!(d.open_session(99, &KEY), Err(AuthError::SessionTableFull));
         assert!(d.close_session(ids[0]));
-        assert!(d.open_session(99, &KEY).is_ok());
-        // Session ids never repeat within this dispatcher.
-        let fresh = d.open_session(100, &KEY).expect("reused slot");
+        let replacement = d.open_session(99, &KEY).expect("reused slot");
+        // Session ids never repeat within this dispatcher, even when a slot
+        // is reused while the other original sessions remain active.
+        assert!(!ids.contains(&replacement));
+        assert_eq!(d.open_sessions(), MAX_SESSIONS);
+        assert_eq!(d.open_session(100, &KEY), Err(AuthError::SessionTableFull));
+        assert!(d.close_session(ids[1]));
+        let fresh = d.open_session(100, &KEY).expect("second reused slot");
         assert!(!ids.contains(&fresh));
+        assert_ne!(fresh, replacement);
     }
 }
