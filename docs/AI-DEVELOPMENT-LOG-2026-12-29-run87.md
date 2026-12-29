@@ -85,3 +85,8 @@ After the HMAC trait import was fixed, workspace compilation passed on the exact
 ## 10. Workspace test and formatting feedback
 
 On the exact documentation head `8a7b4278bdfe9d6848ea2dfbe7a511e4024cdaf4`, workspace compilation passed and the complete workspace test step passed after the session-table test correction. The formatting gate then identified rustfmt-only changes in the new dispatcher and its `lib.rs` re-export list. Applied those exact import ordering, line wrapping and export wrapping changes in source commits `19ad93b6f727024ef8f746af2b6411c20855d383` and `b86e1dbf49479f4ced0d9354031bc7a1be88940a`. Exact-head formatting/Clippy and the remaining workflow results are pending.
+
+
+## 11. Clippy feedback and correction
+
+On the latest code tree, compilation, the full workspace tests and rustfmt passed. Clippy then rejected two nested `if let` blocks in the authenticated dispatcher (`submit` success bookkeeping and `register_failure`) under `collapsible_if`/`collapsible_match`. Replaced both with Rust 2024 let-chain conditions in source commit `60fdfdd50113e4d785f3542fbc5ea076d049fd83`. The earlier Clippy failure is not counted as a pass; exact-head CI is pending.
