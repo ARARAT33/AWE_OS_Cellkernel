@@ -65,3 +65,8 @@ Do not call the in-process dispatcher a userspace daemon or production IPC. Do n
 ## 6. CI feedback and follow-up repair
 
 The first remote workspace compile/test attempt on the repaired source exposed a test-only type-bound issue: 17 assertions compared `Result<DispatchOutcome, AuthError>`, but `DispatchOutcome` did not implement `PartialEq`. No new runtime I/O failure was reported; the test crate could not compile because of this missing comparison trait. Added `Eq + PartialEq` to `DispatchOutcome` in follow-up commit `13b2d4ca5e016e907da9ef82f3171a8dfb109b9d`. The first failed run is not counted as a pass. Exact-head CI after this follow-up is still pending.
+
+
+## 7. No-allocator linkage correction
+
+The next exact-head CI compile found that depending on the entire `awe-securityd` crate pulled its `ed25519-dalek` allocation feature into the `no_std` kernel image, producing `no global memory allocator found but one is required`. The storage boundary therefore now depends directly on the same audited RustCrypto `hmac` 0.13 and `sha2` 0.11 primitives used by `awe-securityd`, with default features disabled; it does not depend on the allocation-heavy service crate. `Cargo.lock` was updated accordingly. `DispatchOutcome` also derives `Eq + PartialEq` so the negative-path result assertions compile. Follow-up source commit: `c0ae93613f3d56ddfd5ab0846d3ffb5e797953ab`. Exact-head CI after this correction is pending.
