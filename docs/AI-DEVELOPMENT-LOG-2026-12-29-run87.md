@@ -1,0 +1,62 @@
+# AWE_OS_CELLKERNEL — Run 87 Engineering Report
+
+Date: 2026-12-29
+Repository: [ARARAT33/AWE_OS_Cellkernel](https://github.com/ARARAT33/AWE_OS_Cellkernel)
+Branch: `main` only
+
+## 1. Starting state and diagnosis
+
+- Starting documentation head: `0f257eafd2af2b5b6762a6ec096b104ce18e47e0`.
+- Starting source commit: `abfb5b878e3fc84d8402458610fefbe363effdf1`.
+- The Run 86 source added `services/storaged/src/auth.rs`, but exact-head CI logs showed `error[E0425]` at `auth.rs:281`: the session initializer used `_client_id` although the function parameter was named `client_id`. The same compile error broke the CI Pipeline and Multi-Architecture build; subsequent exact-head runs also failed or were cancelled during the same compile gate.
+- The source also had an untested read-wire mismatch: the request builder encoded zero payload length for READ, while the dispatcher required a non-zero length and compared it to the output buffer. The read round-trip and mismatch tests therefore could not pass after compilation was repaired.
+- The dispatcher duplicated a handwritten SHA-256/HMAC implementation even though the repository already has the RustCrypto-backed `awe-securityd` HMAC-SHA256 primitive. This conflicted with the repository's own CELLNET architecture rule that cryptographic primitives live in the Security Cell.
+
+## 2. Implemented source repair
+
+Source commit: `f72727c68782271b951730e18becb4076a9f99af`.
+
+Changed files:
+
+- `services/storaged/src/auth.rs`
+- `services/storaged/Cargo.toml`
+- `Cargo.lock`
+
+Changes:
+
+1. Fixed the session initializer to store the supplied client label as `_client_id: client_id`.
+2. Removed the duplicate handwritten SHA-256/HMAC code and reused `awe_securityd::hmac_sha256`, backed by the existing RustCrypto `hmac` and `sha2` crates.
+3. Added `zeroize` and clear each session key when its session is closed or dropped.
+4. Made READ request semantics explicit: the header length is the requested transfer length, while the request body must be empty. WRITE requires an exact body/declared-length match. FLUSH requires zero length, an empty body and sector zero.
+5. Reject non-zero reserved header bytes, oversized requests, oversized declared lengths and non-canonical trailing bodies before device I/O.
+6. Prevent session-ID reuse when the 32-bit allocator wraps while older sessions remain open.
+7. Added regression tests for canonical header/body validation and session-ID wraparound; retained RFC 4231 HMAC vectors and the existing authentication/permission/replay tests.
+
+## 3. Acceptance criteria
+
+The new source head must pass:
+
+- `cargo check --workspace --all-targets`
+- `cargo test --workspace`
+- `cargo fmt --all --check`
+- `cargo clippy --workspace --all-targets -- -D warnings` with the repository's documented lint allowances
+- x86_64 kernel and UEFI loader builds
+- Bootable Image Pipeline and QEMU VirtIO Runtime
+- Cloud Security, Quality, Multi-Architecture and AOSIN workflows
+
+No pass is claimed in this report until the exact new main head's workflow logs confirm it.
+
+## 4. Honest limitations
+
+- The dispatcher is still an in-process Rust component. It does not derive caller identity from kernel-owned process/cell context and is not wired to a supervisor-authenticated IPC endpoint.
+- Session-key provisioning remains a trusted in-process operation; there is no boot-time key ceremony, process-bound session issuance or revocation protocol.
+- The HMAC primitive is reused from `awe-securityd`, but the dispatcher is not a TLS or remote transport implementation.
+- Persistent VFS inode/directory/file semantics and real File Manager enumeration remain incomplete.
+- The 128 KiB boot stack's low guard is known intact, but exact high-water is not measured.
+- No local Cargo, rustc, rustfmt or QEMU executable is available in this execution environment. Remote GitHub Actions are the validation path. No physical-hardware result is claimed.
+
+## 5. Next objective
+
+After exact-head CI is green, wire the authenticated dispatcher into a supervisor-owned service endpoint using kernel-derived process identity and revocable capabilities. Then prove authenticated write → flush → reboot → authenticated read-back on the same QEMU GPT disk. Continue to persistent VFS metadata/data and service-backed File Manager enumeration.
+
+Do not call the in-process dispatcher a userspace daemon or production IPC. Do not auto-format a disk on ordinary boot.
