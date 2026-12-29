@@ -7,3 +7,5 @@ edition = "2024"
 path = "src/lib.rs"
 
 [dependencies]
+awe-securityd.workspace = true
+zeroize = { version = "1.9.0", default-features = false }

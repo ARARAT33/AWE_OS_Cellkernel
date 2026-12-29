@@ -12,13 +12,14 @@
 //! not yet a kernel/supervisor IPC endpoint. It authenticates request
 //! content against session keys it was provisioned with; it does not yet
 //! derive caller identity from kernel-owned process context, and it does
-//! not yet cover network or cross-process transports. The SHA-256 and
-//! HMAC implementations are dependency-free and compare tags in constant
-//! time only; they are not hardened against other side channels.
+//! not yet cover network or cross-process transports. HMAC-SHA256 is reused
+//! from the shared `awe-securityd` RustCrypto-backed implementation; this
+//! boundary still requires supervisor-derived identity and key provisioning.
 
-use crate::device::{DeviceError, OwnerToken, SectorIo, SECTOR_SIZE};
+use crate::device::{SectorIo, SECTOR_SIZE};
 use crate::service::{ServiceError, SupervisedStorageService};
-
+use awe_securityd::hmac_sha256;
+use zeroize::Zeroize;
 /// Wire protocol version accepted by this dispatcher.
 pub const PROTOCOL_VERSION: u8 = 1;
 /// Bounded number of concurrent authenticated sessions.
@@ -64,6 +65,8 @@ pub enum AuthError {
     ReadOnlyService,
     /// The session key was all-zero, which is refused fail-closed.
     ZeroKey,
+    /// Reserved header bytes must be zero in protocol version 1.
+    NonZeroReserved,
     /// No session slot is free.
     SessionTableFull,
     /// The underlying supervised service refused the I/O.
@@ -74,143 +77,6 @@ impl From<ServiceError> for AuthError {
     fn from(e: ServiceError) -> Self {
         AuthError::Service(e)
     }
-}
-
-/// SHA-256 (FIPS 180-4), dependency-free `no_std` implementation.
-pub struct Sha256 {
-    state: [u32; 8],
-    buffer: [u8; 64],
-    buffered: usize,
-    length_bits: u64,
-}
-
-impl Sha256 {
-    pub const fn new() -> Self {
-        Self {
-            state: [
-                0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab,
-                0x5be0cd19,
-            ],
-            buffer: [0; 64],
-            buffered: 0,
-            length_bits: 0,
-        }
-    }
-
-    pub fn update(&mut self, mut data: &[u8]) {
-        self.length_bits = self.length_bits.wrapping_add((data.len() as u64) * 8);
-        if self.buffered > 0 {
-            let take = core::cmp::min(64 - self.buffered, data.len());
-            self.buffer[self.buffered..self.buffered + take].copy_from_slice(&data[..take]);
-            self.buffered += take;
-            data = &data[take..];
-            if self.buffered == 64 {
-                let block = self.buffer;
-                Self::compress(&mut self.state, &block);
-                self.buffered = 0;
-            }
-        }
-        while data.len() >= 64 {
-            let mut block = [0u8; 64];
-            block.copy_from_slice(&data[..64]);
-            Self::compress(&mut self.state, &block);
-            data = &data[64..];
-        }
-        if !data.is_empty() {
-            self.buffer[..data.len()].copy_from_slice(data);
-            self.buffered = data.len();
-        }
-    }
-
-    pub fn finish(mut self) -> [u8; 32] {
-        let bits = self.length_bits;
-        let rem = (self.buffered + 1) % 64;
-        let zeros = if rem <= 56 { 56 - rem } else { 120 - rem };
-        let mut pad = [0u8; 121];
-        pad[0] = 0x80;
-        self.update(&pad[..1 + zeros]);
-        // `buffered` is now exactly 56.
-        self.buffer[56..64].copy_from_slice(&bits.to_be_bytes());
-        let block = self.buffer;
-        Self::compress(&mut self.state, &block);
-        let mut out = [0u8; 32];
-        for (i, word) in self.state.iter().enumerate() {
-            out[i * 4..i * 4 + 4].copy_from_slice(&word.to_be_bytes());
-        }
-        out
-    }
-
-    fn compress(state: &mut [u32; 8], block: &[u8; 64]) {
-        const K: [u32; 64] = [
-            0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4,
-            0xab1c5ed5, 0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe,
-            0x9bdc06a7, 0xc19bf174, 0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f,
-            0x4a7484aa, 0x5cb0a9dc, 0x76f988da, 0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7,
-            0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967, 0x27b70a85, 0x2e1b2138, 0x4d2c6dfc,
-            0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85, 0xa2bfe8a1, 0xa81a664b,
-            0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070, 0x19a4c116,
-            0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
-            0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7,
-            0xc67178f2,
-        ];
-        let mut w = [0u32; 64];
-        for (i, chunk) in block.chunks_exact(4).enumerate() {
-            w[i] = u32::from_be_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]);
-        }
-        for i in 16..64 {
-            let s0 = w[i - 15].rotate_right(7) ^ w[i - 15].rotate_right(18) ^ (w[i - 15] >> 3);
-            let s1 = w[i - 2].rotate_right(17) ^ w[i - 2].rotate_right(19) ^ (w[i - 2] >> 10);
-            w[i] = w[i - 16]
-                .wrapping_add(s0)
-                .wrapping_add(w[i - 7])
-                .wrapping_add(s1);
-        }
-        let [mut a, mut b, mut c, mut d, mut e, mut f, mut g, mut h] = *state;
-        for i in 0..64 {
-            let s1 = e.rotate_right(6) ^ e.rotate_right(11) ^ e.rotate_right(25);
-            let ch = (e & f) ^ ((!e) & g);
-            let t1 = h
-                .wrapping_add(s1)
-                .wrapping_add(ch)
-                .wrapping_add(K[i])
-                .wrapping_add(w[i]);
-            let s0 = a.rotate_right(2) ^ a.rotate_right(13) ^ a.rotate_right(22);
-            let maj = (a & b) ^ (a & c) ^ (b & c);
-            let t2 = s0.wrapping_add(maj);
-            h = g;
-            g = f;
-            f = e;
-            e = d.wrapping_add(t1);
-            d = c;
-            c = b;
-            b = a;
-            a = t1.wrapping_add(t2);
-        }
-        let rounds = [a, b, c, d, e, f, g, h];
-        for (s, r) in state.iter_mut().zip(rounds.iter()) {
-            *s = s.wrapping_add(*r);
-        }
-    }
-}
-
-/// HMAC-SHA256 (RFC 2104) over a single message with a key of any length
-/// up to the 64-byte block size (longer keys must be pre-hashed).
-pub fn hmac_sha256(key: &[u8], message: &[u8]) -> [u8; 32] {
-    debug_assert!(key.len() <= 64, "pre-hash keys longer than 64 bytes");
-    let mut ipad = [0x36u8; 64];
-    let mut opad = [0x5cu8; 64];
-    for (i, k) in key.iter().enumerate() {
-        ipad[i] ^= k;
-        opad[i] ^= k;
-    }
-    let mut inner = Sha256::new();
-    inner.update(&ipad);
-    inner.update(message);
-    let inner_tag = inner.finish();
-    let mut outer = Sha256::new();
-    outer.update(&opad);
-    outer.update(&inner_tag);
-    outer.finish()
 }
 
 /// Constant-time comparison of two 32-byte tags.
@@ -230,6 +96,12 @@ struct Session {
     last_sequence: u64,
     consecutive_failures: usize,
     locked: bool,
+}
+
+impl Drop for Session {
+    fn drop(&mut self) {
+        self.key.zeroize();
+    }
 }
 
 /// Result of one authenticated dispatch.
@@ -269,16 +141,32 @@ impl<S: SectorIo> AuthenticatedDispatcher<S> {
         if key.iter().all(|b| *b == 0) {
             return Err(AuthError::ZeroKey);
         }
-        let slot = self
+        let slot_index = self
             .sessions
-            .iter_mut()
-            .find(|s| s.is_none())
+            .iter()
+            .position(Option::is_none)
             .ok_or(AuthError::SessionTableFull)?;
-        let id = self.next_session_id;
-        self.next_session_id = self.next_session_id.wrapping_add(1).max(1);
-        *slot = Some(Session {
+        let mut id = self.next_session_id;
+        let mut unique = false;
+        for _ in 0..=MAX_SESSIONS {
+            if id != 0
+                && !self
+                    .sessions
+                    .iter()
+                    .any(|entry| matches!(entry, Some(session) if session.id == id))
+            {
+                unique = true;
+                break;
+            }
+            id = id.wrapping_add(1).max(1);
+        }
+        if !unique {
+            return Err(AuthError::SessionTableFull);
+        }
+        self.next_session_id = id.wrapping_add(1).max(1);
+        self.sessions[slot_index] = Some(Session {
             id,
-            _client_id,
+            _client_id: client_id,
             key: *key,
             last_sequence: 0,
             consecutive_failures: 0,
@@ -358,20 +246,24 @@ impl<S: SectorIo> AuthenticatedDispatcher<S> {
         ]);
         let len =
             u32::from_be_bytes([request[24], request[25], request[26], request[27]]) as usize;
-        let payload = request[HEADER_LEN..]
-            .get(..len)
-            .ok_or(AuthError::BadLength)?;
+        let body = &request[HEADER_LEN..];
+        if request[2] != 0 || request[3] != 0 {
+            return Err(AuthError::NonZeroReserved);
+        }
+        if request.len() > HEADER_LEN + MAX_PAYLOAD || len > MAX_PAYLOAD {
+            return Err(AuthError::BadLength);
+        }
 
-        let (key, last_sequence) = match self.slot_of(session_id) {
-            Some(slot) => match slot {
-                Some(sess) if !sess.locked => (sess.key, sess.last_sequence),
-                Some(_) => return Err(AuthError::LockedOut),
-                None => return Err(AuthError::UnknownSession),
-            },
+        let (expected, last_sequence) = match self
+            .sessions
+            .iter()
+            .filter_map(Option::as_ref)
+            .find(|sess| sess.id == session_id)
+        {
+            Some(sess) if !sess.locked => (hmac_sha256(&sess.key, request), sess.last_sequence),
+            Some(_) => return Err(AuthError::LockedOut),
             None => return Err(AuthError::UnknownSession),
         };
-
-        let expected = hmac_sha256(&key, request);
         if !ct_eq(&expected, mac) {
             self.register_failure(session_id);
             return Err(AuthError::BadMac);
@@ -384,6 +276,9 @@ impl<S: SectorIo> AuthenticatedDispatcher<S> {
         let owner = self.service.owner();
         let outcome = match opcode {
             OP_READ => {
+                if !body.is_empty() {
+                    return Err(AuthError::BadLength);
+                }
                 if len == 0 || !len.is_multiple_of(SECTOR_SIZE) {
                     return Err(AuthError::UnalignedPayload);
                 }
@@ -399,13 +294,16 @@ impl<S: SectorIo> AuthenticatedDispatcher<S> {
                 }
             }
             OP_WRITE => {
+                if body.len() != len {
+                    return Err(AuthError::BadLength);
+                }
                 if len == 0 || !len.is_multiple_of(SECTOR_SIZE) {
                     return Err(AuthError::UnalignedPayload);
                 }
                 if self.service.read_only() {
                     return Err(AuthError::ReadOnlyService);
                 }
-                self.service.write(owner, sector, payload)?;
+                self.service.write(owner, sector, body)?;
                 DispatchOutcome {
                     opcode,
                     sequence,
@@ -414,7 +312,7 @@ impl<S: SectorIo> AuthenticatedDispatcher<S> {
                 }
             }
             OP_FLUSH => {
-                if len != 0 {
+                if len != 0 || !body.is_empty() || sector != 0 {
                     return Err(AuthError::BadLength);
                 }
                 self.service.flush(owner)?;
@@ -452,7 +350,9 @@ impl<S: SectorIo> AuthenticatedDispatcher<S> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::device::{DeviceCapabilities, ExclusivePartitionDevice, PartitionBounds};
+    use crate::device::{
+        DeviceCapabilities, DeviceError, ExclusivePartitionDevice, OwnerToken, PartitionBounds,
+    };
 
     struct FakeDevice {
         data: [u8; 64 * SECTOR_SIZE],
@@ -535,6 +435,21 @@ mod tests {
             sector: u64,
             payload: &[u8],
         ) -> Self {
+            Self::with_len(opcode, session, sequence, sector, payload.len(), payload)
+        }
+
+        fn read(session: u32, sequence: u64, sector: u64, len: usize) -> Self {
+            Self::with_len(OP_READ, session, sequence, sector, len, &[])
+        }
+
+        fn with_len(
+            opcode: u8,
+            session: u32,
+            sequence: u64,
+            sector: u64,
+            declared_len: usize,
+            payload: &[u8],
+        ) -> Self {
             let mut buf = Self {
                 data: [0; HEADER_LEN + MAX_PAYLOAD],
                 len: 0,
@@ -546,7 +461,7 @@ mod tests {
             buf.extend(&session.to_be_bytes());
             buf.extend(&sequence.to_be_bytes());
             buf.extend(&sector.to_be_bytes());
-            buf.extend(&(payload.len() as u32).to_be_bytes());
+            buf.extend(&(declared_len as u32).to_be_bytes());
             buf.extend(payload);
             buf
         }
@@ -588,50 +503,6 @@ mod tests {
     }
 
     #[test]
-    fn sha256_matches_fips_vectors() {
-        let mut h = Sha256::new();
-        h.update(b"abc");
-        assert_hex(
-            h.finish(),
-            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
-        );
-        let mut h = Sha256::new();
-        h.update(b"abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq");
-        assert_hex(
-            h.finish(),
-            "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1",
-        );
-        // Empty message covers the buffered == 0 padding path.
-        let mut h = Sha256::new();
-        assert_hex(
-            h.finish(),
-            "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-        );
-        // Official two-block FIPS vector crossing several absorption
-        // boundaries (127 bytes: two full message blocks plus padding).
-        let mut h = Sha256::new();
-        h.update(b"abcdefghbcdefghicdefghijdefghijkefghijklfghijklmghijklmnhijklmnoijklmnopjklmnopqklmnopqrlmnopqrsmnopqrstnopqrstu");
-        assert_hex(
-            h.finish(),
-            "cf5b16a778af8380036ce59e7b0492370b249b11e8f07a51afac45037afee9d1",
-        );
-    }
-
-    #[test]
-    fn incremental_update_matches_one_shot() {
-        let message = [0xA5u8; 300];
-        for chunk in [1usize, 7, 63, 64, 65, 128, 300] {
-            let mut h = Sha256::new();
-            for piece in message.chunks(chunk) {
-                h.update(piece);
-            }
-            let mut reference = Sha256::new();
-            reference.update(&message);
-            assert_eq!(h.finish(), reference.finish(), "chunk {chunk}");
-        }
-    }
-
-    #[test]
     fn hmac_matches_rfc4231_case1_and_case2() {
         assert_hex(
             hmac_sha256(&[0x0b; 20], b"Hi There"),
@@ -660,7 +531,7 @@ mod tests {
         let req = RequestBuf::new(OP_WRITE, sid, 1, 3, &payload);
         d.submit(req.as_slice(), &sign(req.as_slice()), &mut [])
             .expect("authenticated write");
-        let req = RequestBuf::new(OP_READ, sid, 2, 3, &[]);
+        let req = RequestBuf::read(sid, 2, 3, SECTOR_SIZE);
         let mut out = [0u8; SECTOR_SIZE];
         let outcome = d
             .submit(req.as_slice(), &sign(req.as_slice()), &mut out)
@@ -679,7 +550,7 @@ mod tests {
     fn wrong_key_mac_is_rejected() {
         let mut d = dispatcher();
         let sid = d.open_session(1, &KEY).expect("session");
-        let req = RequestBuf::new(OP_READ, sid, 1, 0, &[]);
+        let req = RequestBuf::read(sid, 1, 0, SECTOR_SIZE);
         assert_eq!(
             d.submit(req.as_slice(), &[9u8; 32], &mut []),
             Err(AuthError::BadMac)
@@ -769,8 +640,8 @@ mod tests {
             d.submit(req.as_slice(), &sign(req.as_slice()), &mut []),
             Err(AuthError::UnalignedPayload)
         );
-        let req = RequestBuf::new(OP_READ, sid, 2, 0, &[]);
-        let mut small = [0u8; SECTOR_SIZE];
+        let req = RequestBuf::read(sid, 2, 0, SECTOR_SIZE);
+        let mut small = [0u8; SECTOR_SIZE / 2];
         assert_eq!(
             d.submit(req.as_slice(), &sign(req.as_slice()), &mut small),
             Err(AuthError::ReadBufferMismatch)
@@ -792,7 +663,7 @@ mod tests {
             Err(AuthError::ReadOnlyService)
         );
         // Writes do not consume the sequence; reads still work.
-        let req = RequestBuf::new(OP_READ, sid, 1, 0, &[]);
+        let req = RequestBuf::read(sid, 1, 0, SECTOR_SIZE);
         let mut out = [0u8; SECTOR_SIZE];
         d.submit(req.as_slice(), &sign(req.as_slice()), &mut out)
             .expect("read ok");
@@ -836,6 +707,52 @@ mod tests {
         let req = RequestBuf::new(OP_FLUSH, sid, 1, 0, &[]);
         d.submit(req.as_slice(), &sign(req.as_slice()), &mut [])
             .expect("flush after rejected opcode");
+    }
+
+    #[test]
+    fn canonical_encoding_rejects_reserved_and_trailing_bytes() {
+        let mut d = dispatcher();
+        let sid = d.open_session(1, &KEY).expect("session");
+
+        let req = RequestBuf::new(OP_FLUSH, sid, 1, 0, &[]);
+        let mut reserved = [0u8; HEADER_LEN];
+        reserved.copy_from_slice(req.as_slice());
+        reserved[2] = 1;
+        assert_eq!(
+            d.submit(&reserved, &sign(&reserved), &mut []),
+            Err(AuthError::NonZeroReserved)
+        );
+
+        let mut trailing = [0u8; HEADER_LEN + 1];
+        trailing[..HEADER_LEN].copy_from_slice(req.as_slice());
+        assert_eq!(
+            d.submit(&trailing, &sign(&trailing), &mut []),
+            Err(AuthError::BadLength)
+        );
+
+        let read_with_body = RequestBuf::with_len(OP_READ, sid, 1, 0, SECTOR_SIZE, &[0]);
+        assert_eq!(
+            d.submit(
+                read_with_body.as_slice(),
+                &sign(read_with_body.as_slice()),
+                &mut [0u8; SECTOR_SIZE]
+            ),
+            Err(AuthError::BadLength)
+        );
+    }
+
+    #[test]
+    fn session_id_allocator_skips_active_ids_after_wrap() {
+        let mut d = dispatcher();
+        let first = d.open_session(1, &KEY).expect("first session");
+        assert_eq!(first, 1);
+        d.next_session_id = u32::MAX;
+        let last = d.open_session(2, &KEY).expect("last id");
+        assert_eq!(last, u32::MAX);
+        let after_wrap = d.open_session(3, &KEY).expect("skip active id");
+        assert_eq!(after_wrap, 2);
+        assert_ne!(after_wrap, first);
+        assert_ne!(after_wrap, last);
     }
 
     #[test]
