@@ -347,22 +347,22 @@ impl<S: SectorIo> AuthenticatedDispatcher<S> {
             _ => return Err(AuthError::UnsupportedOpcode),
         };
 
-        if let Some(slot) = self.slot_of(session_id) {
-            if let Some(sess) = slot {
-                sess.last_sequence = sequence;
-                sess.consecutive_failures = 0;
-            }
+        if let Some(slot) = self.slot_of(session_id)
+            && let Some(sess) = slot
+        {
+            sess.last_sequence = sequence;
+            sess.consecutive_failures = 0;
         }
         Ok(outcome)
     }
 
     fn register_failure(&mut self, session_id: u32) {
-        if let Some(slot) = self.slot_of(session_id) {
-            if let Some(sess) = slot {
-                sess.consecutive_failures += 1;
-                if sess.consecutive_failures >= MAX_CONSECUTIVE_FAILURES {
-                    sess.locked = true;
-                }
+        if let Some(slot) = self.slot_of(session_id)
+            && let Some(sess) = slot
+        {
+            sess.consecutive_failures += 1;
+            if sess.consecutive_failures >= MAX_CONSECUTIVE_FAILURES {
+                sess.locked = true;
             }
         }
     }
