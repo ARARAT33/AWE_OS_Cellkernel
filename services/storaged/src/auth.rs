@@ -88,6 +88,7 @@ type HmacSha256 = Hmac<Sha256>;
 
 /// Use the audited RustCrypto HMAC/SHA-256 implementation shared by the
 /// platform's security stack; this wrapper defines only the fixed output type.
+#[cfg(test)]
 fn hmac_sha256(key: &[u8], data: &[u8]) -> [u8; 32] {
     let mut mac = HmacSha256::new_from_slice(key).expect("HMAC accepts keys of any length");
     mac.update(data);
