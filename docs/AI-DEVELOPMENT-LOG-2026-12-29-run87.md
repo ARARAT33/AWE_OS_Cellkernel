@@ -80,3 +80,8 @@ The next exact-head compile reached `awe-storaged` and found one remaining API-i
 ## 9. Session-capacity regression correction
 
 After the HMAC trait import was fixed, workspace compilation passed on the exact source tree, and the storaged unit suite ran: 40 tests passed and one existing capacity test failed. The test closed one of eight sessions, opened a replacement (filling the table again), then incorrectly expected a second replacement to succeed without freeing another slot. Corrected the test to assert the full-table refusal, close a second original session, and then verify a second fresh ID is allocated without reusing any active or previously allocated ID. Source commit: `d49bd0a8d4b50740615714f07fb71af83096cbf8`. This was a test-expectation bug, not a storage I/O failure. Exact-head CI after this correction is pending.
+
+
+## 10. Workspace test and formatting feedback
+
+On the exact documentation head `8a7b4278bdfe9d6848ea2dfbe7a511e4024cdaf4`, workspace compilation passed and the complete workspace test step passed after the session-table test correction. The formatting gate then identified rustfmt-only changes in the new dispatcher and its `lib.rs` re-export list. Applied those exact import ordering, line wrapping and export wrapping changes in source commits `19ad93b6f727024ef8f746af2b6411c20855d383` and `b86e1dbf49479f4ced0d9354031bc7a1be88940a`. Exact-head formatting/Clippy and the remaining workflow results are pending.
