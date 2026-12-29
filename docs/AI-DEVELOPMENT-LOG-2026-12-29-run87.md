@@ -60,3 +60,8 @@ No pass is claimed in this report until the exact new main head's workflow logs 
 After exact-head CI is green, wire the authenticated dispatcher into a supervisor-owned service endpoint using kernel-derived process identity and revocable capabilities. Then prove authenticated write → flush → reboot → authenticated read-back on the same QEMU GPT disk. Continue to persistent VFS metadata/data and service-backed File Manager enumeration.
 
 Do not call the in-process dispatcher a userspace daemon or production IPC. Do not auto-format a disk on ordinary boot.
+
+
+## 6. CI feedback and follow-up repair
+
+The first remote workspace compile/test attempt on the repaired source exposed a test-only type-bound issue: 17 assertions compared `Result<DispatchOutcome, AuthError>`, but `DispatchOutcome` did not implement `PartialEq`. No new runtime I/O failure was reported; the test crate could not compile because of this missing comparison trait. Added `Eq + PartialEq` to `DispatchOutcome` in follow-up commit `13b2d4ca5e016e907da9ef82f3171a8dfb109b9d`. The first failed run is not counted as a pass. Exact-head CI after this follow-up is still pending.
