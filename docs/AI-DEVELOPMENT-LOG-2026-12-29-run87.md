@@ -90,3 +90,8 @@ On the exact documentation head `8a7b4278bdfe9d6848ea2dfbe7a511e4024cdaf4`, work
 ## 11. Clippy feedback and correction
 
 On the latest code tree, compilation, the full workspace tests and rustfmt passed. Clippy then rejected two nested `if let` blocks in the authenticated dispatcher (`submit` success bookkeeping and `register_failure`) under `collapsible_if`/`collapsible_match`. Replaced both with Rust 2024 let-chain conditions in source commit `60fdfdd50113e4d785f3542fbc5ea076d049fd83`. The earlier Clippy failure is not counted as a pass; exact-head CI is pending.
+
+
+## 12. Freestanding SHA-2 backend correction
+
+The workspace CI run on the preceding source tree passed compilation, all workspace tests, formatting and Clippy. The separate QEMU VirtIO workflow then failed inside the product-core QEMU boot smoke test because `sha2 0.11.0` attempted to compile its x86 SIMD backend for `x86_64-unknown-none`; rustc/LLVM reported `Do not know how to split the result of this operator`. This is a known freestanding-target/backend mismatch: Rust's `x86_64-unknown-none` target disables vector registers by default, while sha2 supports a portable `sha2_backend="soft"` selection. Added that target-specific cfg to `.cargo/config.toml` in commit `707a683daa2b2f4a98c5f522e81968286538ce01`, preserving the existing linker and relocation flags. The new exact-head QEMU and full CI runs are pending; no boot pass is claimed yet.
