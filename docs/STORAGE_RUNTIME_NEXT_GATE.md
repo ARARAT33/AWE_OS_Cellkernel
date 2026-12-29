@@ -199,3 +199,12 @@ The exact-head [VirtIO Runtime workflow](https://github.com/ARARAT33/AWE_OS_Cell
 This is a controlled QEMU process-kill test at one durable journal boundary, not a physical power cut and not coverage of every flush boundary. The test path directly consumes the supervised device handle in kernel test code; authenticated userspace storaged IPC remains unimplemented.
 
 The source head also passes the workspace tests (843 kernel and 155 product-core tests), formatting, workspace check and Clippy. CI, Quality, Cloud Security, Multi-Architecture and AOSIN Installers passed; the Bootable Image Pipeline was still running when this checkpoint was recorded. See [Run 82 report](docs/AI-DEVELOPMENT-LOG-2026-12-27-run82.md).
+
+
+## Run 88 update — 2026-12-29
+
+Exact source head `0b20c82` passed the VirtIO Runtime workflow. QEMU verified GPT AWEOS partition discovery, AWEFS format/write/flush, same-disk reboot/remount/readback, journal-flush crash/replay, data-flush crash/replay, and interruption before the recovery journal-clear flush completed. Final clear-flush recovery reported `replayed=0 cleared_invalid=0 block=18`; host-side partition-boundary, allocation, superblock and journal checks passed.
+
+The storaged dispatcher now binds sessions to a non-zero client ID and rejects a mismatched ID before I/O. This ID is still passed to the in-process API; no kernel-derived caller adapter, authenticated IPC endpoint or separately supervised userspace storaged process exists yet.
+
+Next acceptance gate: derive caller identity from the active kernel process/cell context; check and revoke storage capability; provision keys through a trusted supervisor; dispatch bounded requests to a userspace storaged process; persist VFS inode/directory/file metadata; and verify File Manager file operations across reboot and crash recovery. QEMU evidence is not physical power-loss or physical-hardware validation.

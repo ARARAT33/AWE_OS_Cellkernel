@@ -155,3 +155,10 @@ The test is emulator-only and feature-gated. It does not prove a physical power 
 The VirtIO Runtime test now distinguishes a crash after a successful device flush from interruption before the recovery journal-clear flush completes. The journal-flush and data-flush cases still require one journal replay. The clear-flush case uses a separate recovery feature because either the clear header may already be visible after reboot or the valid journal record may remain pending.
 
 On exact source head `04f5c526d4e8e94ea24711668ef0c7fd3cca0387`, QEMU reported `CRASH_CLEARFLUSH_RECOVERY PASS replayed=0 cleared_invalid=0 block=18`; host checks then verified exact payload, clean journal, retained allocation, valid superblock CRC and unchanged bytes outside the AWEOS partition. This is emulator process-kill evidence only. It does not imply physical power-loss validation, persistent VFS files, authenticated userspace storaged or production readiness.
+
+
+## Storage caller binding — 2026-12-29
+
+The authenticated storage dispatcher now records a non-zero client identity per session and requires the same identity on every request. A mismatched identity is rejected before MAC validation and before device I/O. Request tags are verified with RustCrypto's `Mac::verify_slice`; session keys are zeroized when session state is dropped.
+
+This is only an in-process service boundary. The `client_id` parameter is not itself proof of caller identity. A trusted kernel/supervisor adapter must derive it from the active process/cell context, check storage capability, provision the session key, and expose the service through bounded IPC. Until that adapter and userspace service lifecycle exist, this is not authenticated cross-process IPC.

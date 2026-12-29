@@ -743,3 +743,16 @@ Next implementation sequence:
 *Document created: 2026-11-02*  
 *Last updated: 2026-11-02*  
 *Target completion: 2027-08-02 (10 months)*
+
+
+## Immediate execution gate — 2026-12-29
+
+Prioritize the first complete file-storage vertical slice:
+
+1. Kernel-derived process/cell identity and capability authorization for storaged.
+2. A real supervised userspace storaged process and bounded authenticated IPC.
+3. Persistent AWEFS-backed VFS metadata and file contents, with crash/reboot tests.
+4. File Manager directory enumeration and file create/read/write/rename/delete.
+5. Only after that, integrate safe AOSIN disk installation and recovery.
+
+Keep separate evidence for compiled, unit-tested, QEMU-booted, persistent-storage-tested, physical-hardware-tested and production-ready states. Do not infer desktop or installer readiness from successful crate/image builds.

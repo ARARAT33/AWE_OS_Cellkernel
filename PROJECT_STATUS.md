@@ -289,3 +289,12 @@ All seven GitHub Actions workflow families passed on that exact source commit. T
 The UEFI OVMF test still intentionally fails closed after validating UEFI entry, allocator and memory map: the kernel image is absent from the ESP and the production trust root is not configured. `ExitBootServices` and kernel control transfer are not reached. The separate GRUB/Multiboot2 ISO test reached the kernel alive marker. VirtIO QEMU proved device exposure and kernel boot coexistence, not block I/O or persistence.
 
 The image workflow currently emits x86_64 artifacts only. ARM64/RISC-V, physical hardware, end-user disk installation, durable storage, NIC-backed networking, Ring 3 isolation and a fully operational native desktop remain unvalidated.
+
+
+## Run 88 checkpoint — 2026-12-29
+
+Validated source head: `0b20c82f192d6cf218e23ab61870fec5db788799`. The storaged authenticated dispatcher now binds sessions to a non-zero caller ID, rejects mismatches before storage I/O, and uses RustCrypto `verify_slice` for MAC verification. New identity tests pass.
+
+Exact-source CI, Quality, Cloud Security, Multi-Architecture, AOSIN and VirtIO workflows passed. The VirtIO QEMU run passed AWEFS format/write/flush, same-disk reboot/remount/readback and three crash boundaries (journal flush, data flush and recovery journal-clear flush). The Bootable Image Pipeline was queued behind a prior run at this checkpoint.
+
+This does not yet provide a kernel-derived caller identity adapter, userspace storaged process, authenticated IPC, persistent VFS metadata/files, real File Manager enumeration, NIC-backed networking, complete hardware-backed AYUI, safe end-user disk installation, production Secure Boot or physical-hardware validation. See [Run 88](docs/AI-DEVELOPMENT-LOG-2026-12-29-run88.md).
