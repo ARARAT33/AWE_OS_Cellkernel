@@ -70,3 +70,8 @@ The first remote workspace compile/test attempt on the repaired source exposed a
 ## 7. No-allocator linkage correction
 
 The next exact-head CI compile found that depending on the entire `awe-securityd` crate pulled its `ed25519-dalek` allocation feature into the `no_std` kernel image, producing `no global memory allocator found but one is required`. The storage boundary therefore now depends directly on the same audited RustCrypto `hmac` 0.13 and `sha2` 0.11 primitives used by `awe-securityd`, with default features disabled; it does not depend on the allocation-heavy service crate. `Cargo.lock` was updated accordingly. `DispatchOutcome` also derives `Eq + PartialEq` so the negative-path result assertions compile. Follow-up source commit: `c0ae93613f3d56ddfd5ab0846d3ffb5e797953ab`. Exact-head CI after this correction is pending.
+
+
+## 8. RustCrypto trait import correction
+
+The next exact-head compile reached `awe-storaged` and found one remaining API-import error: `Hmac<Sha256>::new_from_slice` is provided by the `KeyInit` trait. Added `KeyInit` to the existing `hmac` imports in source commit `0b152dc91883d5941c9f4cdba026943c7dff0432`. This is a compile-only correction; the previous run is not counted as passing. Exact-head CI is pending.
