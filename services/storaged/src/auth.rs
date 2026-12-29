@@ -94,7 +94,7 @@ fn hmac_sha256(key: &[u8], data: &[u8]) -> [u8; 32] {
     mac.finalize().into_bytes().into()
 }
 
-/// Constant-time comparison of two 32-byte tags.
+/// Verify a MAC using RustCrypto's constant-time tag verification.
 fn verify_hmac_sha256(key: &[u8], data: &[u8], tag: &[u8; 32]) -> bool {
     let mut mac = HmacSha256::new_from_slice(key).expect("HMAC accepts keys of any length");
     mac.update(data);
@@ -149,7 +149,9 @@ impl<S: SectorIo> AuthenticatedDispatcher<S> {
         }
     }
 
-    /// Provision a new session. Zero keys are refused fail-closed.
+    /// Provision a session for a trusted, non-zero client identity.
+    /// Zero keys are refused fail-closed; callers must not supply client IDs
+    /// from untrusted request payloads.
     pub fn open_session(&mut self, client_id: u64, key: &[u8; 32]) -> Result<u32, AuthError> {
         if client_id == 0 {
             return Err(AuthError::InvalidClientId);
@@ -556,6 +558,7 @@ mod tests {
     fn zero_client_ids_are_refused() {
         let mut d = dispatcher();
         assert_eq!(d.open_session(0, &KEY), Err(AuthError::InvalidClientId));
+        assert_eq!(d.submit(0, &[], &[0u8; 32], &mut []), Err(AuthError::InvalidClientId));
         assert_eq!(d.open_sessions(), 0);
     }
 
@@ -785,7 +788,8 @@ mod tests {
 
         let read_with_body = RequestBuf::with_len(OP_READ, sid, 1, 0, SECTOR_SIZE, &[0]);
         assert_eq!(
-            d.submit(1, 
+            d.submit(
+                1,
                 read_with_body.as_slice(),
                 &sign(read_with_body.as_slice()),
                 &mut [0u8; SECTOR_SIZE]
