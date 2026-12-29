@@ -188,7 +188,8 @@ dependencies = [
 name = "awe-storaged"
 version = "0.1.0"
 dependencies = [
- "awe-securityd",
+ "hmac",
+ "sha2",
  "zeroize",
 ]
 

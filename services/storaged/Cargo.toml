@@ -7,5 +7,6 @@ edition = "2024"
 path = "src/lib.rs"
 
 [dependencies]
-awe-securityd.workspace = true
+hmac = { version = "0.13.0", default-features = false }
+sha2 = { version = "0.11.0", default-features = false }
 zeroize = { version = "1.9.0", default-features = false }

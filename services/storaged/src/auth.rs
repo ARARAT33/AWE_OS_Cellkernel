@@ -12,13 +12,14 @@
 //! not yet a kernel/supervisor IPC endpoint. It authenticates request
 //! content against session keys it was provisioned with; it does not yet
 //! derive caller identity from kernel-owned process context, and it does
-//! not yet cover network or cross-process transports. HMAC-SHA256 is reused
-//! from the shared `awe-securityd` RustCrypto-backed implementation; this
-//! boundary still requires supervisor-derived identity and key provisioning.
+//! not yet cover network or cross-process transports. HMAC-SHA256 uses the same RustCrypto `hmac` and `sha2` crates as
+//! `awe-securityd`; this boundary still requires supervisor-derived identity
+//! and trusted key provisioning.
 
 use crate::device::{SectorIo, SECTOR_SIZE};
 use crate::service::{ServiceError, SupervisedStorageService};
-use awe_securityd::hmac_sha256;
+use hmac::{Hmac, Mac};
+use sha2::Sha256;
 use zeroize::Zeroize;
 /// Wire protocol version accepted by this dispatcher.
 pub const PROTOCOL_VERSION: u8 = 1;
@@ -77,6 +78,16 @@ impl From<ServiceError> for AuthError {
     fn from(e: ServiceError) -> Self {
         AuthError::Service(e)
     }
+}
+
+type HmacSha256 = Hmac<Sha256>;
+
+/// Use the audited RustCrypto HMAC/SHA-256 implementation shared by the
+/// platform's security stack; this wrapper defines only the fixed output type.
+fn hmac_sha256(key: &[u8], data: &[u8]) -> [u8; 32] {
+    let mut mac = HmacSha256::new_from_slice(key).expect("HMAC accepts keys of any length");
+    mac.update(data);
+    mac.finalize().into_bytes().into()
 }
 
 /// Constant-time comparison of two 32-byte tags.
