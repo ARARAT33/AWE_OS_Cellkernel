@@ -11,8 +11,8 @@ pub mod device;
 pub mod service;
 
 pub use auth::{
-    AuthError, AuthenticatedDispatcher, DispatchOutcome, HEADER_LEN, MAX_PAYLOAD,
-    MAX_SESSIONS, PROTOCOL_VERSION,
+    AuthError, AuthenticatedDispatcher, DispatchOutcome, HEADER_LEN, MAX_PAYLOAD, MAX_SESSIONS,
+    PROTOCOL_VERSION,
 };
 pub use device::{
     DeviceCapabilities, DeviceError, ExclusivePartitionDevice, OwnerToken, PartitionBounds,

@@ -16,7 +16,7 @@
 //! `awe-securityd`; this boundary still requires supervisor-derived identity
 //! and trusted key provisioning.
 
-use crate::device::{SectorIo, SECTOR_SIZE};
+use crate::device::{SECTOR_SIZE, SectorIo};
 use crate::service::{ServiceError, SupervisedStorageService};
 use hmac::{Hmac, KeyInit, Mac};
 use sha2::Sha256;
@@ -245,18 +245,28 @@ impl<S: SectorIo> AuthenticatedDispatcher<S> {
             return Err(AuthError::BadVersion);
         }
         let opcode = request[1];
-        let session_id =
-            u32::from_be_bytes([request[4], request[5], request[6], request[7]]);
+        let session_id = u32::from_be_bytes([request[4], request[5], request[6], request[7]]);
         let sequence = u64::from_be_bytes([
-            request[8], request[9], request[10], request[11], request[12], request[13],
-            request[14], request[15],
+            request[8],
+            request[9],
+            request[10],
+            request[11],
+            request[12],
+            request[13],
+            request[14],
+            request[15],
         ]);
         let sector = u64::from_be_bytes([
-            request[16], request[17], request[18], request[19], request[20], request[21],
-            request[22], request[23],
+            request[16],
+            request[17],
+            request[18],
+            request[19],
+            request[20],
+            request[21],
+            request[22],
+            request[23],
         ]);
-        let len =
-            u32::from_be_bytes([request[24], request[25], request[26], request[27]]) as usize;
+        let len = u32::from_be_bytes([request[24], request[25], request[26], request[27]]) as usize;
         let body = &request[HEADER_LEN..];
         if request[2] != 0 || request[3] != 0 {
             return Err(AuthError::NonZeroReserved);
@@ -427,8 +437,8 @@ mod tests {
     fn dispatcher() -> AuthenticatedDispatcher<FakeDevice> {
         let handle = ExclusivePartitionDevice::new(FakeDevice::new(), bounds(), full_caps(), OWNER)
             .expect("handle");
-        let service = SupervisedStorageService::new(handle, OWNER, 0x5354_4F52_564F_4C31)
-            .expect("service");
+        let service =
+            SupervisedStorageService::new(handle, OWNER, 0x5354_4F52_564F_4C31).expect("service");
         AuthenticatedDispatcher::new(service)
     }
 
@@ -439,13 +449,7 @@ mod tests {
     }
 
     impl RequestBuf {
-        fn new(
-            opcode: u8,
-            session: u32,
-            sequence: u64,
-            sector: u64,
-            payload: &[u8],
-        ) -> Self {
+        fn new(opcode: u8, session: u32, sequence: u64, sector: u64, payload: &[u8]) -> Self {
             Self::with_len(opcode, session, sequence, sector, payload.len(), payload)
         }
 
