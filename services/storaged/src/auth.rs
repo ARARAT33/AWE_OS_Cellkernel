@@ -558,7 +558,10 @@ mod tests {
     fn zero_client_ids_are_refused() {
         let mut d = dispatcher();
         assert_eq!(d.open_session(0, &KEY), Err(AuthError::InvalidClientId));
-        assert_eq!(d.submit(0, &[], &[0u8; 32], &mut []), Err(AuthError::InvalidClientId));
+        assert_eq!(
+            d.submit(0, &[], &[0u8; 32], &mut []),
+            Err(AuthError::InvalidClientId)
+        );
         assert_eq!(d.open_sessions(), 0);
     }
 
