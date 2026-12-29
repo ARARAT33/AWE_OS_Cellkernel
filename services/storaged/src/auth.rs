@@ -668,8 +668,8 @@ mod tests {
         let caps = DeviceCapabilities::READ.union(DeviceCapabilities::FLUSH);
         let handle = ExclusivePartitionDevice::new(FakeDevice::new(), bounds(), caps, OWNER)
             .expect("handle");
-        let service = SupervisedStorageService::new(handle, OWNER, 0x5354_4F52_564F_4C31)
-            .expect("service");
+        let service =
+            SupervisedStorageService::new(handle, OWNER, 0x5354_4F52_564F_4C31).expect("service");
         let mut d = AuthenticatedDispatcher::new(service);
         let sid = d.open_session(1, &KEY).expect("session");
         let req = RequestBuf::new(OP_WRITE, sid, 1, 0, &[0u8; SECTOR_SIZE]);
