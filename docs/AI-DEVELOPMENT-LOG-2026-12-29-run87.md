@@ -75,3 +75,8 @@ The next exact-head CI compile found that depending on the entire `awe-securityd
 ## 8. RustCrypto trait import correction
 
 The next exact-head compile reached `awe-storaged` and found one remaining API-import error: `Hmac<Sha256>::new_from_slice` is provided by the `KeyInit` trait. Added `KeyInit` to the existing `hmac` imports in source commit `0b152dc91883d5941c9f4cdba026943c7dff0432`. This is a compile-only correction; the previous run is not counted as passing. Exact-head CI is pending.
+
+
+## 9. Session-capacity regression correction
+
+After the HMAC trait import was fixed, workspace compilation passed on the exact source tree, and the storaged unit suite ran: 40 tests passed and one existing capacity test failed. The test closed one of eight sessions, opened a replacement (filling the table again), then incorrectly expected a second replacement to succeed without freeing another slot. Corrected the test to assert the full-table refusal, close a second original session, and then verify a second fresh ID is allocated without reusing any active or previously allocated ID. Source commit: `d49bd0a8d4b50740615714f07fb71af83096cbf8`. This was a test-expectation bug, not a storage I/O failure. Exact-head CI after this correction is pending.
