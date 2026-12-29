@@ -50,6 +50,10 @@ pub enum AuthError {
     BadLength,
     /// The encoded session is not open.
     UnknownSession,
+    /// The session is bound to a different trusted caller identity.
+    ClientMismatch,
+    /// Client identity zero is reserved and cannot own a session.
+    InvalidClientId,
     /// The session is locked after repeated authentication failures.
     LockedOut,
     /// The HMAC tag does not match the canonical encoding.
@@ -91,18 +95,16 @@ fn hmac_sha256(key: &[u8], data: &[u8]) -> [u8; 32] {
 }
 
 /// Constant-time comparison of two 32-byte tags.
-fn ct_eq(a: &[u8; 32], b: &[u8; 32]) -> bool {
-    let mut diff = 0u8;
-    for i in 0..32 {
-        diff |= a[i] ^ b[i];
-    }
-    diff == 0
+fn verify_hmac_sha256(key: &[u8], data: &[u8], tag: &[u8; 32]) -> bool {
+    let mut mac = HmacSha256::new_from_slice(key).expect("HMAC accepts keys of any length");
+    mac.update(data);
+    mac.verify_slice(tag).is_ok()
 }
 
 /// An open authenticated session.
 struct Session {
     id: u32,
-    _client_id: u64,
+    client_id: u64,
     key: [u8; 32],
     last_sequence: u64,
     consecutive_failures: usize,
@@ -149,6 +151,9 @@ impl<S: SectorIo> AuthenticatedDispatcher<S> {
 
     /// Provision a new session. Zero keys are refused fail-closed.
     pub fn open_session(&mut self, client_id: u64, key: &[u8; 32]) -> Result<u32, AuthError> {
+        if client_id == 0 {
+            return Err(AuthError::InvalidClientId);
+        }
         if key.iter().all(|b| *b == 0) {
             return Err(AuthError::ZeroKey);
         }
@@ -177,7 +182,7 @@ impl<S: SectorIo> AuthenticatedDispatcher<S> {
         self.next_session_id = id.wrapping_add(1).max(1);
         self.sessions[slot_index] = Some(Session {
             id,
-            _client_id: client_id,
+            client_id,
             key: *key,
             last_sequence: 0,
             consecutive_failures: 0,
@@ -227,6 +232,9 @@ impl<S: SectorIo> AuthenticatedDispatcher<S> {
 
     /// Authenticate and dispatch one canonical request.
     ///
+    /// `client_id` must come from a trusted kernel/supervisor caller context,
+    /// never from an untrusted request field. The session is bound to that
+    /// identity before the request MAC or storage operation is considered.
     /// `request` is the canonical encoding
     /// `version|opcode|reserved(2)|session(4)|sequence(8)|sector(8)|len(4)|payload(len)`,
     /// all multi-byte fields big-endian. `mac` is HMAC-SHA256 over the
@@ -234,10 +242,14 @@ impl<S: SectorIo> AuthenticatedDispatcher<S> {
     /// and is ignored for write/flush.
     pub fn submit(
         &mut self,
+        client_id: u64,
         request: &[u8],
         mac: &[u8; 32],
         read_out: &mut [u8],
     ) -> Result<DispatchOutcome, AuthError> {
+        if client_id == 0 {
+            return Err(AuthError::InvalidClientId);
+        }
         if request.len() < HEADER_LEN {
             return Err(AuthError::TooShort);
         }
@@ -275,17 +287,21 @@ impl<S: SectorIo> AuthenticatedDispatcher<S> {
             return Err(AuthError::BadLength);
         }
 
-        let (expected, last_sequence) = match self
+        let (valid_mac, last_sequence) = match self
             .sessions
             .iter()
             .filter_map(Option::as_ref)
             .find(|sess| sess.id == session_id)
         {
-            Some(sess) if !sess.locked => (hmac_sha256(&sess.key, request), sess.last_sequence),
-            Some(_) => return Err(AuthError::LockedOut),
+            Some(sess) if sess.locked => return Err(AuthError::LockedOut),
+            Some(sess) if sess.client_id != client_id => return Err(AuthError::ClientMismatch),
+            Some(sess) => (
+                verify_hmac_sha256(&sess.key, request, mac),
+                sess.last_sequence,
+            ),
             None => return Err(AuthError::UnknownSession),
         };
-        if !ct_eq(&expected, mac) {
+        if !valid_mac {
             self.register_failure(session_id);
             return Err(AuthError::BadMac);
         }
@@ -537,19 +553,41 @@ mod tests {
     }
 
     #[test]
-    fn authenticated_roundtrip_writes_reads_and_flushes() {
+    fn zero_client_ids_are_refused() {
+        let mut d = dispatcher();
+        assert_eq!(d.open_session(0, &KEY), Err(AuthError::InvalidClientId));
+        assert_eq!(d.open_sessions(), 0);
+    }
+
+    #[test]
+    fn session_is_bound_to_client_identity() {
         let mut d = dispatcher();
         let sid = d.open_session(0x1122, &KEY).expect("session");
+        let req = RequestBuf::new(OP_FLUSH, sid, 1, 0, &[]);
+        let mac = sign(req.as_slice());
+        assert_eq!(
+            d.submit(0x3344, req.as_slice(), &mac, &mut []),
+            Err(AuthError::ClientMismatch)
+        );
+        assert_eq!(d.locked_sessions(), 0);
+        d.submit(0x1122, req.as_slice(), &mac, &mut [])
+            .expect("the bound client remains authorized");
+    }
+
+    #[test]
+    fn authenticated_roundtrip_writes_reads_and_flushes() {
+        let mut d = dispatcher();
+        let sid = d.open_session(1, &KEY).expect("session");
         assert_eq!(d.open_sessions(), 1);
         let mut payload = [0u8; SECTOR_SIZE];
         payload[..8].copy_from_slice(&0x5EED_u64.to_be_bytes());
         let req = RequestBuf::new(OP_WRITE, sid, 1, 3, &payload);
-        d.submit(req.as_slice(), &sign(req.as_slice()), &mut [])
+        d.submit(1, req.as_slice(), &sign(req.as_slice()), &mut [])
             .expect("authenticated write");
         let req = RequestBuf::read(sid, 2, 3, SECTOR_SIZE);
         let mut out = [0u8; SECTOR_SIZE];
         let outcome = d
-            .submit(req.as_slice(), &sign(req.as_slice()), &mut out)
+            .submit(1, req.as_slice(), &sign(req.as_slice()), &mut out)
             .expect("read");
         assert_eq!(outcome.opcode, OP_READ);
         assert_eq!(outcome.sequence, 2);
@@ -557,7 +595,7 @@ mod tests {
         assert_eq!(outcome.payload_len, SECTOR_SIZE);
         assert_eq!(&out[..8], &0x5EED_u64.to_be_bytes());
         let req = RequestBuf::new(OP_FLUSH, sid, 3, 0, &[]);
-        d.submit(req.as_slice(), &sign(req.as_slice()), &mut [])
+        d.submit(1, req.as_slice(), &sign(req.as_slice()), &mut [])
             .expect("flush");
     }
 
@@ -567,7 +605,7 @@ mod tests {
         let sid = d.open_session(1, &KEY).expect("session");
         let req = RequestBuf::read(sid, 1, 0, SECTOR_SIZE);
         assert_eq!(
-            d.submit(req.as_slice(), &[9u8; 32], &mut []),
+            d.submit(1, req.as_slice(), &[9u8; 32], &mut []),
             Err(AuthError::BadMac)
         );
     }
@@ -583,7 +621,7 @@ mod tests {
         let last = req.as_slice().len() - 1;
         mutated[last] ^= 1;
         assert_eq!(
-            d.submit(&mutated[..req.as_slice().len()], &mac, &mut []),
+            d.submit(1, &mutated[..req.as_slice().len()], &mac, &mut []),
             Err(AuthError::BadMac)
         );
     }
@@ -594,20 +632,20 @@ mod tests {
         let sid = d.open_session(1, &KEY).expect("session");
         let req = RequestBuf::new(OP_FLUSH, sid, 5, 0, &[]);
         let mac = sign(req.as_slice());
-        d.submit(req.as_slice(), &mac, &mut []).expect("first");
+        d.submit(1, req.as_slice(), &mac, &mut []).expect("first");
         assert_eq!(
-            d.submit(req.as_slice(), &mac, &mut []),
+            d.submit(1, req.as_slice(), &mac, &mut []),
             Err(AuthError::ReplayedSequence)
         );
         let req = RequestBuf::new(OP_FLUSH, sid, 4, 0, &[]);
         assert_eq!(
-            d.submit(req.as_slice(), &sign(req.as_slice()), &mut []),
+            d.submit(1, req.as_slice(), &sign(req.as_slice()), &mut []),
             Err(AuthError::ReplayedSequence)
         );
         // A valid next sequence is still accepted after rejections that
         // did not lock the session.
         let req = RequestBuf::new(OP_FLUSH, sid, 6, 0, &[]);
-        d.submit(req.as_slice(), &sign(req.as_slice()), &mut [])
+        d.submit(1, req.as_slice(), &sign(req.as_slice()), &mut [])
             .expect("sequence 6 accepted");
     }
 
@@ -616,7 +654,7 @@ mod tests {
         let mut d = dispatcher();
         let req = RequestBuf::new(OP_FLUSH, 999, 1, 0, &[]);
         assert_eq!(
-            d.submit(req.as_slice(), &sign(req.as_slice()), &mut []),
+            d.submit(1, req.as_slice(), &sign(req.as_slice()), &mut []),
             Err(AuthError::UnknownSession)
         );
     }
@@ -629,14 +667,14 @@ mod tests {
         for i in 0..MAX_CONSECUTIVE_FAILURES {
             let _ = i;
             assert_eq!(
-                d.submit(req.as_slice(), &[1u8; 32], &mut []),
+                d.submit(1, req.as_slice(), &[1u8; 32], &mut []),
                 Err(AuthError::BadMac)
             );
         }
         // Even a perfectly signed request is refused after lockout.
         let req = RequestBuf::new(OP_FLUSH, sid, 2, 0, &[]);
         assert_eq!(
-            d.submit(req.as_slice(), &sign(req.as_slice()), &mut []),
+            d.submit(1, req.as_slice(), &sign(req.as_slice()), &mut []),
             Err(AuthError::LockedOut)
         );
         assert_eq!(d.locked_sessions(), 1);
@@ -652,13 +690,13 @@ mod tests {
         let sid = d.open_session(1, &KEY).expect("session");
         let req = RequestBuf::new(OP_WRITE, sid, 1, 0, &[0u8; 100]);
         assert_eq!(
-            d.submit(req.as_slice(), &sign(req.as_slice()), &mut []),
+            d.submit(1, req.as_slice(), &sign(req.as_slice()), &mut []),
             Err(AuthError::UnalignedPayload)
         );
         let req = RequestBuf::read(sid, 2, 0, SECTOR_SIZE);
         let mut small = [0u8; SECTOR_SIZE / 2];
         assert_eq!(
-            d.submit(req.as_slice(), &sign(req.as_slice()), &mut small),
+            d.submit(1, req.as_slice(), &sign(req.as_slice()), &mut small),
             Err(AuthError::ReadBufferMismatch)
         );
     }
@@ -674,13 +712,13 @@ mod tests {
         let sid = d.open_session(1, &KEY).expect("session");
         let req = RequestBuf::new(OP_WRITE, sid, 1, 0, &[0u8; SECTOR_SIZE]);
         assert_eq!(
-            d.submit(req.as_slice(), &sign(req.as_slice()), &mut []),
+            d.submit(1, req.as_slice(), &sign(req.as_slice()), &mut []),
             Err(AuthError::ReadOnlyService)
         );
         // Writes do not consume the sequence; reads still work.
         let req = RequestBuf::read(sid, 1, 0, SECTOR_SIZE);
         let mut out = [0u8; SECTOR_SIZE];
-        d.submit(req.as_slice(), &sign(req.as_slice()), &mut out)
+        d.submit(1, req.as_slice(), &sign(req.as_slice()), &mut out)
             .expect("read ok");
     }
 
@@ -694,17 +732,17 @@ mod tests {
         bad_version.copy_from_slice(req.as_slice());
         bad_version[0] = 99;
         assert_eq!(
-            d.submit(&bad_version, &mac, &mut []),
+            d.submit(1, &bad_version, &mac, &mut []),
             Err(AuthError::BadVersion)
         );
-        assert_eq!(d.submit(&[], &mac, &mut []), Err(AuthError::TooShort));
+        assert_eq!(d.submit(1, &[], &mac, &mut []), Err(AuthError::TooShort));
         // Declared length beyond the buffer is a BadLength refusal.
         let mut over = [0u8; HEADER_LEN];
         over.copy_from_slice(req.as_slice());
         over[24..28].copy_from_slice(&u32::MAX.to_be_bytes());
         let mac_over = sign(&over);
         assert_eq!(
-            d.submit(&over, &mac_over, &mut []),
+            d.submit(1, &over, &mac_over, &mut []),
             Err(AuthError::BadLength)
         );
     }
@@ -715,12 +753,12 @@ mod tests {
         let sid = d.open_session(1, &KEY).expect("session");
         let req = RequestBuf::new(0x7F, sid, 1, 0, &[]);
         assert_eq!(
-            d.submit(req.as_slice(), &sign(req.as_slice()), &mut []),
+            d.submit(1, req.as_slice(), &sign(req.as_slice()), &mut []),
             Err(AuthError::UnsupportedOpcode)
         );
         // Sequence 1 is still fresh for the next real request.
         let req = RequestBuf::new(OP_FLUSH, sid, 1, 0, &[]);
-        d.submit(req.as_slice(), &sign(req.as_slice()), &mut [])
+        d.submit(1, req.as_slice(), &sign(req.as_slice()), &mut [])
             .expect("flush after rejected opcode");
     }
 
@@ -734,20 +772,20 @@ mod tests {
         reserved.copy_from_slice(req.as_slice());
         reserved[2] = 1;
         assert_eq!(
-            d.submit(&reserved, &sign(&reserved), &mut []),
+            d.submit(1, &reserved, &sign(&reserved), &mut []),
             Err(AuthError::NonZeroReserved)
         );
 
         let mut trailing = [0u8; HEADER_LEN + 1];
         trailing[..HEADER_LEN].copy_from_slice(req.as_slice());
         assert_eq!(
-            d.submit(&trailing, &sign(&trailing), &mut []),
+            d.submit(1, &trailing, &sign(&trailing), &mut []),
             Err(AuthError::BadLength)
         );
 
         let read_with_body = RequestBuf::with_len(OP_READ, sid, 1, 0, SECTOR_SIZE, &[0]);
         assert_eq!(
-            d.submit(
+            d.submit(1, 
                 read_with_body.as_slice(),
                 &sign(read_with_body.as_slice()),
                 &mut [0u8; SECTOR_SIZE]
@@ -775,7 +813,7 @@ mod tests {
         let mut d = dispatcher();
         let mut ids = [0u32; MAX_SESSIONS];
         for (i, id) in ids.iter_mut().enumerate() {
-            *id = d.open_session(i as u64, &KEY).expect("session");
+            *id = d.open_session(i as u64 + 1, &KEY).expect("session");
         }
         assert_eq!(d.open_session(99, &KEY), Err(AuthError::SessionTableFull));
         assert!(d.close_session(ids[0]));
