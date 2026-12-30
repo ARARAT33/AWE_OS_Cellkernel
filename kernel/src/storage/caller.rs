@@ -1,34 +1,26 @@
 //! Kernel-owned storage call adapter.
 //!
-//! This module is the trusted boundary between a caller process and the
-//! authenticated storaged dispatcher. It closes the gap left by the previous
-//! run: the dispatcher still accepted `client_id` as a plain argument, so
-//! nothing prevented a kernel caller from naming any identity it liked.
+//! This module is the trusted in-kernel call boundary between the currently
+//! executing process and the authenticated storaged dispatcher.
 //!
-//! The adapter inverts that trust:
+//! - Caller identity is derived from ProcessManager's acknowledged current
+//!   process, then matched to its Running Cell in CellManager. The storage
+//!   API accepts no caller-supplied ProcessId or client identity.
+//! - The Cell must hold STORAGE_CALL_CAPABILITY when a session is bound and
+//!   on every request. Losing that capability revokes the current session;
+//!   losing the Running process/Cell context makes requests fail closed.
+//! - Sessions are per process and bounded to the dispatcher's own session
+//!   capacity. Rebinding closes the previous session. The current process
+//!   can revoke its own session; the supervisor has a separate process-exit
+//!   teardown hook.
+//! - The dispatcher client identity is the kernel-allocated CellId, never a
+//!   value decoded from request payload data.
 //!
-//! - Caller identity is derived only from kernel-owned context. The adapter
-//!   asks a [`StorageAuthority`] (implemented for the kernel
-//!   [`CellManager`]) which Running cell is bound to the live process.
-//!   There is no constructor that turns raw, caller-supplied numbers into a
-//!   storage identity.
-//! - The Cell must hold [`STORAGE_CALL_CAPABILITY`] both when the session is
-//!   bound and on every later call; losing the capability or the Running
-//!   state makes the session unusable even though the dispatcher session
-//!   itself may still exist.
-//! - Sessions are per process and revocable: at most one live binding per
-//!   process, rebinding revokes the previous session, and [`revoke`]
-//!   closes the dispatcher session immediately.
-//! - The dispatcher client identity is the kernel-allocated `CellId`, which
-//!   is non-zero, unique and never derived from request payload data.
-//!
-//! Honest limits: the authority is still an in-kernel lookup over the
-//! CellManager table, not a cross-address-space IPC hop; the storaged
-//! dispatcher remains an in-process library behind this adapter. A supervised
-//! userspace storaged process with kernel-delivered session keys is the next
-//! gate.
-//!
-//! [`revoke`]: StorageGateway::revoke
+//! Honest limits: identity resolution is an in-kernel ProcessManager and
+//! CellManager lookup, not a cross-address-space IPC hop. The authenticated
+//! dispatcher remains an in-process library, key provisioning is not yet
+//! wired to a supervised security service, and storaged is not yet a
+//! separately scheduled userspace process.
 
 use crate::cell::{CellDescriptor, CellManager, CellState};
 use crate::process::{ProcessId, ProcessManager};
@@ -40,22 +32,20 @@ use awe_storaged::{AuthError, AuthenticatedDispatcher, DispatchOutcome, SectorIo
 /// capability is the exact policy knob; no new capability bit is introduced.
 pub const STORAGE_CALL_CAPABILITY: KernelCapability = KernelCapability::DeviceGrant;
 
-/// Bounded number of simultaneously bound per-process storage sessions.
+/// Bounded session count, kept equal to the authenticated dispatcher's table.
 pub const MAX_BOUND_SESSIONS: usize = awe_storaged::MAX_SESSIONS;
 
 /// Why the adapter refused a storage call. Every variant is fail-closed:
 /// the dispatcher is never reached with an unverified caller.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum StorageCallerError {
-    /// No Running cell is bound to the caller process in the kernel-owned
-    /// authority (or the process id is the reserved zero).
+    /// No acknowledged current process has a matching Running Cell.
     UnknownCaller,
     /// The caller's cell does not hold [`STORAGE_CALL_CAPABILITY`].
     MissingStorageCapability,
     /// The process has no live (bound) storage session.
     NoBoundSession,
-    /// The kernel-resolved cell identity differs from the one the session
-    /// was bound to (the cell was rebound to another process).
+    /// The current process resolves to a different Cell than the session binding.
     IdentityMismatch,
     /// The adapter's bounded binding table is full.
     BindingTableFull,

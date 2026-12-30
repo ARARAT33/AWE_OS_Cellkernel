@@ -1,3 +1,17 @@
+## Run 90 — scheduler-derived caller identity (2026-12-30)
+
+**Validated source head:** bd1b70775d3db6f77ca09960601d863270e622d4 on main.
+
+The kernel storage gateway no longer accepts a ProcessId argument. It derives the caller from ProcessManager's acknowledged current process, matches that process to its Running Cell in CellManager, and checks DeviceGrant at bind and on every submit. Capability loss revokes the current binding. The gateway's bounded session count matches the authenticated dispatcher's session table. Ten new tests cover current-process identity, no current process, unbound process, capability denial, revocation, rebinding, table exhaustion/slot reuse, identity mismatch cleanup and scheduler switching.
+
+Exact-head CI passes 853 kernel tests, 155 product-core tests, 43 storaged tests and 5 kernel-bin tests. The [VirtIO Runtime](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/52777930261) passes QEMU AWEFS format/write/flush, same-disk reboot/remount/readback, journal-flush replay, data-flush replay and recovery-clear-flush interruption/recovery. The [Bootable Image Pipeline](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/52777930356) was queued behind an older extended smoke run and is not counted as passed.
+
+**Remaining:** the gateway is not connected to a supervised userspace storaged process or cross-address-space authenticated IPC. Trusted key provisioning and process-exit revocation integration remain incomplete. Persistent VFS inode/directory/file semantics and File Manager enumeration remain absent. Physical hardware and production Secure Boot are unvalidated.
+
+**Next:** integrate the gateway into the supervisor lifecycle; implement bounded versioned kernel IPC and userspace storaged; persist VFS metadata and file bytes; connect File Manager; then prove create/write/flush/reboot/remount/read/list/rename/unlink on the same GPT disk. Measure boot-stack high-water without weakening the 4 KiB guard.
+
+---
+
 ## Run 86 — authenticated storaged dispatch boundary (2026-12-28)
 
 `services/storaged/src/auth.rs` adds the trusted request boundary in front of

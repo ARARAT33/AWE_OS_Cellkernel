@@ -1,3 +1,23 @@
+## Verified engineering checkpoint — Run 90 (2026-12-30)
+
+Validated source head: bd1b70775d3db6f77ca09960601d863270e622d4 on main. Six workflow families passed; Bootable Image Pipeline remains queued and is not counted as passed. See the [Run 90 report](docs/AI-DEVELOPMENT-LOG-2026-12-30-run90.md).
+
+The kernel storage gateway now derives caller identity from the scheduler's acknowledged current process and its Running Cell. It does not accept a caller-supplied ProcessId. Exact-head CI passes 853 kernel tests, 155 product-core tests, 43 storaged tests and 5 kernel-bin tests; QEMU VirtIO validates AWEFS reboot persistence and three crash boundaries.
+
+Next implementation sequence:
+
+1. Connect the gateway to the actual kernel supervisor lifecycle, revoke sessions on process exit/failure/restart, and provision session keys through a trusted security service.
+2. Move storaged into a supervised userspace process with versioned, bounded, authenticated kernel IPC; keep the exclusive partition handle inside that service.
+3. Persist VFS inode, directory, name, permission, size, generation and file-data records on AWEFS with atomic transactions and crash recovery.
+4. Replace File Manager fixed entries with service-backed enumeration and create/read/write/rename/unlink operations.
+5. Prove File Manager create → flush → QEMU reboot → remount → exact readback on the same GPT image.
+6. Measure boot-stack high-water while preserving the 4 KiB guard.
+7. Continue NIC-backed networking, hardware display/input, package lifecycle, safe installation/update/rollback/rescue and physical-hardware validation.
+
+Do not auto-format on ordinary boot. AWENET remains optional; local OS operation must not depend on it. Installer build success is not proof of safe disk installation.
+
+---
+
 ## Verified engineering checkpoint — Run 85 (2026-12-28)
 
 Validated source head: `04f5c526d4e8e94ea24711668ef0c7fd3cca0387` on `main`.

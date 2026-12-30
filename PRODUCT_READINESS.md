@@ -1,3 +1,13 @@
+## Latest release-readiness checkpoint — Run 90 (2026-12-30)
+
+Validated source head: bd1b70775d3db6f77ca09960601d863270e622d4 on main. Six of seven workflow families passed; the Bootable Image Pipeline is still queued and is not counted as passed. Exact workflow links and results are in the [Run 90 report](docs/AI-DEVELOPMENT-LOG-2026-12-30-run90.md).
+
+**Release status: NOT PRODUCTION-READY.** The kernel storage gateway now derives the caller from the acknowledged current ProcessManager context and a matching Running Cell, with capability checks and bounded revocable sessions. Exact-head CI passed 853 kernel tests, 155 product-core tests, 43 storaged tests and 5 kernel-bin tests. QEMU VirtIO passed AWEFS block-volume reboot persistence and three crash boundaries.
+
+This does not yet provide a separate userspace storaged process, cross-address-space authenticated IPC, trusted key provisioning, persistent VFS inode/directory/file metadata, real File Manager operations, NIC-backed networking, a hardware-backed desktop, safe end-user disk installation/update/recovery, production Secure Boot trust or physical-hardware validation. The boot-stack high-water remains unmeasured. See the [Run 90 engineering report](docs/AI-DEVELOPMENT-LOG-2026-12-30-run90.md).
+
+---
+
 ## Latest release-readiness checkpoint — Run 85 (2026-12-28)
 
 Validated source head: `04f5c526d4e8e94ea24711668ef0c7fd3cca0387` on `main`.

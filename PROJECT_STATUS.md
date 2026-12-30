@@ -1,3 +1,19 @@
+## Run 90 — scheduler-derived storage identity (2026-12-30)
+
+Validated source head: bd1b70775d3db6f77ca09960601d863270e622d4 on main.
+
+Six of seven workflow families passed on this exact source head: [CI](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/52777930416), [Quality Gate](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/52777930299), [Cloud Security](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/52777930464), [VirtIO Runtime](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/52777930261), [Multi-Architecture Images](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/52777930402), and [AOSIN Installers](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/52777930369). The [Bootable Image Pipeline](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/52777930356) was queued behind an older extended smoke run and is not counted as passed.
+
+The source adds a kernel storage gateway that derives caller identity from ProcessManager's acknowledged current process and the matching Running Cell in CellManager. bind, submit and current-process revocation no longer accept a ProcessId. Capability is checked on every request; capability loss revokes the current session. The gateway session limit matches the authenticated dispatcher. Ten new tests pass. CI reports 853 kernel tests, 155 product-core tests, 43 storaged tests and 5 kernel-bin tests passing.
+
+The exact-source QEMU VirtIO run passed real device read/write/restore, GPT AWEOS partition validation, AWEFS format/write/flush, same-disk reboot/remount/readback, journal-flush replay, data-flush replay and interrupted recovery-clear-flush recovery. The host verified payload, allocation, superblock CRC, journal cleanliness and partition boundaries. This is controlled QEMU crash/reboot evidence, not a physical power cut.
+
+The gateway remains kernel-internal. A supervised userspace storaged daemon, authenticated cross-address-space IPC, trusted key provisioning, persistent VFS file/directory metadata, real File Manager enumeration, NIC-backed networking, hardware-backed AYUI, safe disk installation, production Secure Boot trust and physical-hardware testing remain incomplete. The boot-stack high-water still needs measurement.
+
+See [Run 90 engineering report](docs/AI-DEVELOPMENT-LOG-2026-12-30-run90.md). Product status remains NOT PRODUCTION-READY.
+
+---
+
 ## Run 85 — verified source checkpoint (2026-12-28)
 
 Validated source head: `04f5c526d4e8e94ea24711668ef0c7fd3cca0387` on `main`.

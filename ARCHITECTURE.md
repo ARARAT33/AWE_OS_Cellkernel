@@ -1,3 +1,15 @@
+## Run 90 verified storage caller boundary — 2026-12-30
+
+Validated source head: bd1b70775d3db6f77ca09960601d863270e622d4. The kernel storage gateway now reads the current process from ProcessManager's acknowledged scheduler state and matches it to a Running Cell in CellManager. No ProcessId or client identity is accepted by bind, submit or current-process revocation. DeviceGrant is checked at bind and on each request; capability loss revokes the current session. The binding table is capped to the authenticated dispatcher's session capacity.
+
+This is an in-kernel policy boundary, not an IPC endpoint. The authenticated dispatcher remains an in-process library; trusted key provisioning, process-exit revocation integration and a supervised userspace storaged process are not complete. VFS inode/name/checksum metadata remains volatile and file bytes are not persisted through VFS. File Manager still has fixed entries. netd is not NIC-backed; cellnetd remains transport-neutral; initd state transitions do not yet prove process-backed supervision. AYUI has no verified hardware display/input session; AOSIN build artifacts are not safe disk-installation evidence.
+
+The exact-source QEMU VirtIO run passes AWEFS format/write/flush, same-disk reboot/remount/readback and three controlled crash boundaries. This is not physical power-loss testing. The Bootable Image Pipeline was queued at the Run 90 checkpoint and is not counted as passed.
+
+See [Run 90 report](docs/AI-DEVELOPMENT-LOG-2026-12-30-run90.md).
+
+---
+
 ## Run 83 verified integration boundaries — 2026-12-27
 
 The exact main head b3139fa passed all seven workflow families. The source includes a bounded local CellManager with real identity, lifecycle, capabilities, quotas, dependencies, versioned interfaces, health and recovery policy, plus bounded local IPC transport primitives. CellManager binds to an existing ProcessManager process; it does not itself create an address space or prove memory isolation. The service IPC transport primitives are not yet wired to an authenticated storaged dispatcher.
