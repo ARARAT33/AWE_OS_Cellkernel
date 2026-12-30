@@ -490,6 +490,11 @@ impl<const N: usize> ProcessManager<N> {
             .map_err(|_| ProcessManagerError::InvalidProcess)?;
         self.scheduler.remove(id);
         self.processes[index] = Some(candidate);
+        // First successful transition to Exited: fire the single supervisor
+        // teardown hook so a dead process can never keep a live storage
+        // session. Graceful stops and fault reaps both pass through here;
+        // no hook installed (or a repeat exit) is a cheap no-op.
+        crate::teardown::notify_process_teardown(id);
         // Keep current set to an exiting process until the architecture layer
         // confirms that execution has switched away from it.
         Ok(())
