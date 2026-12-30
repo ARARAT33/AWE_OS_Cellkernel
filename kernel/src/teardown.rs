@@ -2,20 +2,20 @@
 
 //! Process teardown hook registry.
 //!
-//! The storage caller boundary (\`storage::caller\`) keeps one bound storage
+//! The storage caller boundary (`storage::caller`) keeps one bound storage
 //! session per process and exposes a supervisor revocation hook. This module
 //! is the process-lifecycle side of that contract: one kernel-owned hook that
 //! the owner of the storage gateway installs at boot, fired by
-//! \`ProcessManager::exit\` exactly when a process first transitions to
-//! \`Exited\` (graceful cell stops and fault reaps both go through that
+//! `ProcessManager::exit` exactly when a process first transitions to
+//! `Exited` (graceful cell stops and fault reaps both go through that
 //! transition), so no dead process can keep a live storage session.
 //!
 //! Design rules:
 //! - The hook slot is a single atomic word. A second install while one hook
 //!   is held fails and the first hook stays authoritative.
-//! - With no hook installed, \`notify_process_teardown\` is a cheap no-op
-//!   returning \`false\`; lifecycle paths never block on teardown.
-//! - The hook receives the kernel-allocated \`ProcessId\`; it never receives
+//! - With no hook installed, `notify_process_teardown` is a cheap no-op
+//!   returning `false`; lifecycle paths never block on teardown.
+//! - The hook receives the kernel-allocated `ProcessId`; it never receives
 //!   identity decoded from user payload data.
 //!
 //! Honest limits: the hook is a synchronous in-kernel call. The storage
@@ -27,14 +27,14 @@
 use crate::process::ProcessId;
 use core::sync::atomic::{AtomicUsize, Ordering};
 
-/// A supervisor teardown callback: returns \`true\` when it revoked something.
+/// A supervisor teardown callback: returns `true` when it revoked something.
 pub type ProcessTeardownHook = fn(ProcessId) -> bool;
 
 static TEARDOWN_HOOK: AtomicUsize = AtomicUsize::new(0);
 
-/// Install the single process-teardown hook. Returns \`false\` (changing
+/// Install the single process-teardown hook. Returns `false` (changing
 /// nothing) when a hook is already installed: the first installer wins.
-/// After \`take_process_teardown_hook\` clears the slot, a new hook installs.
+/// After `take_process_teardown_hook` clears the slot, a new hook installs.
 pub fn install_process_teardown_hook(hook: ProcessTeardownHook) -> bool {
     let addr = (hook as ProcessTeardownHook) as usize;
     TEARDOWN_HOOK
@@ -49,20 +49,20 @@ pub fn take_process_teardown_hook() -> Option<ProcessTeardownHook> {
         None
     } else {
         // SAFETY: the address was produced by casting a valid
-        // \`ProcessTeardownHook\` in \`install_process_teardown_hook\` and is
+        // `ProcessTeardownHook` in `install_process_teardown_hook` and is
         // cleared on take, so a non-zero address is always one such fn pointer.
         Some(unsafe { core::mem::transmute::<usize, ProcessTeardownHook>(addr) })
     }
 }
 
-/// Fire the teardown hook for \`id\`. Returns \`false\` when no hook is
+/// Fire the teardown hook for `id`. Returns `false` when no hook is
 /// installed or the hook reports it revoked nothing. Never panics.
 pub fn notify_process_teardown(id: ProcessId) -> bool {
     let addr = TEARDOWN_HOOK.load(Ordering::Acquire);
     if addr == 0 {
         return false;
     }
-    // SAFETY: same invariant as \`take_process_teardown_hook\`.
+    // SAFETY: same invariant as `take_process_teardown_hook`.
     let hook = unsafe { core::mem::transmute::<usize, ProcessTeardownHook>(addr) };
     hook(id)
 }
