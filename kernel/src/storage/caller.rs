@@ -285,8 +285,7 @@ mod tests {
     use crate::process::{ProcessDescriptor, ProcessManager, ProcessState, ResourceBudget};
     use crate::system_contract::CapabilitySet;
 
-    const STORAGE_CAPS: CapabilitySet =
-        CapabilitySet::EMPTY.with(KernelCapability::DeviceGrant);
+    const STORAGE_CAPS: CapabilitySet = CapabilitySet::EMPTY.with(KernelCapability::DeviceGrant);
     const PLAIN_CAPS: CapabilitySet = CapabilitySet::EMPTY.with(KernelCapability::Ipc);
 
     fn budget() -> ResourceBudget {
@@ -358,10 +357,7 @@ mod tests {
         }
     }
 
-    fn register_process<const N: usize>(
-        processes: &mut ProcessManager<N>,
-        id: u64,
-    ) -> ProcessId {
+    fn register_process<const N: usize>(processes: &mut ProcessManager<N>, id: u64) -> ProcessId {
         let process_id = ProcessId(id);
         let descriptor = ProcessDescriptor {
             id: process_id,
@@ -376,10 +372,7 @@ mod tests {
         process_id
     }
 
-    fn switch_to_process<const N: usize>(
-        processes: &mut ProcessManager<N>,
-        expected: ProcessId,
-    ) {
+    fn switch_to_process<const N: usize>(processes: &mut ProcessManager<N>, expected: ProcessId) {
         let mut dispatched = false;
         for _ in 0..=N {
             let Ok(target) = processes.next_dispatch() else {
@@ -430,9 +423,7 @@ mod tests {
         let cell = running_cell(&mut cells, &mut processes, process, STORAGE_CAPS);
         let mut gateway = gateway(cell.0);
 
-        let session = gateway
-            .bind(&processes, &cells, &storage_key())
-            .unwrap();
+        let session = gateway.bind(&processes, &cells, &storage_key()).unwrap();
         assert_eq!(session, 41);
         assert_eq!(gateway.live_bindings(), 1);
         let outcome = gateway
@@ -441,8 +432,8 @@ mod tests {
         assert_eq!(outcome.opcode, 3);
         assert_eq!(outcome.sequence, 1);
         let dispatcher = gateway.into_dispatcher();
-        assert_eq!(dispatcher.opened, vec![(cell.0, 41)]);
-        assert_eq!(dispatcher.submits, vec![cell.0]);
+        assert_eq!(dispatcher.opened.as_slice(), &[(cell.0, 41)]);
+        assert_eq!(dispatcher.submits.as_slice(), &[cell.0]);
     }
 
     #[test]
@@ -521,7 +512,7 @@ mod tests {
         assert_ne!(first, second);
         assert_eq!(gateway.live_bindings(), 1);
         let dispatcher = gateway.into_dispatcher();
-        assert_eq!(dispatcher.closed, vec![first]);
+        assert_eq!(dispatcher.closed.as_slice(), &[first]);
     }
 
     #[test]
@@ -554,9 +545,7 @@ mod tests {
             let process = register_process(&mut processes, index);
             let cell = running_cell(&mut cells, &mut processes, process, STORAGE_CAPS);
             ids.push((process, cell));
-            gateway
-                .bind(&processes, &cells, &storage_key())
-                .unwrap();
+            gateway.bind(&processes, &cells, &storage_key()).unwrap();
         }
         assert_eq!(gateway.live_bindings(), MAX_BOUND_SESSIONS);
 
@@ -589,7 +578,7 @@ mod tests {
         );
         assert_eq!(gateway.live_bindings(), 0);
         let dispatcher = gateway.into_dispatcher();
-        assert_eq!(dispatcher.closed, vec![session]);
+        assert_eq!(dispatcher.closed.as_slice(), &[session]);
         assert!(dispatcher.submits.is_empty());
     }
 
@@ -611,4 +600,3 @@ mod tests {
         assert_eq!(gateway.live_bindings(), 1);
     }
 }
-
