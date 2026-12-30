@@ -14,12 +14,12 @@ pub mod sector_device;
 pub mod service_device;
 pub mod vfs;
 
-pub use caller::{
-    StorageAuthority, StorageCallerError, StorageDispatcher, StorageGateway,
-    MAX_BOUND_SESSIONS, STORAGE_CALL_CAPABILITY,
-};
 pub use awefs::{
     AwefsError, AwefsVolume, JOURNAL_SLOTS, MAX_DATA_BLOCKS, RecoveryReport, VolumeLayout,
+};
+pub use caller::{
+    MAX_BOUND_SESSIONS, STORAGE_CALL_CAPABILITY, StorageCallerError, StorageDispatcher,
+    StorageGateway,
 };
 pub use gpt::{
     GptError, GptHeader, GptPartition, crc32, parse_header, parse_partition,
