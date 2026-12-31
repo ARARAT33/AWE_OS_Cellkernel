@@ -22,6 +22,7 @@ pub mod arch;
 pub mod boot_console;
 pub mod boot_guard;
 pub mod boot_phase;
+pub mod boot_runtime;
 pub mod boot_state;
 /// Per-program capability policy manifest (`/etc/cap-policy`):
 /// SHA-256 integrity verified before parse/apply, fail-closed grants.
