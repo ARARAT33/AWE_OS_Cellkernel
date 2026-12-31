@@ -123,7 +123,8 @@ mod tests {
 
     fn reset_seen() {
         SEEN_LEN.store(0, Ordering::Release);
-        SEEN.iter().for_each(|slot| slot.store(0, Ordering::Release));
+        SEEN.iter()
+            .for_each(|slot| slot.store(0, Ordering::Release));
     }
 
     #[test]
@@ -168,10 +169,7 @@ mod tests {
         });
     }
 
-    fn register_process<const N: usize>(
-        processes: &mut ProcessManager<N>,
-        id: u64,
-    ) -> ProcessId {
+    fn register_process<const N: usize>(processes: &mut ProcessManager<N>, id: u64) -> ProcessId {
         let process_id = ProcessId(id);
         let descriptor = ProcessDescriptor {
             id: process_id,
