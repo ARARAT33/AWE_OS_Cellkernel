@@ -240,6 +240,23 @@ pub fn kernel_entry(info: &BootInfo) -> KernelBootStatus {
         } else {
             serial_write_str("AWEOS: WARN: scheduler not armed: thread table full\r\n");
         }
+        // Authoritative process/cell runtime: register the supervisor
+        // process, bind a kernel-core Cell and drive the real dispatch
+        // chain so the manager's current-process identity is established
+        // before any service thread can observe the registry.
+        match crate::boot_runtime::install_boot_runtime() {
+            Ok(()) => {
+                serial_write_str(
+                    "AWEOS: boot runtime installed: supervisor process 1 Running, kernel-core cell Running\r\n",
+                );
+            }
+            Err(err) => {
+                serial_write_str("AWEOS: WARN: boot runtime install refused: ");
+                serial_write_str(err.name());
+                serial_write_str("\r\n");
+            }
+        }
+
         serial_write_str("AWEOS: boot protocol validated\r\n");
         serial_write_str("AWEOS: kernel state = RUNNING\r\n");
         serial_write_str("AWEOS: kernel is alive\r\n");
@@ -361,7 +378,7 @@ extern "C" fn serial_console_thread() -> ! {
     loop {
         match serial_try_read_byte() {
             Some(byte) => {
-                let snapshot = ShellSnapshot {
+                let base = ShellSnapshot {
                     scheduler_ticks: preemptive::ticks(),
                     kernel_threads: preemptive::thread_count(),
                     // Live ramfs (base + writable /tmp overlay);
@@ -370,6 +387,23 @@ extern "C" fn serial_console_thread() -> ! {
                     ramfs: crate::ramfs::global_view(),
                     ..ShellSnapshot::empty()
                 };
+                // Real boot runtime descriptors for ps/cells once the
+                // runtime is installed; the honest empty snapshot
+                // otherwise. The descriptor slices borrow boot-runtime
+                // static buffers; the runtime is only mutated at boot,
+                // before this console thread starts.
+                let snapshot = crate::boot_runtime::with_runtime_snapshot(
+                    |processes, process_total, cells, cell_total, ticks| ShellSnapshot {
+                        scheduler_ticks: ticks,
+                        kernel_threads: preemptive::thread_count(),
+                        ramfs: crate::ramfs::global_view(),
+                        processes,
+                        process_total,
+                        cells,
+                        cell_total,
+                    },
+                )
+                .unwrap_or(base);
                 let event = preemptive::interrupt_free(|| console.feed_byte(byte, &snapshot));
                 match event {
                     Ok(ConsoleEvent::RunRequested(request)) => {
