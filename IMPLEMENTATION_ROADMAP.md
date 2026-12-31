@@ -1,3 +1,24 @@
+## Verified engineering checkpoint — Run 92 (2026-12-31)
+
+Validated source head: `777d5bf1d459ee888258ed378741daf4e8124164` on `main`. All seven workflow families passed. The exact-head CI reports 858 kernel tests, 155 product-core tests, 43 storaged tests and 5 kernel-bin tests. QEMU/OVMF passes x86_64 BIOS/ISO boot, serial shell, VirtIO block I/O, AWEFS reboot/remount, three crash boundaries, and a CI-only ephemeral signed-UEFI boot/tamper-rejection test. Production UEFI trust remains empty/fail-closed.
+
+The source audit found that the current process/cell execution APIs are not the boot-time userspace runtime: `AcRuntime` is documented as a contract harness, the storage gateway and teardown hook have no production call sites, and the boot-created storaged service is not consumed by a userspace process.
+
+Next implementation sequence:
+
+1. Integrate the authoritative ProcessManager and CellManager into the non-test boot runtime; prove real dispatch acknowledgement, current identity and address-space switching.
+2. Start storaged as a supervised userspace Cell with a real address space and least-privilege DeviceGrant; consume the boot-created exclusive partition service handle.
+3. Add bounded, versioned, authenticated cross-address-space kernel IPC and trusted key provisioning. Install the process teardown callback and prove revocation on graceful stop, fault exit and restart.
+4. Persist VFS inode, directory, name, permissions, size, generation and file-data records on AWEFS using atomic transactions and crash recovery.
+5. Replace File Manager fixed entries and hard-coded mounted state with service-backed list/create/read/write/rename/unlink.
+6. Prove create → flush → QEMU reboot → remount → exact read/list/rename/unlink on the same GPT image.
+7. Measure boot-stack high-water without weakening the 4 KiB guard.
+8. Continue NIC-backed networking, hardware display/input, package lifecycle, safe installation/update/rollback/rescue and physical-hardware validation.
+
+Do not equate generated images with physical USB boot or safe installation. Keep AWENET optional and local OS operation independent of it. See [Run 92 report](docs/AI-DEVELOPMENT-LOG-2026-12-31-run92.md).
+
+---
+
 ## Verified engineering checkpoint — Run 90 (2026-12-30)
 
 Validated source head: bd1b70775d3db6f77ca09960601d863270e622d4 on main. Six workflow families passed; Bootable Image Pipeline remains queued and is not counted as passed. See the [Run 90 report](docs/AI-DEVELOPMENT-LOG-2026-12-30-run90.md).

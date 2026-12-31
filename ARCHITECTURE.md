@@ -1,3 +1,15 @@
+## Run 92 — boot and storage integration audit (2026-12-31)
+
+Validated source head: `777d5bf1d459ee888258ed378741daf4e8124164`. QEMU validates x86_64 kernel-direct, BIOS stage-1 and ISO boot; the interactive serial shell and real VirtIO block path pass. AWEFS passes same-image reboot/remount and three controlled crash boundaries. A CI-only ephemeral UEFI test key boots a signed KERNEL.EWI and a one-byte-tampered image is rejected. The production UEFI trust root remains empty/fail-closed.
+
+The process teardown registry added in Run 91 is not yet installed by a production owner. `StorageGateway::new` appears only in tests; `install_process_teardown_hook` has no production call site; and `take_supervised_storage_service()` has no userspace dispatch-loop consumer. `AcRuntime` explicitly remains a contract harness: its UserRange table is metadata and its FIFO IPC is not authenticated cross-address-space transport. The boot path currently starts/holds a supervised storage object, not a separately scheduled storaged process.
+
+The VFS inode/name/journal tables remain in-memory, and File Manager entries/mounted state remain hard-coded. AWEFS block persistence does not imply persistent VFS file semantics. No physical hardware or production Secure Boot trust has been validated.
+
+See [Run 92 report](docs/AI-DEVELOPMENT-LOG-2026-12-31-run92.md).
+
+---
+
 ## Run 90 verified storage caller boundary — 2026-12-30
 
 Validated source head: bd1b70775d3db6f77ca09960601d863270e622d4. The kernel storage gateway now reads the current process from ProcessManager's acknowledged scheduler state and matches it to a Running Cell in CellManager. No ProcessId or client identity is accepted by bind, submit or current-process revocation. DeviceGrant is checked at bind and on each request; capability loss revokes the current session. The binding table is capped to the authenticated dispatcher's session capacity.

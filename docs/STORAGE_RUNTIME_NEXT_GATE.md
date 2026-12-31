@@ -1,3 +1,25 @@
+## Run 92 — next storage runtime gate (2026-12-31)
+
+Validated source head: `777d5bf1d459ee888258ed378741daf4e8124164`. All seven workflow families passed. The exact-head [VirtIO Runtime](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/52990028017) validates AWEFS format/write/flush, same-image reboot/remount/readback and journal-flush, data-flush and recovery-clear-flush crash boundaries. The [Bootable Image Pipeline](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/52990027837) validates x86_64 BIOS/ISO/OVMF QEMU paths, Ring 3/RAMFS/shell/VirtIO smoke and a CI-only ephemeral signed-UEFI handoff with tamper rejection.
+
+**Do not mark the service boundary complete:** `StorageGateway::new` is test-only; `install_process_teardown_hook` has no production call site; `take_supervised_storage_service()` is not consumed by a userspace service loop; `AcRuntime` is a contract harness, not a production userspace runtime. The VFS uses in-memory metadata arrays and File Manager still has fixed entries/hard-coded mounted state.
+
+Acceptance sequence:
+
+1. Integrate ProcessManager/CellManager into the boot-time execution runtime and prove real process dispatch/current identity/address-space isolation.
+2. Launch storaged as a supervised userspace Cell, consume the exclusive partition service handle and enforce DeviceGrant.
+3. Add bounded versioned authenticated IPC across address spaces and trusted session-key provisioning.
+4. Install the teardown hook and prove process-exit/fault/restart revocation in QEMU; no stale session may survive Cell rebind.
+5. Persist VFS inode/directory/name/permission/size/generation and file-data records on AWEFS with atomic commit/recovery.
+6. Connect File Manager to real service-backed enumeration and create/read/write/rename/unlink.
+7. Prove File Manager create → flush → reboot → remount → exact read/list/rename/unlink on the same GPT disk.
+
+The production UEFI trust root is still empty; the successful signed UEFI run uses only an ephemeral CI test key. Physical power-loss and physical hardware remain untested. Measure boot-stack high-water while preserving the 4 KiB guard.
+
+See [Run 92 report](docs/AI-DEVELOPMENT-LOG-2026-12-31-run92.md).
+
+---
+
 ## Run 90 — scheduler-derived caller identity (2026-12-30)
 
 **Validated source head:** bd1b70775d3db6f77ca09960601d863270e622d4 on main.

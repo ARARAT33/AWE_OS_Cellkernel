@@ -1,3 +1,13 @@
+## Latest release-readiness checkpoint — Run 92 (2026-12-31)
+
+Validated source head: `777d5bf1d459ee888258ed378741daf4e8124164` on `main`. All seven workflow families passed. The exact-head CI log reports 858 kernel tests, 155 product-core tests, 43 storaged tests and 5 kernel-bin tests passing. QEMU/OVMF validates x86_64 kernel-direct, BIOS and ISO boot, serial shell, real VirtIO block I/O, AWEFS reboot persistence and three crash boundaries. A CI-only ephemeral UEFI test trust root successfully boots a signed KERNEL.EWI and rejects a tampered payload.
+
+**Release status: NOT PRODUCTION-READY.** The production UEFI trust root remains empty and fails closed. No physical hardware or physical USB installation has been tested. The ProcessManager/CellManager runtime is not yet integrated into the boot-time userspace service lifecycle; the storage teardown hook and StorageGateway have no production installation/construction call sites; storaged is not a separate userspace process; cross-address-space authenticated IPC and trusted key provisioning are absent. VFS inode/directory/file data are not durably persisted through AWEFS, and File Manager still uses fixed entries and a hard-coded mounted flag. NIC-backed networking, hardware display/input, safe end-user installation/update/recovery and physical-hardware validation remain incomplete.
+
+See [Run 92 engineering report](docs/AI-DEVELOPMENT-LOG-2026-12-31-run92.md).
+
+---
+
 ## Latest release-readiness checkpoint — Run 90 (2026-12-30)
 
 Validated source head: bd1b70775d3db6f77ca09960601d863270e622d4 on main. Six of seven workflow families passed; the Bootable Image Pipeline is still queued and is not counted as passed. Exact workflow links and results are in the [Run 90 report](docs/AI-DEVELOPMENT-LOG-2026-12-30-run90.md).

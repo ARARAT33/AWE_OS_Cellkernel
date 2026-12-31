@@ -1,3 +1,15 @@
+## Run 92 — exact-main CI and emulator boot checkpoint (2026-12-31)
+
+Validated source head: `777d5bf1d459ee888258ed378741daf4e8124164` on `main`. All seven workflow families passed: [CI](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/52990027870), [Quality](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/52990027874), [Cloud Security](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/52990027861), [VirtIO Runtime](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/52990028017), [Multi-Architecture](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/52990027941), [AOSIN Installers](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/52990027885), and [Bootable Image Pipeline](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/52990027837).
+
+CI reports 858 kernel tests, 155 product-core tests, 43 storaged tests and 5 kernel-bin tests passing. The formatting regression in `kernel/src/teardown.rs` was corrected without runtime changes. QEMU passed kernel-direct, BIOS stage-1, ISO stage-1, interactive serial shell, real VirtIO read/write/restore, AWEFS reboot/remount and three crash-recovery boundaries. The CI-only ephemeral UEFI test trust root booted a signed KERNEL.EWI and rejected a one-byte-tampered payload. Production UEFI trust remains empty/fail-closed.
+
+**Critical product gap:** process/service execution is not yet integrated into the boot path. `AcRuntime` is explicitly a contract harness, not a production userspace runtime; no production `StorageGateway::new` or `install_process_teardown_hook` call site exists; the boot-created storaged service has no userspace consumer. VFS metadata is in-memory, and File Manager still has fixed entries/hard-coded mounted state. Full OS and production readiness are not established. See [Run 92 report](docs/AI-DEVELOPMENT-LOG-2026-12-31-run92.md).
+
+Next: integrate real boot-time ProcessManager/CellManager dispatch and address spaces; launch storaged as a supervised userspace Cell with authenticated bounded IPC and trusted key provisioning; install/test process-exit revocation; then persist VFS metadata and file bytes on AWEFS and connect File Manager. Measure boot-stack high-water without weakening the 4 KiB guard.
+
+---
+
 ## Run 90 — scheduler-derived storage identity (2026-12-30)
 
 Validated source head: bd1b70775d3db6f77ca09960601d863270e622d4 on main.

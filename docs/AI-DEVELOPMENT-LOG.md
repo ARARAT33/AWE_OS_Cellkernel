@@ -1,3 +1,19 @@
+## 2026-12-31 — Run 92: restore exact-main CI and verify boot paths
+
+Validated source commit: `777d5bf1d459ee888258ed378741daf4e8124164` on `main`. Fixed the two rustfmt differences in `kernel/src/teardown.rs` that had caused four workflow families to stop at `cargo fmt --all -- --check`. All seven workflow families now pass on that exact source commit. CI reports 858 kernel tests, 155 product-core tests, 43 storaged tests and 5 kernel-bin tests passing.
+
+The [VirtIO Runtime](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/52990028017) passes AWEFS format/write/flush, same-image reboot/remount/readback and all three journal/data/recovery-clear-flush crash boundaries. The [Bootable Image Pipeline](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/52990027837) passes x86_64 kernel-direct, BIOS, ISO, OVMF entry, serial shell and real VirtIO smoke; the CI-only ephemeral test trust root also boots a signed KERNEL.EWI and rejects a one-byte-tampered payload. The production UEFI trust root remains empty/fail-closed.
+
+The key architectural blocker is unchanged but now explicitly verified: `ExecutionCore`/`AcRuntime` are not the boot-time userspace runtime; `StorageGateway::new` and `install_process_teardown_hook` have no production call sites; the boot-created storaged service is not consumed by a userspace process; VFS metadata and File Manager entries are not backed by durable service operations. See [Run 92 report](docs/AI-DEVELOPMENT-LOG-2026-12-31-run92.md).
+
+---
+
+## 2026-12-30 — Run 91: process teardown registry (2026-12-30)
+
+Run 91 added `kernel/src/teardown.rs`, registered the module in `kernel/src/lib.rs`, and made `ProcessManager::exit` notify the hook on its first successful transition to Exited. The callback is bounded to one atomic function-pointer slot and receives the kernel-allocated ProcessId. The exact production integration is still incomplete: no non-test call site installs the hook, and no production StorageGateway instance or userspace storaged dispatch loop was found. See [Run 91 report](docs/AI-DEVELOPMENT-LOG-2026-12-30-run91.md).
+
+---
+
 ## 2026-12-27 — Run 83: exact-main 7/7 CI and full-stack audit
 
 - Re-read current main at b3139fa463ac800a4b26a593b3da159c8aeb15fb; validated source head remains b1be91903d3c6d241a14079d2606aed41598b0d0.
