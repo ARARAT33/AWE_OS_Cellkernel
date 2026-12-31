@@ -319,3 +319,9 @@ Validated source commit `e4cd0e8` passed all seven workflow families. The Qualit
 Source head `0b20c82` passed workspace compilation, tests, formatting and Clippy. The storaged crate's 43 tests passed, including caller/session binding and zero-identity rejection. QEMU VirtIO passed GPT discovery, AWEFS write/flush/remount and journal/data/clear-flush crash recovery.
 
 Readiness remains limited to kernel and emulator-tested block-storage capabilities. The dispatcher is not yet a kernel-authenticated IPC endpoint; VFS metadata and File Manager operations are not persistently backed. AOSIN installer builds are not installation evidence. No physical hardware or production Secure Boot trust root has been validated.
+
+## Run 93 evidence update — 2026-12-31
+
+Source heads `b21c3643` + `c2b02be6`: the kernel now installs a real process/cell registry at boot and the shell reports it. This is host-tested logic plus a boot-path change; CI on these exact heads was pending at run end and no pass is claimed. No new QEMU evidence was produced this run, so boot stability on the new heads is unproven until the image pipeline runs.
+
+Readiness boundaries are unchanged: no supervised userspace storaged, no authenticated cross-address-space IPC, no durable VFS, no real File Manager data, no NIC networking, no production Secure Boot, no physical-hardware validation.

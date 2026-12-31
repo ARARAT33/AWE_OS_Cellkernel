@@ -797,3 +797,11 @@ Prioritize the first complete file-storage vertical slice:
 5. Only after that, integrate safe AOSIN disk installation and recovery.
 
 Keep separate evidence for compiled, unit-tested, QEMU-booted, persistent-storage-tested, physical-hardware-tested and production-ready states. Do not infer desktop or installer readiness from successful crate/image builds.
+
+## Execution gate update — 2026-12-31 (Run 93)
+
+Progress on the gate list: item 1 is implemented (boot-owned authoritative `ProcessManager`/`CellManager`, single-shot install, 8 host tests) and the dispatch/current-identity half of item 2 (real `next_dispatch` -> `confirm_dispatch` chain, current-process identity from the trusted path). Remaining, in order:
+
+1. QEMU boot evidence including the new runtime-install serial marker, then a supervised storaged Cell consuming `take_supervised_storage_service()` with a least-privilege DeviceGrant and the installed teardown hook (item 4) and session-revocation proof on stop/fault/restart (item 5).
+2. Durable AWEFS-backed VFS metadata and file data with crash recovery (item 6), real File Manager enumeration and mutations (item 7), and the create -> flush -> reboot -> remount -> rename/unlink proof on one GPT image (item 8).
+3. Boot-stack high-water measurement without weakening the guard (item 9).

@@ -326,3 +326,9 @@ Validated source head: `0b20c82f192d6cf218e23ab61870fec5db788799`. The storaged 
 Exact-source CI, Quality, Cloud Security, Multi-Architecture, AOSIN and VirtIO workflows passed. The VirtIO QEMU run passed AWEFS format/write/flush, same-disk reboot/remount/readback and three crash boundaries (journal flush, data flush and recovery journal-clear flush). The Bootable Image Pipeline was queued behind a prior run at this checkpoint.
 
 This does not yet provide a kernel-derived caller identity adapter, userspace storaged process, authenticated IPC, persistent VFS metadata/files, real File Manager enumeration, NIC-backed networking, complete hardware-backed AYUI, safe end-user disk installation, production Secure Boot or physical-hardware validation. See [Run 88](docs/AI-DEVELOPMENT-LOG-2026-12-29-run88.md).
+
+## Run 93 checkpoint — 2026-12-31
+
+Source heads `b21c3643` + `c2b02be6` (CI pending at run end, no pass claimed). The authoritative process/cell runtime is now installed at boot: supervisor process 1 registered and dispatched to Running through the real `next_dispatch`/`confirm_dispatch` path, a kernel-core Cell bound, admitted, started and confirmed Running/Healthy, and the console `ps`/`cells` snapshot reads this runtime.
+
+Not yet established: a real context switch into the supervisor context, per-process CR3, resource policies, a supervised userspace storaged Cell with authenticated IPC, teardown-hook installation, durable VFS metadata, real File Manager enumeration, NIC networking, physical hardware. See [Run 93](docs/AI-DEVELOPMENT-LOG-2026-12-31-run93.md).
