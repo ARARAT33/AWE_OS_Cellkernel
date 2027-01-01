@@ -21,7 +21,7 @@ use crate::cell::{
 };
 use crate::process::context::{CpuContext, ProcessContext};
 use crate::process::{ProcessDescriptor, ProcessId, ProcessManager, ProcessState, ResourceBudget};
-use crate::system_contract::{CapabilitySet, KernelCapability, REQUIRED_RUNTIME_CAPABILITIES};
+use crate::system_contract::REQUIRED_RUNTIME_CAPABILITIES;
 use core::sync::atomic::{AtomicBool, Ordering};
 
 /// Supervisor and future service processes live in this bounded table.
@@ -257,6 +257,7 @@ pub fn with_runtime_snapshot<R>(
 mod tests {
     use super::*;
     use crate::cell::{CellError, CellHealth, CellState};
+    use crate::system_contract::{CapabilitySet, KernelCapability};
 
     static TEST_LOCK: AtomicBool = AtomicBool::new(false);
 
