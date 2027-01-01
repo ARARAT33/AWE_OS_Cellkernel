@@ -1,3 +1,23 @@
+## Run 94 — storage/service gate (2027-01-01)
+
+Validated source head: `401fe9b3f01e08edeff71360b9ec2eac9da16648`. Exact-head CI passes all seven workflow families; QEMU AWEFS block-volume format/write/flush, same-disk reboot/remount/readback and journal-flush, data-flush and recovery-clear-flush crash/recovery scenarios pass.
+
+**Current boundary:** boot-time process/cell registration is present, but process 1 remains Runnable and the kernel-core Cell remains Starting; the supervisor is not dispatched. `take_supervised_storage_service()` has no production consumer, `StorageGateway::new` is still test-only, and `install_process_teardown_hook` has no production call site. The HMAC dispatcher remains in-process and lacks trusted cross-address-space key/IPC integration. VFS inode/name/journal state is in-memory; File Manager still has fixed entries and a hard-coded mounted flag. Do not treat AWEFS block persistence as persistent VFS files.
+
+Acceptance sequence:
+
+1. Integrate real supervisor dispatch and only publish Running/current identity after architecture switch completion.
+2. Add per-process address spaces and validated user-copy; then launch storaged as a separate supervised Cell with least-privilege DeviceGrant.
+3. Consume the exclusive partition service handle in the storaged owner and provision session keys from trusted securityd state.
+4. Connect the authenticated dispatcher through bounded, versioned, cross-address-space IPC; install process teardown revocation and test stop/fault/restart in QEMU.
+5. Persist VFS metadata and file contents on AWEFS with atomic journal transactions and crash recovery.
+6. Connect File Manager to service-backed enumeration and create/read/write/rename/unlink.
+7. Prove create → flush → reboot → remount → exact read/list/rename/unlink on the same GPT image.
+
+Keep production UEFI trust, physical power-loss, physical hardware, NIC-backed networking and hardware AYUI as separate release gates. Measure boot-stack high-water without weakening the 4 KiB guard. See [Run 94 report](AI-DEVELOPMENT-LOG-2027-01-01-run94.md).
+
+---
+
 ## Run 92 — next storage runtime gate (2026-12-31)
 
 Validated source head: `777d5bf1d459ee888258ed378741daf4e8124164`. All seven workflow families passed. The exact-head [VirtIO Runtime](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/52990028017) validates AWEFS format/write/flush, same-image reboot/remount/readback and journal-flush, data-flush and recovery-clear-flush crash boundaries. The [Bootable Image Pipeline](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/52990027837) validates x86_64 BIOS/ISO/OVMF QEMU paths, Ring 3/RAMFS/shell/VirtIO smoke and a CI-only ephemeral signed-UEFI handoff with tamper rejection.

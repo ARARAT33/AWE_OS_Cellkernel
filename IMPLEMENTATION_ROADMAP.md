@@ -1,3 +1,24 @@
+## Verified engineering checkpoint — Run 94 (2027-01-01)
+
+Validated source head: `401fe9b3f01e08edeff71360b9ec2eac9da16648`. All seven workflow families pass; exact-head CI reports 866 kernel, 155 product-core, 43 storaged and 5 kernel-bin tests. QEMU validates x86_64 kernel-direct/BIOS/ISO, OVMF fail-closed, serial shell, VirtIO block I/O, AWEFS same-disk reboot/remount and three controlled crash boundaries. Signed UEFI test boot uses an ephemeral CI-only key; production trust is not provisioned.
+
+The boot registry now exists, but it only registers process 1 as Runnable and the kernel-core Cell as Starting. No real process context switch/current identity is established. This corrects the initial Run 93 statement that the process and Cell reached Running.
+
+Next implementation sequence:
+
+1. Connect the boot-owned ProcessManager to the real x86_64 context-switch completion path. Publish Running/current identity only after the selected context is actually executing; confirm the Cell only after that acknowledgement. Add QEMU evidence and per-process CR3/user-copy isolation.
+2. Turn the supervisor into a bounded service supervisor/event loop and launch storaged as a separate least-privilege Cell; consume the boot-published exclusive AWEOS partition handle.
+3. Provision session keys through a trusted security component, wire the authenticated dispatcher to bounded versioned cross-address-space IPC, install teardown revocation and prove stop/fault/restart session cleanup in QEMU.
+4. Persist VFS inode/directory/name/permission/size/generation and file bytes on AWEFS with atomic transactions and crash recovery.
+5. Replace File Manager fixed entries and hard-coded mounted state with service-backed list/create/read/write/rename/unlink.
+6. Prove File Manager create → flush → reboot → remount → exact read/list/rename/unlink on the same GPT image.
+7. Measure boot-stack high-water without weakening the 4 KiB guard.
+8. Continue NIC-backed networking, hardware display/input, real login/session, package lifecycle, safe installation/update/rollback/rescue, production UEFI trust and physical-hardware validation.
+
+Do not claim completion from a kernel build, generated image or QEMU-only result. Keep AWENET optional and local OS operation independent of it. See [Run 94 report](docs/AI-DEVELOPMENT-LOG-2027-01-01-run94.md).
+
+---
+
 ## Verified engineering checkpoint — Run 92 (2026-12-31)
 
 Validated source head: `777d5bf1d459ee888258ed378741daf4e8124164` on `main`. All seven workflow families passed. The exact-head CI reports 858 kernel tests, 155 product-core tests, 43 storaged tests and 5 kernel-bin tests. QEMU/OVMF passes x86_64 BIOS/ISO boot, serial shell, VirtIO block I/O, AWEFS reboot/remount, three crash boundaries, and a CI-only ephemeral signed-UEFI boot/tamper-rejection test. Production UEFI trust remains empty/fail-closed.
@@ -798,10 +819,8 @@ Prioritize the first complete file-storage vertical slice:
 
 Keep separate evidence for compiled, unit-tested, QEMU-booted, persistent-storage-tested, physical-hardware-tested and production-ready states. Do not infer desktop or installer readiness from successful crate/image builds.
 
-## Execution gate update — 2026-12-31 (Run 93)
+## Execution gate update — 2026-12-31 (Run 93, corrected by Run 94)
 
-Progress on the gate list: item 1 is implemented (boot-owned authoritative `ProcessManager`/`CellManager`, single-shot install, 8 host tests) and the dispatch/current-identity half of item 2 (real `next_dispatch` -> `confirm_dispatch` chain, current-process identity from the trusted path). Remaining, in order:
+The boot-owned ProcessManager/CellManager registry and shell snapshot are implemented and host-tested. The production install path registers process 1 as Runnable and the kernel-core Cell as Starting; it does not call next_dispatch/confirm_dispatch, switch to the supervisor context, or publish current-process identity. The earlier claim that the process and Cell reached Running was incorrect. QEMU later confirmed the actual Runnable/Starting marker.
 
-1. QEMU boot evidence including the new runtime-install serial marker, then a supervised storaged Cell consuming `take_supervised_storage_service()` with a least-privilege DeviceGrant and the installed teardown hook (item 4) and session-revocation proof on stop/fault/restart (item 5).
-2. Durable AWEFS-backed VFS metadata and file data with crash recovery (item 6), real File Manager enumeration and mutations (item 7), and the create -> flush -> reboot -> remount -> rename/unlink proof on one GPT image (item 8).
-3. Boot-stack high-water measurement without weakening the guard (item 9).
+Remaining, in order: real x86_64 process dispatch and per-process address spaces; a supervised storaged Cell consuming the exclusive service handle with DeviceGrant; trusted session-key provisioning and authenticated cross-address-space IPC; teardown revocation; durable AWEFS-backed VFS metadata/file data; real File Manager enumeration/mutations and same-disk reboot proof; boot-stack high-water measurement; NIC-backed networking, hardware AYUI, safe installation/update/recovery and physical validation.

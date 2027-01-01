@@ -1,3 +1,17 @@
+## Run 94 — exact-main full-stack audit and runtime-state correction (2027-01-01)
+
+Validated source head: `401fe9b3f01e08edeff71360b9ec2eac9da16648` on `main`. All seven push-triggered workflow families passed: [CI](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/53159533441), [Quality](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/53159533493), [Cloud Security](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/53159533266), [VirtIO Runtime](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/53159533276), [Bootable Image](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/53159533355), [Multi-Architecture](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/53159533434), and [AOSIN Installers](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/53159533393). Exact-head logs report 866 kernel, 155 product-core, 43 storaged and 5 kernel-bin tests passing.
+
+QEMU passes kernel-direct, BIOS, ISO, OVMF fail-closed, interactive serial shell and real VirtIO block smoke. AWEFS passes format/write/flush, same-disk reboot/remount/readback and journal-flush, data-flush and recovery-clear-flush crash/recovery scenarios. A CI-only ephemeral UEFI test key boots a signed KERNEL.EWI and rejects a tampered payload; production UEFI trust remains empty/fail-closed. The 128 KiB boot stack's 4 KiB guard is intact, while the former 64 KiB sentinel is exceeded and exact high-water remains unknown.
+
+**Runtime-state correction:** current source registers supervisor process 1 as Runnable and the kernel-core Cell as Starting. The production boot install path does not call `next_dispatch` or `confirm_dispatch`; the prepared supervisor context is not executing and current-process identity remains absent. Registry installation happens before the preemptive kernel-thread scheduler starts. QEMU prints the same Runnable/Starting marker. The earlier Run 93 Running/Healthy statement is superseded; see [Run 94 report](docs/AI-DEVELOPMENT-LOG-2027-01-01-run94.md).
+
+No production storaged consumer, StorageGateway instance or teardown-hook installer is present. Authenticated storage dispatch remains in-process, VFS metadata/file data are not durably integrated, and File Manager remains hard-coded. netd is not NIC-backed; cellnetd is transport-neutral; initd does not prove process-backed service supervision; AYUI lacks verified hardware display/input integration; AOSIN build artifacts do not prove safe disk installation. No physical hardware or production Secure Boot validation is claimed.
+
+The local container has no Cargo, rustc, rustfmt or QEMU and no local checkout. No source change was attempted; this checkpoint is based on GitHub source inspection and exact-head CI. Product status remains **NOT PRODUCTION-READY**.
+
+---
+
 ## Run 92 — exact-main CI and emulator boot checkpoint (2026-12-31)
 
 Validated source head: `777d5bf1d459ee888258ed378741daf4e8124164` on `main`. All seven workflow families passed: [CI](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/52990027870), [Quality](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/52990027874), [Cloud Security](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/52990027861), [VirtIO Runtime](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/52990028017), [Multi-Architecture](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/52990027941), [AOSIN Installers](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/52990027885), and [Bootable Image Pipeline](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/52990027837).
@@ -327,8 +341,6 @@ Exact-source CI, Quality, Cloud Security, Multi-Architecture, AOSIN and VirtIO w
 
 This does not yet provide a kernel-derived caller identity adapter, userspace storaged process, authenticated IPC, persistent VFS metadata/files, real File Manager enumeration, NIC-backed networking, complete hardware-backed AYUI, safe end-user disk installation, production Secure Boot or physical-hardware validation. See [Run 88](docs/AI-DEVELOPMENT-LOG-2026-12-29-run88.md).
 
-## Run 93 checkpoint — 2026-12-31
+## Run 93 checkpoint — 2026-12-31 (corrected by Run 94)
 
-Source heads `b21c3643` + `c2b02be6` (CI pending at run end, no pass claimed). The authoritative process/cell runtime is now installed at boot: supervisor process 1 registered and dispatched to Running through the real `next_dispatch`/`confirm_dispatch` path, a kernel-core Cell bound, admitted, started and confirmed Running/Healthy, and the console `ps`/`cells` snapshot reads this runtime.
-
-Not yet established: a real context switch into the supervisor context, per-process CR3, resource policies, a supervised userspace storaged Cell with authenticated IPC, teardown-hook installation, durable VFS metadata, real File Manager enumeration, NIC networking, physical hardware. See [Run 93](docs/AI-DEVELOPMENT-LOG-2026-12-31-run93.md).
+The boot registry was added and the shell snapshot was connected, but current source registers process 1 as Runnable and the kernel-core Cell as Starting. It does not dispatch the supervisor or publish current-process identity. The earlier Running/Healthy wording was incorrect. Exact-head QEMU evidence and all seven CI workflow results are recorded in [Run 94](docs/AI-DEVELOPMENT-LOG-2027-01-01-run94.md).

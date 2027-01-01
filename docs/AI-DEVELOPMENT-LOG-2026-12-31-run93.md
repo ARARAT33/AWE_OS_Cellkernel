@@ -1,4 +1,17 @@
 # AWE_OS CellKernel — Run 93
+
+## Post-run source and CI reconciliation — 2027-01-01
+
+**Correction to the initial Run 93 wording:** the current `main` source does not dispatch the supervisor or mark the kernel-core Cell Running. `install_boot_runtime()` registers process 1, admits the Cell and calls `begin_start`; the process is Runnable and the Cell is Starting. There is no production `next_dispatch`/`confirm_dispatch` call in this function. The current tests explicitly assert Runnable/Starting and no current process identity before a real architecture switch. The module documentation also states that the supervisor context is prepared but not dispatched.
+
+The current `kernel/src/entry.rs` installs the registry before `preemptive::start`. This supersedes the initial description that installation happened after the scheduler was armed. Follow-up commits `9c1b0418` and `a9b2bc16` made these lifecycle/order corrections; later formatting/test-import commits preserved them.
+
+Exact-head CI on `401fe9b3f01e08edeff71360b9ec2eac9da16648` subsequently passed all seven workflow families. QEMU logs show `supervisor process 1 Runnable, kernel-core cell Starting`, not Running/Healthy. The new registry and shell snapshot are real, but actual supervisor execution, current-process identity and userspace service supervision remain unproven.
+
+The original Run 93 implementation section below should therefore be read as a record of the initial implementation intent, not as current runtime evidence. This correction preserves the historical entry and records the source-backed state.
+
+---
+
 Date: 2026-12-31
 Repository: https://github.com/ARARAT33/AWE_OS_Cellkernel
 

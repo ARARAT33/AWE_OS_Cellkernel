@@ -1,3 +1,13 @@
+## Run 94 — release-readiness checkpoint (2027-01-01)
+
+Validated source head: `401fe9b3f01e08edeff71360b9ec2eac9da16648` on `main`. All seven workflow families pass. Exact-head logs report 866 kernel tests, 155 product-core tests, 43 storaged tests and 5 kernel-bin tests. QEMU validates x86_64 direct/BIOS/ISO boot, OVMF fail-closed, serial shell, real VirtIO block I/O, AWEFS reboot/remount and three controlled crash boundaries. An ephemeral CI-only UEFI test trust root boots a signed image and rejects a tampered image; production trust remains empty/fail-closed.
+
+**Release status: NOT PRODUCTION-READY.** The boot-owned process/cell registry is present, but process 1 is only Runnable and the kernel-core Cell is Starting; the supervisor context is not dispatched and no current process identity is published. No production storaged service consumer, StorageGateway instance or teardown-hook installer exists. Authenticated storage dispatch is still in-process, VFS metadata/file data are not durably integrated, and File Manager entries/mount state remain hard-coded. netd is not NIC-backed; cellnetd is transport-neutral; initd does not yet prove process-backed service supervision; AYUI has no verified hardware display/input path; AOSIN builds do not prove safe disk installation. Production Secure Boot trust, physical USB installation, physical power-loss behavior and physical-hardware compatibility remain unvalidated. The 128 KiB boot stack guard is intact, but the old 64 KiB sentinel is exceeded and high-water is unmeasured.
+
+The initial Run 93 Running/Healthy statement was incorrect and is superseded by source/tests/QEMU evidence; see [Run 94 engineering report](docs/AI-DEVELOPMENT-LOG-2027-01-01-run94.md).
+
+---
+
 ## Latest release-readiness checkpoint — Run 92 (2026-12-31)
 
 Validated source head: `777d5bf1d459ee888258ed378741daf4e8124164` on `main`. All seven workflow families passed. The exact-head CI log reports 858 kernel tests, 155 product-core tests, 43 storaged tests and 5 kernel-bin tests passing. QEMU/OVMF validates x86_64 kernel-direct, BIOS and ISO boot, serial shell, real VirtIO block I/O, AWEFS reboot persistence and three crash boundaries. A CI-only ephemeral UEFI test trust root successfully boots a signed KERNEL.EWI and rejects a tampered payload.
@@ -320,8 +330,8 @@ Source head `0b20c82` passed workspace compilation, tests, formatting and Clippy
 
 Readiness remains limited to kernel and emulator-tested block-storage capabilities. The dispatcher is not yet a kernel-authenticated IPC endpoint; VFS metadata and File Manager operations are not persistently backed. AOSIN installer builds are not installation evidence. No physical hardware or production Secure Boot trust root has been validated.
 
-## Run 93 evidence update — 2026-12-31
+## Run 93 evidence update — 2026-12-31 (corrected by Run 94)
 
-Source heads `b21c3643` + `c2b02be6`: the kernel now installs a real process/cell registry at boot and the shell reports it. This is host-tested logic plus a boot-path change; CI on these exact heads was pending at run end and no pass is claimed. No new QEMU evidence was produced this run, so boot stability on the new heads is unproven until the image pipeline runs.
+The boot-owned registry and shell snapshot were added. Current source and exact-head QEMU evidence show process 1 as Runnable and the kernel-core Cell as Starting; the supervisor context is not dispatched and no current process identity is published. The initial Running/Healthy statement was incorrect. Exact-head CI subsequently passed on `401fe9b3`; see [Run 94](docs/AI-DEVELOPMENT-LOG-2027-01-01-run94.md).
 
-Readiness boundaries are unchanged: no supervised userspace storaged, no authenticated cross-address-space IPC, no durable VFS, no real File Manager data, no NIC networking, no production Secure Boot, no physical-hardware validation.
+Readiness boundaries remain: no supervised userspace storaged, no authenticated cross-address-space IPC, no durable VFS, no real File Manager data, no NIC networking, no production Secure Boot, and no physical-hardware validation.

@@ -1,3 +1,13 @@
+## Run 94 — current execution and product boundaries (2027-01-01)
+
+Validated source head: `401fe9b3f01e08edeff71360b9ec2eac9da16648`. Exact-head CI passes all seven workflow families; QEMU verifies x86_64 kernel-direct/BIOS/ISO, OVMF fail-closed, serial shell, VirtIO block and AWEFS reboot/crash-recovery paths. A test-only ephemeral UEFI trust key is not production trust.
+
+The boot-owned ProcessManager/CellManager registry is installed before the preemptive scheduler starts. Process 1 is Runnable and its kernel-core Cell is Starting; the supervisor context is prepared but not switched to, and no current process identity is published. The Run 93 report's earlier Running/Healthy claim is corrected in [Run 94](docs/AI-DEVELOPMENT-LOG-2027-01-01-run94.md).
+
+The remaining end-user OS blockers are executable process/service supervision with per-process address spaces; authenticated cross-address-space storaged IPC and teardown revocation; durable VFS metadata and file bytes; service-backed File Manager operations; NIC-backed networking; hardware display/input and a real AYUI session loop; safe disk installation/update/recovery; production UEFI trust; and physical hardware validation. AWEFS block-volume persistence does not establish persistent VFS file semantics. Keep AWENET optional and local operation independent of it.
+
+---
+
 ## Run 92 — boot and storage integration audit (2026-12-31)
 
 Validated source head: `777d5bf1d459ee888258ed378741daf4e8124164`. QEMU validates x86_64 kernel-direct, BIOS stage-1 and ISO boot; the interactive serial shell and real VirtIO block path pass. AWEFS passes same-image reboot/remount and three controlled crash boundaries. A CI-only ephemeral UEFI test key boots a signed KERNEL.EWI and a one-byte-tampered image is rejected. The production UEFI trust root remains empty/fail-closed.

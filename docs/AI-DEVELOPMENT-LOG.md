@@ -1,3 +1,25 @@
+## 2027-01-01 — Run 94: exact-main CI, boot evidence and Run 93 state correction
+
+Validated exact source head `401fe9b3f01e08edeff71360b9ec2eac9da16648` on `main`. All seven push-triggered workflow families passed: [CI](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/53159533441), [Quality](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/53159533493), [Cloud Security](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/53159533266), [VirtIO Runtime](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/53159533276), [Bootable Image](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/53159533355), [Multi-Architecture](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/53159533434), and [AOSIN Installers](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/53159533393). Exact-head logs report 866 kernel, 155 product-core, 43 storaged and 5 kernel-bin tests passing.
+
+QEMU passes direct kernel, BIOS, ISO, OVMF fail-closed, serial shell and VirtIO block smoke; AWEFS same-disk reboot/remount and three controlled crash boundaries pass. The ephemeral CI-only UEFI test key boots a signed image and rejects a tampered image; production UEFI trust remains empty/fail-closed. The 128 KiB boot stack's 4 KiB guard is intact, but `legacy64k=EXCEEDED` and exact high-water is unknown.
+
+**Run 93 correction:** current `kernel/src/boot_runtime.rs` registers supervisor process 1 as Runnable and the kernel-core Cell as Starting. It does not call `next_dispatch`/`confirm_dispatch` in the production installation path; current-process identity remains absent until a real switch. `kernel/src/entry.rs` installs the registry before the preemptive scheduler starts. The QEMU serial marker confirms Runnable/Starting. Earlier Run 93 text claiming Running/Healthy was overstated and is corrected in the dated report and status/roadmap checkpoints.
+
+The full audit still finds no production consumer of the boot-owned storage service, no production StorageGateway or teardown-hook installation, no cross-address-space authenticated storaged IPC, no persistent VFS file/directory layer and no real File Manager enumeration. netd is not NIC-backed, cellnetd is transport-neutral, initd does not yet spawn/supervise service processes, AYUI has no verified hardware display/input path, and AOSIN build success is not disk-install evidence.
+
+No source code was changed because this execution container has no Cargo, rustc, rustfmt or QEMU and no local checkout. This run records a safe documentation-only correction; no uncompiled kernel code was pushed.
+
+Full report: [Run 94 engineering report](docs/AI-DEVELOPMENT-LOG-2027-01-01-run94.md).
+
+---
+
+## 2026-12-31 — Run 93 reconciliation
+
+The original Run 93 report overstated the process lifecycle. Current source registers process 1 as Runnable and the kernel-core Cell as Starting; the supervisor context is not yet dispatched, and no current process identity is published. See the [Run 93 correction](docs/AI-DEVELOPMENT-LOG-2026-12-31-run93.md) and [Run 94 report](docs/AI-DEVELOPMENT-LOG-2027-01-01-run94.md).
+
+---
+
 ## 2026-12-31 — Run 92: restore exact-main CI and verify boot paths
 
 Validated source commit: `777d5bf1d459ee888258ed378741daf4e8124164` on `main`. Fixed the two rustfmt differences in `kernel/src/teardown.rs` that had caused four workflow families to stop at `cargo fmt --all -- --check`. All seven workflow families now pass on that exact source commit. CI reports 858 kernel tests, 155 product-core tests, 43 storaged tests and 5 kernel-bin tests passing.
