@@ -321,10 +321,10 @@ mod tests {
         let _guard = fresh_runtime();
         assert_eq!(install_boot_runtime(), Ok(()));
         let cell = boot_cell_descriptor().expect("kernel-core cell");
-        assert_eq!(cell.kind, CellKind::KernelCore);
-        assert_eq!(cell.state, CellState::Starting);
-        assert_eq!(cell.health, CellHealth::Unknown);
-        assert_eq!(cell.process, ProcessId(BOOT_SUPERVISOR_PROCESS_ID));
+        assert_eq!(cell.kind(), CellKind::KernelCore);
+        assert_eq!(cell.state(), CellState::Starting);
+        assert_eq!(cell.health(), CellHealth::Unknown);
+        assert_eq!(cell.process(), ProcessId(BOOT_SUPERVISOR_PROCESS_ID));
     }
 
     #[test]
