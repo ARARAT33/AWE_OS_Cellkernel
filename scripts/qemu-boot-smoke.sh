@@ -116,8 +116,8 @@ run_kernel() { # name log extra-marker extra-qemu-args...
         -display none -serial "file:$log" -monitor none -nic none \
         -no-reboot >/dev/null 2>&1
     ok=1
-    for marker in "AWEOS: kernel is alive" \
-                  "AWEOS: boot runtime installed: supervisor process 1 Runnable, kernel-core cell Starting" \
+    for marker in "AWEOS: boot runtime installed: supervisor process 1 Runnable, kernel-core cell Starting" \
+                  "AWEOS: kernel is alive" \
                   "[ring3] entering CPL3 phase=public-abi" \
                   "[ring3] write(1) from CPL3: hello from CPL3 via public write syscall" \
                   "[ring3] syscall refused number=8 result=2" \

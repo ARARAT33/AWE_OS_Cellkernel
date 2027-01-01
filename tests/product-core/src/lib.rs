@@ -661,6 +661,7 @@ mod product_core {
             "AWEOS: Kernel Heap initialized",
             "AWEOS: PCI Bus 0 enumerated",
             "AWEOS: Interrupts & PIC/PIT initialized",
+            "AWEOS: boot runtime installed: supervisor process 1 Runnable, kernel-core cell Starting",
             "AWEOS: preemptive scheduler armed:",
             "AWEOS: boot protocol validated",
             "AWEOS: kernel state = RUNNING",

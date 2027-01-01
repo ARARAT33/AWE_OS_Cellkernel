@@ -225,6 +225,22 @@ pub fn kernel_entry(info: &BootInfo) -> KernelBootStatus {
         let diagnostics = preemptive::spawn(diagnostics_service_thread);
         let console = preemptive::spawn(serial_console_thread);
         let ring3_cell = preemptive::spawn(crate::ring3_cell::ring3_cell_thread);
+        // Install the boot-owned process/cell registry before arming the
+        // preemptive scheduler. No service thread can observe partial state,
+        // and the bounded managers are initialized in static storage.
+        match crate::boot_runtime::install_boot_runtime() {
+            Ok(()) => {
+                serial_write_str(
+                    "AWEOS: boot runtime installed: supervisor process 1 Runnable, kernel-core cell Starting\r\n",
+                );
+            }
+            Err(err) => {
+                serial_write_str("AWEOS: WARN: boot runtime install refused: ");
+                serial_write_str(err.name());
+                serial_write_str("\r\n");
+            }
+        }
+
         if heartbeat.is_some() && diagnostics.is_some() {
             preemptive::start(preemptive::DEFAULT_QUANTUM_TICKS);
             serial_write_str("AWEOS: preemptive scheduler armed: ");
@@ -240,23 +256,6 @@ pub fn kernel_entry(info: &BootInfo) -> KernelBootStatus {
         } else {
             serial_write_str("AWEOS: WARN: scheduler not armed: thread table full\r\n");
         }
-        // Boot-owned process/cell registry. The supervisor process becomes
-        // Runnable and its kernel-core Cell becomes Starting; neither is
-        // reported as Running until the architecture switch-completion path
-        // has actually entered the process context.
-        match crate::boot_runtime::install_boot_runtime() {
-            Ok(()) => {
-                serial_write_str(
-                    "AWEOS: boot runtime installed: supervisor process 1 Runnable, kernel-core cell Starting\r\n",
-                );
-            }
-            Err(err) => {
-                serial_write_str("AWEOS: WARN: boot runtime install refused: ");
-                serial_write_str(err.name());
-                serial_write_str("\r\n");
-            }
-        }
-
         serial_write_str("AWEOS: boot protocol validated\r\n");
         serial_write_str("AWEOS: kernel state = RUNNING\r\n");
         serial_write_str("AWEOS: kernel is alive\r\n");
@@ -343,10 +342,10 @@ extern "C" fn diagnostics_service_thread() -> ! {
 /// Polls COM1 RX (no IRQ path yet) and feeds bytes to the line-editing
 /// console over the shell dispatcher. Each submitted command runs
 /// against a fresh snapshot of real scheduler state (PIT ticks and
-/// registered kernel-thread count) plus the live ramfs view (embedded
-/// base + writable `/tmp` overlay) for `ls`/`cat`/`stat`/`run`. No
-/// process/cell manager is instantiated at boot yet, so `ps`/`cells`
-/// honestly report an empty snapshot instead of inventing entries.
+/// registered kernel-thread count), the boot-owned process/cell registry
+/// (supervisor Runnable, kernel-core Cell Starting until a real process
+/// context switch is acknowledged), and the live ramfs view (embedded
+/// base + writable `/tmp` overlay) for `ls`/`cat`/`stat`/`run`.
 /// `touch <path>` creates an empty file in the live overlay here
 /// (never truncating an existing one), `rm <path>` removes a file
 /// from it, `mkdir <path>` creates a directory in it,
@@ -387,14 +386,10 @@ extern "C" fn serial_console_thread() -> ! {
                     ramfs: crate::ramfs::global_view(),
                     ..ShellSnapshot::empty()
                 };
-                // Real boot runtime descriptors for ps/cells once the
-                // runtime is installed; the honest empty snapshot
-                // otherwise. The descriptor slices borrow boot-runtime
-                // static buffers; the runtime is only mutated at boot,
-                // before this console thread starts.
-                // Consume borrowed descriptor slices inside the snapshot
-                // callback while the runtime lock is held; no shared static
-                // snapshot buffer escapes into a preemptible caller.
+                // When installed, the boot runtime supplies process/cell
+                // descriptors; otherwise the shell uses the honest empty
+                // snapshot. Consume borrowed slices inside the callback
+                // while the runtime lock is held.
                 let event = crate::boot_runtime::with_runtime_snapshot(
                     |processes, process_total, cells, cell_total, ticks| {
                         let snapshot = ShellSnapshot {

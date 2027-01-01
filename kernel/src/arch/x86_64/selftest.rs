@@ -180,7 +180,9 @@ pub fn run() {
             core::arch::asm!("hlt", options(nomem, nostack, preserves_flags));
         }
     }
-    serial_write_str("AWEOS SELFTEST: ALL PHASES PASSED\r\n");
+    crate::scheduler::preemptive::interrupt_free(|| {
+        serial_write_str("AWEOS SELFTEST: ALL PHASES PASSED\r\n");
+    });
 }
 
 /// Exercise the real assembly switch path with two fresh process stacks in a

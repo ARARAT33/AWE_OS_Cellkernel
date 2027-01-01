@@ -36,6 +36,7 @@ pub const SNAPSHOT_CAPACITY: usize = 16;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BootRuntimeError {
     AlreadyInstalled,
+    InstallAttempted,
     ProcessRegister,
     CellRegister,
     CellAdmit,
@@ -46,6 +47,7 @@ impl BootRuntimeError {
     pub const fn name(self) -> &'static str {
         match self {
             BootRuntimeError::AlreadyInstalled => "AlreadyInstalled",
+            BootRuntimeError::InstallAttempted => "InstallAttempted",
             BootRuntimeError::ProcessRegister => "ProcessRegister",
             BootRuntimeError::CellRegister => "CellRegister",
             BootRuntimeError::CellAdmit => "CellAdmit",
@@ -60,9 +62,20 @@ pub struct BootRuntime {
     boot_cell: CellId,
 }
 
+impl BootRuntime {
+    const fn new() -> Self {
+        Self {
+            processes: ProcessManager::new(),
+            cells: CellManager::new(),
+            boot_cell: CellId(0),
+        }
+    }
+}
+
 static BOOT_RUNTIME_LOCK: AtomicBool = AtomicBool::new(false);
+static INSTALL_ATTEMPTED: AtomicBool = AtomicBool::new(false);
 static INSTALLED: AtomicBool = AtomicBool::new(false);
-static mut BOOT_RUNTIME: Option<BootRuntime> = None;
+static mut BOOT_RUNTIME: BootRuntime = BootRuntime::new();
 static mut PROCESS_SNAPSHOT: [Option<ProcessDescriptor>; SNAPSHOT_CAPACITY] =
     [None; SNAPSHOT_CAPACITY];
 static mut CELL_SNAPSHOT: [Option<CellDescriptor>; SNAPSHOT_CAPACITY] = [None; SNAPSHOT_CAPACITY];
@@ -124,66 +137,60 @@ fn supervisor_context() -> CpuContext {
     CpuContext::kernel_entry(0xffff_8000_0000_1000, 0xffff_8000_0000_9000, 0)
 }
 
-fn build_boot_runtime() -> Result<BootRuntime, BootRuntimeError> {
-    let mut processes = ProcessManager::new();
-    let mut cells = CellManager::new();
-    let pid = ProcessId(BOOT_SUPERVISOR_PROCESS_ID);
-    let context = ProcessContext::new(pid, supervisor_context());
-    processes
-        .register(
-            ProcessDescriptor {
-                id: pid,
-                state: ProcessState::Created,
-                budget: ResourceBudget::unlimited(),
-            },
-            context,
-        )
-        .map_err(|_| BootRuntimeError::ProcessRegister)?;
-    let spec = CellSpec::new(
-        CellKind::KernelCore,
-        pid,
-        REQUIRED_RUNTIME_CAPABILITIES,
-        REQUIRED_RUNTIME_CAPABILITIES,
-        CellQuota::unlimited(),
-        CellRecoveryPolicy::new(0),
-    );
-    let cell_id = cells
-        .register(spec, &processes)
-        .map_err(|_| BootRuntimeError::CellRegister)?;
-    cells
-        .admit(cell_id)
-        .map_err(|_| BootRuntimeError::CellAdmit)?;
-    cells
-        .begin_start(cell_id, &mut processes)
-        .map_err(|_| BootRuntimeError::CellStart)?;
-    // begin_start only makes the process Runnable and the Cell Starting.
-    // The real architecture switch path is the sole authority allowed to
-    // call next_dispatch/confirm_dispatch and then confirm_running.
-    Ok(BootRuntime {
-        processes,
-        cells,
-        boot_cell: cell_id,
-    })
-}
-
-/// Build and install the boot registry. Single-shot: the first successful
-/// install wins and a later call fails with
-/// `BootRuntimeError::AlreadyInstalled`. Runtime locking masks local x86_64
-/// interrupts while the spinlock is held, preventing same-CPU preemption
-/// deadlocks; the lock also serializes concurrent CPU readers.
+/// Initialize the statically allocated boot registry in place. The bounded
+/// managers are never materialized as a large temporary on the boot stack.
+/// The install attempt is single-shot: on any partial failure the runtime
+/// remains unpublished and cannot be retried against partially initialized
+/// state.
 pub fn install_boot_runtime() -> Result<(), BootRuntimeError> {
-    let runtime = build_boot_runtime()?;
     lock(|| {
-        if INSTALLED
-            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
-            .is_err()
-        {
+        if INSTALLED.load(Ordering::Acquire) {
             return Err(BootRuntimeError::AlreadyInstalled);
         }
-        // SAFETY: the slot is written exactly once, under the runtime lock,
-        // and every reader path observes `INSTALLED` and then takes the same
-        // lock before touching the slot.
-        unsafe { *core::ptr::addr_of_mut!(BOOT_RUNTIME) = Some(runtime) };
+        if INSTALL_ATTEMPTED.swap(true, Ordering::AcqRel) {
+            return Err(BootRuntimeError::InstallAttempted);
+        }
+
+        // SAFETY: the static slot is initialized at compile time and this
+        // function is the only writer. It remains unpublished until every
+        // process and cell lifecycle step succeeds.
+        let runtime = unsafe { &mut *core::ptr::addr_of_mut!(BOOT_RUNTIME) };
+        let pid = ProcessId(BOOT_SUPERVISOR_PROCESS_ID);
+        let context = ProcessContext::new(pid, supervisor_context());
+        runtime
+            .processes
+            .register(
+                ProcessDescriptor {
+                    id: pid,
+                    state: ProcessState::Created,
+                    budget: ResourceBudget::unlimited(),
+                },
+                context,
+            )
+            .map_err(|_| BootRuntimeError::ProcessRegister)?;
+
+        let spec = CellSpec::new(
+            CellKind::KernelCore,
+            pid,
+            REQUIRED_RUNTIME_CAPABILITIES,
+            REQUIRED_RUNTIME_CAPABILITIES,
+            CellQuota::unlimited(),
+            CellRecoveryPolicy::new(0),
+        );
+        let cell_id = runtime
+            .cells
+            .register(spec, &runtime.processes)
+            .map_err(|_| BootRuntimeError::CellRegister)?;
+        runtime
+            .cells
+            .admit(cell_id)
+            .map_err(|_| BootRuntimeError::CellAdmit)?;
+        runtime
+            .cells
+            .begin_start(cell_id, &mut runtime.processes)
+            .map_err(|_| BootRuntimeError::CellStart)?;
+        runtime.boot_cell = cell_id;
+        INSTALLED.store(true, Ordering::Release);
         Ok(())
     })
 }
@@ -202,7 +209,7 @@ fn with_runtime<R>(f: impl FnOnce(&mut BootRuntime) -> R) -> Option<R> {
         }
         // SAFETY: initialized once under this lock by
         // `install_boot_runtime` and never reassigned afterwards.
-        let runtime = unsafe { &mut *core::ptr::addr_of_mut!(BOOT_RUNTIME) }.as_mut()?;
+        let runtime = unsafe { &mut *core::ptr::addr_of_mut!(BOOT_RUNTIME) };
         Some(f(runtime))
     })
 }
@@ -276,7 +283,13 @@ mod tests {
         INSTALLED.store(false, Ordering::Release);
         // SAFETY: test-only reset, called under the runtime lock, so no
         // reader can observe the cleared slot or snapshot buffers.
-        unsafe { *core::ptr::addr_of_mut!(BOOT_RUNTIME) = None };
+        unsafe {
+            core::ptr::write(
+                core::ptr::addr_of_mut!(BOOT_RUNTIME),
+                BootRuntime::new(),
+            );
+        }
+        INSTALL_ATTEMPTED.store(false, Ordering::Release);
         unsafe { *core::ptr::addr_of_mut!(PROCESS_SNAPSHOT) = [None; SNAPSHOT_CAPACITY] };
         unsafe { *core::ptr::addr_of_mut!(CELL_SNAPSHOT) = [None; SNAPSHOT_CAPACITY] };
     }
