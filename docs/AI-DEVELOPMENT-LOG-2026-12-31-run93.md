@@ -8,7 +8,7 @@ The current `kernel/src/entry.rs` installs the registry before `preemptive::star
 
 Exact-head CI on `401fe9b3f01e08edeff71360b9ec2eac9da16648` subsequently passed all seven workflow families. QEMU logs show `supervisor process 1 Runnable, kernel-core cell Starting`, not Running/Healthy. The new registry and shell snapshot are real, but actual supervisor execution, current-process identity and userspace service supervision remain unproven.
 
-The original Run 93 implementation section below should therefore be read as a record of the initial implementation intent, not as current runtime evidence. This correction preserves the historical entry and records the source-backed state.
+The implementation section below has been rewritten to match the current source and test evidence. The original Running/Healthy wording is superseded and must not be used as a claim of runtime execution.
 
 ---
 
