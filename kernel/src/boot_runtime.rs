@@ -2,22 +2,19 @@
 
 //! Boot-owned authoritative process/cell runtime.
 //!
-//! The authoritative `ProcessManager` and `CellManager` are no longer
-//! exercised only by harnesses and selftests: at boot the kernel installs one
-//! runtime instance that registers the supervisor process (id 1), binds a real
-//! kernel-core Cell to it and drives the genuine dispatch chain
-//! Created -> register/admit/begin_start -> Runnable queued ->
-//! `next_dispatch` -> `confirm_dispatch` -> Running, so the manager's
-//! current-process identity is established by the trusted scheduler path, not
-//! by intent. The shell `ps`/`cells` snapshots read this runtime instead of
-//! reporting an empty registry.
+//! The boot path installs one authoritative `ProcessManager`/`CellManager`
+//! registry and exposes its bounded descriptors to the serial shell. The
+//! supervisor process is admitted to the runnable queue and its kernel-core
+//! Cell reaches Starting. Neither is reported as Running until the
+//! architecture backend has actually switched to the process context and
+//! acknowledged that switch through `confirm_dispatch`/`confirm_running`.
 //!
-//! Honest limits: the supervisor context carries a real kernel entry address
-//! and a dedicated stack, but nothing context-switches into it yet (kernel
-//! threads and the ring-3 cell still run on the preemptive scheduler); CR3 is
-//! the bootstrap identity map (0) until per-process address spaces are wired;
-//! the supervisor budget and cell quota are unlimited until a resource policy
-//! exists; the teardown hook is not yet installed by this module.
+//! Honest limits: the supervisor context is prepared but not dispatched;
+//! kernel threads and the ring-3 smoke cell still use the separate preemptive
+//! thread path; CR3 remains the bootstrap identity map (0) until per-process
+//! address spaces are integrated with the process scheduler; budgets and
+//! quotas remain unlimited; the process teardown hook is not installed by
+//! this boot registry.
 
 use crate::cell::{
     CellDescriptor, CellId, CellKind, CellManager, CellQuota, CellRecoveryPolicy, CellSpec,
@@ -43,8 +40,6 @@ pub enum BootRuntimeError {
     CellRegister,
     CellAdmit,
     CellStart,
-    ProcessDispatch,
-    CellConfirm,
 }
 
 impl BootRuntimeError {
@@ -55,8 +50,6 @@ impl BootRuntimeError {
             BootRuntimeError::CellRegister => "CellRegister",
             BootRuntimeError::CellAdmit => "CellAdmit",
             BootRuntimeError::CellStart => "CellStart",
-            BootRuntimeError::ProcessDispatch => "ProcessDispatch",
-            BootRuntimeError::CellConfirm => "CellConfirm",
         }
     }
 }
@@ -64,7 +57,6 @@ impl BootRuntimeError {
 pub struct BootRuntime {
     processes: ProcessManager<BOOT_RUNTIME_PROCESSES>,
     cells: CellManager<BOOT_RUNTIME_CELLS>,
-    boot_process: ProcessId,
     boot_cell: CellId,
 }
 
@@ -75,16 +67,36 @@ static mut PROCESS_SNAPSHOT: [Option<ProcessDescriptor>; SNAPSHOT_CAPACITY] =
     [None; SNAPSHOT_CAPACITY];
 static mut CELL_SNAPSHOT: [Option<CellDescriptor>; SNAPSHOT_CAPACITY] = [None; SNAPSHOT_CAPACITY];
 
-fn lock<R>(f: impl FnOnce() -> R) -> R {
+struct RuntimeLockGuard;
+
+impl Drop for RuntimeLockGuard {
+    fn drop(&mut self) {
+        BOOT_RUNTIME_LOCK.store(false, Ordering::Release);
+    }
+}
+
+fn lock_inner<R>(f: impl FnOnce() -> R) -> R {
     while BOOT_RUNTIME_LOCK
         .compare_exchange_weak(false, true, Ordering::Acquire, Ordering::Relaxed)
         .is_err()
     {
         core::hint::spin_loop();
     }
-    let result = f();
-    BOOT_RUNTIME_LOCK.store(false, Ordering::Release);
-    result
+    let _guard = RuntimeLockGuard;
+    f()
+}
+
+// On x86_64 the runtime is read by preemptible kernel threads. Mask local
+// interrupts while holding the spinlock so a timer preemption cannot leave
+// one thread holding it while another thread spins forever on the same CPU.
+#[cfg(target_arch = "x86_64")]
+fn lock<R>(f: impl FnOnce() -> R) -> R {
+    crate::scheduler::preemptive::interrupt_free(|| lock_inner(f))
+}
+
+#[cfg(not(target_arch = "x86_64"))]
+fn lock<R>(f: impl FnOnce() -> R) -> R {
+    lock_inner(f)
 }
 
 #[cfg(all(target_arch = "x86_64", target_os = "none"))]
@@ -142,28 +154,21 @@ fn build_boot_runtime() -> Result<BootRuntime, BootRuntimeError> {
     cells
         .begin_start(cell_id, &mut processes)
         .map_err(|_| BootRuntimeError::CellStart)?;
-    let target = processes
-        .next_dispatch()
-        .map_err(|_| BootRuntimeError::ProcessDispatch)?;
-    processes
-        .confirm_dispatch(target)
-        .map_err(|_| BootRuntimeError::ProcessDispatch)?;
-    cells
-        .confirm_running(cell_id, &processes)
-        .map_err(|_| BootRuntimeError::CellConfirm)?;
+    // begin_start only makes the process Runnable and the Cell Starting.
+    // The real architecture switch path is the sole authority allowed to
+    // call next_dispatch/confirm_dispatch and then confirm_running.
     Ok(BootRuntime {
         processes,
         cells,
-        boot_process: pid,
         boot_cell: cell_id,
     })
 }
 
-/// Build and install the boot runtime. Single-shot: the first successful
+/// Build and install the boot registry. Single-shot: the first successful
 /// install wins and a later call fails with
-/// `BootRuntimeError::AlreadyInstalled` without touching the installed
-/// runtime. Callers that can run concurrently with this install (scheduler
-/// threads) must hold the kernel's interrupt-free guard around the call.
+/// `BootRuntimeError::AlreadyInstalled`. Runtime locking masks local x86_64
+/// interrupts while the spinlock is held, preventing same-CPU preemption
+/// deadlocks; the lock also serializes concurrent CPU readers.
 pub fn install_boot_runtime() -> Result<(), BootRuntimeError> {
     let runtime = build_boot_runtime()?;
     lock(|| {
@@ -203,7 +208,7 @@ fn with_runtime<R>(f: impl FnOnce(&mut BootRuntime) -> R) -> Option<R> {
 /// The kernel-tracked current process identity of the boot runtime. The
 /// identity comes from the confirmed dispatch path, never from caller input.
 pub fn boot_current_process_id() -> Option<ProcessId> {
-    with_runtime(|runtime| runtime.processes.current_process_id())
+    with_runtime(|runtime| runtime.processes.current_process_id()).flatten()
 }
 
 /// Scheduler ticks accumulated inside the boot runtime's own scheduler.
@@ -217,9 +222,8 @@ pub fn boot_cell_descriptor() -> Option<CellDescriptor> {
 }
 
 /// Snapshot the boot runtime for read-only consumers such as the shell
-/// `ps`/`cells` commands. The returned slices borrow fixed static buffers
-/// that are only written under the runtime lock; the runtime is only mutated
-/// at boot, before consumer threads start.
+/// `ps`/`cells` commands. The callback runs while the runtime lock is held;
+/// descriptor slices must not be retained after it returns.
 pub fn with_runtime_snapshot<R>(
     f: impl FnOnce(&[Option<ProcessDescriptor>], usize, &[Option<CellDescriptor>], usize, u64) -> R,
 ) -> Option<R> {
@@ -245,11 +249,31 @@ mod tests {
     use super::*;
     use crate::cell::{CellError, CellHealth, CellState};
 
-    #[cfg(test)]
+    static TEST_LOCK: AtomicBool = AtomicBool::new(false);
+
+    struct TestGuard;
+
+    impl Drop for TestGuard {
+        fn drop(&mut self) {
+            TEST_LOCK.store(false, Ordering::Release);
+        }
+    }
+
+    fn fresh_runtime() -> TestGuard {
+        while TEST_LOCK
+            .compare_exchange_weak(false, true, Ordering::Acquire, Ordering::Relaxed)
+            .is_err()
+        {
+            core::hint::spin_loop();
+        }
+        lock(reset_for_tests);
+        TestGuard
+    }
+
     fn reset_for_tests() {
         INSTALLED.store(false, Ordering::Release);
-        // SAFETY: test-only reset, always called while holding the runtime
-        // lock, so no reader can observe the cleared slot.
+        // SAFETY: test-only reset, called under the runtime lock, so no
+        // reader can observe the cleared slot or snapshot buffers.
         unsafe { *core::ptr::addr_of_mut!(BOOT_RUNTIME) = None };
         unsafe { *core::ptr::addr_of_mut!(PROCESS_SNAPSHOT) = [None; SNAPSHOT_CAPACITY] };
         unsafe { *core::ptr::addr_of_mut!(CELL_SNAPSHOT) = [None; SNAPSHOT_CAPACITY] };
@@ -257,122 +281,105 @@ mod tests {
 
     #[test]
     fn before_install_everything_reports_absent() {
-        lock(|| {
-            reset_for_tests();
-            assert!(!boot_runtime_installed());
-            assert!(boot_current_process_id().is_none());
-            assert_eq!(boot_scheduler_ticks(), 0);
-            assert!(boot_cell_descriptor().is_none());
-            assert!(with_runtime_snapshot(|_, _, _, _, _| ()).is_none());
-        });
+        let _guard = fresh_runtime();
+        assert!(!boot_runtime_installed());
+        assert!(boot_current_process_id().is_none());
+        assert_eq!(boot_scheduler_ticks(), 0);
+        assert!(boot_cell_descriptor().is_none());
+        assert!(with_runtime_snapshot(|_, _, _, _, _| ()).is_none());
     }
 
     #[test]
     fn install_is_single_shot() {
-        lock(|| {
-            reset_for_tests();
-            assert_eq!(install_boot_runtime(), Ok(()));
-            assert_eq!(
-                install_boot_runtime(),
-                Err(BootRuntimeError::AlreadyInstalled)
-            );
-            assert!(boot_runtime_installed());
-        });
+        let _guard = fresh_runtime();
+        assert_eq!(install_boot_runtime(), Ok(()));
+        assert_eq!(
+            install_boot_runtime(),
+            Err(BootRuntimeError::AlreadyInstalled)
+        );
+        assert!(boot_runtime_installed());
     }
 
     #[test]
-    fn supervisor_process_is_running_and_current() {
-        lock(|| {
-            reset_for_tests();
-            assert_eq!(install_boot_runtime(), Ok(()));
-            let (total, state, id) =
-                with_runtime_snapshot(|processes, process_total, _, _, _| {
-                    let only = processes.iter().flatten().next().expect("supervisor");
-                    (process_total, only.state, only.id)
-                })
-                .expect("installed");
-            assert_eq!(total, 1);
-            assert_eq!(state, ProcessState::Running);
-            assert_eq!(id, ProcessId(BOOT_SUPERVISOR_PROCESS_ID));
-            assert_eq!(
-                boot_current_process_id(),
-                Some(ProcessId(BOOT_SUPERVISOR_PROCESS_ID))
-            );
-        });
-    }
-
-    #[test]
-    fn kernel_core_cell_is_running_and_healthy() {
-        lock(|| {
-            reset_for_tests();
-            assert_eq!(install_boot_runtime(), Ok(()));
-            let cell = boot_cell_descriptor().expect("kernel-core cell");
-            assert_eq!(cell.kind, CellKind::KernelCore);
-            assert_eq!(cell.state, CellState::Running);
-            assert_eq!(cell.health, CellHealth::Healthy);
-            assert_eq!(cell.process, ProcessId(BOOT_SUPERVISOR_PROCESS_ID));
-        });
-    }
-
-    #[test]
-    fn cpu_accounting_requires_the_confirmed_current_identity() {
-        lock(|| {
-            reset_for_tests();
-            assert_eq!(install_boot_runtime(), Ok(()));
-            let (own, foreign) = with_runtime(|runtime| {
-                (
-                    runtime
-                        .processes
-                        .consume_cpu(ProcessId(BOOT_SUPERVISOR_PROCESS_ID), 1),
-                    runtime.processes.consume_cpu(ProcessId(2), 1),
-                )
+    fn supervisor_is_runnable_but_not_current_before_a_real_switch() {
+        let _guard = fresh_runtime();
+        assert_eq!(install_boot_runtime(), Ok(()));
+        let (total, state, id) =
+            with_runtime_snapshot(|processes, process_total, _, _, _| {
+                let only = processes.iter().flatten().next().expect("supervisor");
+                (process_total, only.state, only.id)
             })
             .expect("installed");
-            assert!(own.is_ok());
-            assert!(foreign.is_err());
-        });
+        assert_eq!(total, 1);
+        assert_eq!(state, ProcessState::Runnable);
+        assert_eq!(id, ProcessId(BOOT_SUPERVISOR_PROCESS_ID));
+        assert_eq!(boot_current_process_id(), None);
+    }
+
+    #[test]
+    fn kernel_core_cell_waits_for_real_dispatch_confirmation() {
+        let _guard = fresh_runtime();
+        assert_eq!(install_boot_runtime(), Ok(()));
+        let cell = boot_cell_descriptor().expect("kernel-core cell");
+        assert_eq!(cell.kind, CellKind::KernelCore);
+        assert_eq!(cell.state, CellState::Starting);
+        assert_eq!(cell.health, CellHealth::Unknown);
+        assert_eq!(cell.process, ProcessId(BOOT_SUPERVISOR_PROCESS_ID));
+    }
+
+    #[test]
+    fn cpu_accounting_refuses_unconfirmed_process_identity() {
+        let _guard = fresh_runtime();
+        assert_eq!(install_boot_runtime(), Ok(()));
+        let (own, foreign) = with_runtime(|runtime| {
+            (
+                runtime
+                    .processes
+                    .consume_cpu(ProcessId(BOOT_SUPERVISOR_PROCESS_ID), 1),
+                runtime.processes.consume_cpu(ProcessId(2), 1),
+            )
+        })
+        .expect("installed");
+        assert!(own.is_err());
+        assert!(foreign.is_err());
     }
 
     #[test]
     fn a_second_cell_for_the_supervisor_process_is_refused() {
-        lock(|| {
-            reset_for_tests();
-            assert_eq!(install_boot_runtime(), Ok(()));
-            let refused = with_runtime(|runtime| {
-                let spec = CellSpec::new(
-                    CellKind::Service,
-                    ProcessId(BOOT_SUPERVISOR_PROCESS_ID),
-                    REQUIRED_RUNTIME_CAPABILITIES,
-                    REQUIRED_RUNTIME_CAPABILITIES,
-                    CellQuota::unlimited(),
-                    CellRecoveryPolicy::new(0),
-                );
-                runtime.cells.register(spec, &runtime.processes)
-            })
-            .expect("installed");
-            assert_eq!(refused, Err(CellError::DuplicateProcess));
-        });
+        let _guard = fresh_runtime();
+        assert_eq!(install_boot_runtime(), Ok(()));
+        let refused = with_runtime(|runtime| {
+            let spec = CellSpec::new(
+                CellKind::Service,
+                ProcessId(BOOT_SUPERVISOR_PROCESS_ID),
+                REQUIRED_RUNTIME_CAPABILITIES,
+                REQUIRED_RUNTIME_CAPABILITIES,
+                CellQuota::unlimited(),
+                CellRecoveryPolicy::new(0),
+            );
+            runtime.cells.register(spec, &runtime.processes)
+        })
+        .expect("installed");
+        assert_eq!(refused, Err(CellError::DuplicateProcess));
     }
 
     #[test]
     fn snapshot_totals_are_complete_within_capacity() {
-        lock(|| {
-            reset_for_tests();
-            assert_eq!(install_boot_runtime(), Ok(()));
-            let (process_total, cell_total) =
-                with_runtime_snapshot(|_, process_total, _, cell_total, _| (process_total, cell_total))
-                    .expect("installed");
-            assert_eq!(process_total, 1);
-            assert_eq!(cell_total, 1);
-            assert!(process_total <= SNAPSHOT_CAPACITY);
-            assert!(cell_total <= SNAPSHOT_CAPACITY);
-        });
+        let _guard = fresh_runtime();
+        assert_eq!(install_boot_runtime(), Ok(()));
+        let (process_total, cell_total) =
+            with_runtime_snapshot(|_, process_total, _, cell_total, _| (process_total, cell_total))
+                .expect("installed");
+        assert_eq!(process_total, 1);
+        assert_eq!(cell_total, 1);
+        assert!(process_total <= SNAPSHOT_CAPACITY);
+        assert!(cell_total <= SNAPSHOT_CAPACITY);
     }
 
     #[test]
     fn capability_constants_cover_the_supervisor_contract() {
         assert!(REQUIRED_RUNTIME_CAPABILITIES.contains(KernelCapability::Processes));
         assert!(REQUIRED_RUNTIME_CAPABILITIES.contains(KernelCapability::Ipc));
-        assert_eq!(CapabilitySet::EMPTY.contains(KernelCapability::Processes), false);
+        assert!(!CapabilitySet::EMPTY.contains(KernelCapability::Processes));
     }
 }

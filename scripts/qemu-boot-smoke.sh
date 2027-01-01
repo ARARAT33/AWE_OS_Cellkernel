@@ -37,7 +37,7 @@
 # interactive console check additionally types help/version/threads/
 # uptime/ps/syscalls/caps/ls into the COM1 shell over -serial stdio and
 # requires the real dispatcher answers (prompt, version line,
-# kernel-thread count, scheduler ticks, honest empty process
+# kernel-thread count, scheduler ticks, boot supervisor process and kernel-core Cell
 # snapshot, the verified /etc/cap-policy table from `caps` plus
 # per-program lookups incl. a no-entry /tmp program granted none),
 # then `run /bin/fs-tool` (shell spawn+wait of a ramfs
@@ -117,6 +117,7 @@ run_kernel() { # name log extra-marker extra-qemu-args...
         -no-reboot >/dev/null 2>&1
     ok=1
     for marker in "AWEOS: kernel is alive" \
+                  "AWEOS: boot runtime installed: supervisor process 1 Runnable, kernel-core cell Starting" \
                   "[ring3] entering CPL3 phase=public-abi" \
                   "[ring3] write(1) from CPL3: hello from CPL3 via public write syscall" \
                   "[ring3] syscall refused number=8 result=2" \
@@ -261,7 +262,8 @@ fi
 console_log="$OUT/console-serial.log"
 ( sleep 4; printf 'help\r'; sleep 1; printf 'version\r'; sleep 1
   printf 'threads\r'; sleep 1; printf 'uptime\r'; sleep 1
-  printf 'ps\r'; sleep 1; printf 'syscalls\r'; sleep 1
+  printf 'ps\r'; sleep 1; printf 'cells\r'; sleep 1
+  printf 'syscalls\r'; sleep 1
   printf 'caps\r'; sleep 1; printf 'caps /bin/fs-tool\r'; sleep 1
   printf 'caps /tmp/fs-tool\r'; sleep 1
   printf 'ls\r'; sleep 8; printf 'run /bin/fs-tool\r'; sleep 3
@@ -322,7 +324,11 @@ console_log="$OUT/console-serial.log"
 console_ok=1
 for marker in "cell> " "commands (exit/run/touch/rm/mkdir/rmdir/mv/cp/echo>/>> only request" \
               "CellKernel (aweos-kernel)" \
-              "scheduler ticks:" "(no processes in snapshot)" \
+              "scheduler ticks:" \
+              "PID STATE CPU_BUDGET MEM_BUDGET IPC_BUDGET" \
+              "1 runnable 18446744073709551615 18446744073709551615 18446744073709551615" \
+              "CELL KIND PROCESS STATE HEALTH FAILURES" \
+              "1 kernel-core 1 starting unknown 0" \
               "13 stat implemented" "17 truncate implemented" \
               "21 rename implemented" \
               "cap-policy /etc/cap-policy sha256=03a9206d053f821ba4199be7f0b378f52f4206845ea932d3e384a313133c6ddc integrity=verified entries=7" \

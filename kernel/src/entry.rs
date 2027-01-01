@@ -240,14 +240,14 @@ pub fn kernel_entry(info: &BootInfo) -> KernelBootStatus {
         } else {
             serial_write_str("AWEOS: WARN: scheduler not armed: thread table full\r\n");
         }
-        // Authoritative process/cell runtime: register the supervisor
-        // process, bind a kernel-core Cell and drive the real dispatch
-        // chain so the manager's current-process identity is established
-        // before any service thread can observe the registry.
+        // Boot-owned process/cell registry. The supervisor process becomes
+        // Runnable and its kernel-core Cell becomes Starting; neither is
+        // reported as Running until the architecture switch-completion path
+        // has actually entered the process context.
         match crate::boot_runtime::install_boot_runtime() {
             Ok(()) => {
                 serial_write_str(
-                    "AWEOS: boot runtime installed: supervisor process 1 Running, kernel-core cell Running\r\n",
+                    "AWEOS: boot runtime installed: supervisor process 1 Runnable, kernel-core cell Starting\r\n",
                 );
             }
             Err(err) => {
@@ -392,19 +392,24 @@ extern "C" fn serial_console_thread() -> ! {
                 // otherwise. The descriptor slices borrow boot-runtime
                 // static buffers; the runtime is only mutated at boot,
                 // before this console thread starts.
-                let snapshot = crate::boot_runtime::with_runtime_snapshot(
-                    |processes, process_total, cells, cell_total, ticks| ShellSnapshot {
-                        scheduler_ticks: ticks,
-                        kernel_threads: preemptive::thread_count(),
-                        ramfs: crate::ramfs::global_view(),
-                        processes,
-                        process_total,
-                        cells,
-                        cell_total,
+                // Consume borrowed descriptor slices inside the snapshot
+                // callback while the runtime lock is held; no shared static
+                // snapshot buffer escapes into a preemptible caller.
+                let event = crate::boot_runtime::with_runtime_snapshot(
+                    |processes, process_total, cells, cell_total, ticks| {
+                        let snapshot = ShellSnapshot {
+                            scheduler_ticks: ticks,
+                            kernel_threads: preemptive::thread_count(),
+                            ramfs: crate::ramfs::global_view(),
+                            processes,
+                            process_total,
+                            cells,
+                            cell_total,
+                        };
+                        console.feed_byte(byte, &snapshot)
                     },
                 )
-                .unwrap_or(base);
-                let event = preemptive::interrupt_free(|| console.feed_byte(byte, &snapshot));
+                .unwrap_or_else(|| preemptive::interrupt_free(|| console.feed_byte(byte, &base)));
                 match event {
                     Ok(ConsoleEvent::RunRequested(request)) => {
                         // Spawn + wait with interrupts enabled (the
