@@ -28,6 +28,7 @@ use crate::cell::{
 };
 use crate::process::context::{CpuContext, ProcessContext};
 use crate::process::{ProcessDescriptor, ProcessId, ProcessManager, ProcessState, ResourceBudget};
+#[cfg(all(target_arch = "x86_64", target_os = "none"))]
 use crate::process::context_switch::SwitchFrame;
 use crate::process::dispatch::DispatchTarget;
 use crate::system_contract::REQUIRED_RUNTIME_CAPABILITIES;
@@ -580,7 +581,9 @@ mod tests {
         assert_eq!(cell.health(), CellHealth::Healthy);
         // CPU accounting now accepts the confirmed supervisor identity.
         let charged = with_runtime(|runtime| {
-            runtime.consume_cpu(ProcessId(BOOT_SUPERVISOR_PROCESS_ID), 1)
+            runtime
+                .processes
+                .consume_cpu(ProcessId(BOOT_SUPERVISOR_PROCESS_ID), 1)
         })
         .expect("installed");
         assert!(charged.is_ok());
