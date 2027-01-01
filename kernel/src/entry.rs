@@ -233,6 +233,18 @@ pub fn kernel_entry(info: &BootInfo) -> KernelBootStatus {
                 serial_write_str(
                     "AWEOS: boot runtime installed: supervisor process 1 Runnable, kernel-core cell Starting\r\n",
                 );
+                match crate::boot_runtime::dispatch_supervisor() {
+                    Ok(()) => {
+                        serial_write_str(
+                            "AWEOS: supervisor dispatched: process 1 confirmed Running, kernel-core cell Running/Healthy, yielded back Runnable\r\n",
+                        );
+                    }
+                    Err(err) => {
+                        serial_write_str("AWEOS: WARN: supervisor dispatch refused: ");
+                        serial_write_str(err.name());
+                        serial_write_str("\r\n");
+                    }
+                }
             }
             Err(err) => {
                 serial_write_str("AWEOS: WARN: boot runtime install refused: ");

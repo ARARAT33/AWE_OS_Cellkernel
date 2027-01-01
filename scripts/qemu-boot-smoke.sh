@@ -117,6 +117,11 @@ run_kernel() { # name log extra-marker extra-qemu-args...
         -no-reboot >/dev/null 2>&1
     ok=1
     for marker in "AWEOS: boot runtime installed: supervisor process 1 Runnable, kernel-core cell Starting" \
+                  "AWEOS: supervisor dispatch target prepared" \
+                  "AWEOS: supervisor process 1 confirmed Running, kernel-core cell Running/Healthy" \
+                  "AWEOS: supervisor process 1 executed its first quantum" \
+                  "AWEOS: supervisor cpu accounting charged=1" \
+                  "AWEOS: supervisor yielded: state Runnable, boot continuation resumed" \
                   "AWEOS: kernel is alive" \
                   "[ring3] entering CPL3 phase=public-abi" \
                   "[ring3] write(1) from CPL3: hello from CPL3 via public write syscall" \

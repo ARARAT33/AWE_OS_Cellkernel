@@ -9,18 +9,27 @@
 //! architecture backend has actually switched to the process context and
 //! acknowledged that switch through `confirm_dispatch`/`confirm_running`.
 //!
-//! Honest limits: the supervisor context is prepared but not dispatched;
-//! kernel threads and the ring-3 smoke cell still use the separate preemptive
-//! thread path; CR3 remains the bootstrap identity map (0) until per-process
-//! address spaces are integrated with the process scheduler; budgets and
-//! quotas remain unlimited; the process teardown hook is not installed by
-//! this boot registry.
+//! On x86_64 the boot path now completes that switch for real:
+//! `dispatch_supervisor()` takes the pending `next_dispatch` target, performs
+//! the architecture switch with a completion callback, and only the callback
+//! running on the supervisor's own stack publishes process 1 as Running and
+//! the kernel-core Cell as Running/Healthy. The supervisor then executes one
+//! bounded quantum, charging CPU through its confirmed kernel identity, and
+//! hands control back to the boot continuation, which re-enqueues it Runnable.
+//!
+//! Honest limits: kernel threads and the ring-3 smoke cell still use the
+//! separate preemptive thread path; CR3 remains the bootstrap identity map (0)
+//! until per-process address spaces are integrated with the process scheduler;
+//! budgets and quotas remain unlimited; the process teardown hook is not
+//! installed by this boot registry.
 
 use crate::cell::{
     CellDescriptor, CellId, CellKind, CellManager, CellQuota, CellRecoveryPolicy, CellSpec,
 };
 use crate::process::context::{CpuContext, ProcessContext};
 use crate::process::{ProcessDescriptor, ProcessId, ProcessManager, ProcessState, ResourceBudget};
+use crate::process::context_switch::SwitchFrame;
+use crate::process::dispatch::DispatchTarget;
 use crate::system_contract::REQUIRED_RUNTIME_CAPABILITIES;
 use core::sync::atomic::{AtomicBool, Ordering};
 
@@ -41,6 +50,11 @@ pub enum BootRuntimeError {
     CellRegister,
     CellAdmit,
     CellStart,
+    NotInstalled,
+    DispatchPrepare,
+    DispatchConfirm,
+    CellConfirm,
+    AlreadyDispatched,
 }
 
 impl BootRuntimeError {
@@ -52,6 +66,11 @@ impl BootRuntimeError {
             BootRuntimeError::CellRegister => "CellRegister",
             BootRuntimeError::CellAdmit => "CellAdmit",
             BootRuntimeError::CellStart => "CellStart",
+            BootRuntimeError::NotInstalled => "NotInstalled",
+            BootRuntimeError::DispatchPrepare => "DispatchPrepare",
+            BootRuntimeError::DispatchConfirm => "DispatchConfirm",
+            BootRuntimeError::CellConfirm => "CellConfirm",
+            BootRuntimeError::AlreadyDispatched => "AlreadyDispatched",
         }
     }
 }
@@ -117,6 +136,35 @@ static mut SUPERVISOR_STACK: [u8; 4096] = [0; 4096];
 
 #[cfg(all(target_arch = "x86_64", target_os = "none"))]
 extern "C" fn supervisor_entry() -> ! {
+    use crate::arch::x86_64::{serial_write_str, serial_write_u64};
+    use crate::process::x86_64_backend::awe_x86_64_switch;
+    // Bounded first quantum: prove kernel-derived accounting against the
+    // confirmed current identity, then hand control back to the boot
+    // continuation instead of spinning away the CPU forever.
+    let charged = with_runtime(|runtime| {
+        runtime
+            .processes
+            .consume_cpu(ProcessId(BOOT_SUPERVISOR_PROCESS_ID), 1)
+    })
+    .flatten()
+    .is_ok();
+    serial_write_str("AWEOS: supervisor process 1 executed its first quantum\r\n");
+    serial_write_str("AWEOS: supervisor cpu accounting charged=");
+    serial_write_u64(charged as u64);
+    serial_write_str("\r\n");
+    // SAFETY: SUPERVISOR_DISPATCH_FRAME holds this context as saved by the
+    // dispatch switch; BOOT_DISPATCH_RESUME is the boot continuation that the
+    // backend filled in. This switch-back does not return into this frame.
+    unsafe {
+        let mine = *core::ptr::addr_of!(SUPERVISOR_DISPATCH_FRAME);
+        if !mine.is_well_formed() {
+            crate::arch::x86_64::boot::halt()
+        }
+        awe_x86_64_switch(
+            core::ptr::addr_of_mut!(SUPERVISOR_DISPATCH_FRAME),
+            core::ptr::addr_of!(BOOT_DISPATCH_RESUME),
+        );
+    }
     loop {
         core::hint::spin_loop();
     }
@@ -135,6 +183,126 @@ fn supervisor_context() -> CpuContext {
 #[cfg(not(all(target_arch = "x86_64", target_os = "none")))]
 fn supervisor_context() -> CpuContext {
     CpuContext::kernel_entry(0xffff_8000_0000_1000, 0xffff_8000_0000_9000, 0)
+}
+
+#[cfg(all(target_arch = "x86_64", target_os = "none"))]
+static mut BOOT_DISPATCH_RESUME: SwitchFrame = SwitchFrame::empty();
+#[cfg(all(target_arch = "x86_64", target_os = "none"))]
+static mut SUPERVISOR_DISPATCH_FRAME: SwitchFrame = SwitchFrame::empty();
+#[cfg(all(target_arch = "x86_64", target_os = "none"))]
+static mut PENDING_SUPERVISOR_TARGET: Option<DispatchTarget> = None;
+static DISPATCH_EXECUTED: AtomicBool = AtomicBool::new(false);
+static DISPATCH_CONFIRMED: AtomicBool = AtomicBool::new(false);
+
+/// Publish process 1 as Running and the kernel-core Cell as Running/Healthy.
+/// Only the real switch-completion path (or a test reproducing it exactly)
+/// may call this; the pending dispatch token must match the prepared target.
+fn confirm_supervisor_running(target: DispatchTarget) -> Result<(), BootRuntimeError> {
+    match with_runtime(|runtime| {
+        runtime
+            .processes
+            .confirm_dispatch(target)
+            .map_err(|_| BootRuntimeError::DispatchConfirm)?;
+        runtime
+            .cells
+            .confirm_running(runtime.boot_cell, &runtime.processes)
+            .map_err(|_| BootRuntimeError::CellConfirm)?;
+        Ok(())
+    }) {
+        Some(result) => result,
+        None => Err(BootRuntimeError::NotInstalled),
+    }
+}
+
+/// Switch-completion callback: runs on the supervisor's own stack after the
+/// backend loaded the target frame and before the supervisor RIP executes.
+#[cfg(all(target_arch = "x86_64", target_os = "none"))]
+unsafe extern "C" fn supervisor_dispatch_confirmed(context: u64, _argument: u64) {
+    use crate::arch::x86_64::serial_write_str;
+    // SAFETY: context is the address of PENDING_SUPERVISOR_TARGET, armed by
+    // dispatch_supervisor before the switch and read only here, before the
+    // boot continuation clears it.
+    let target = unsafe { *(context as *const DispatchTarget) };
+    match confirm_supervisor_running(target) {
+        Ok(()) => {
+            DISPATCH_CONFIRMED.store(true, Ordering::Release);
+            serial_write_str(
+                "AWEOS: supervisor process 1 confirmed Running, kernel-core cell Running/Healthy\r\n",
+            );
+        }
+        Err(err) => {
+            serial_write_str("AWEOS: FATAL: supervisor dispatch confirm failed: ");
+            serial_write_str(err.name());
+            serial_write_str("\r\n");
+            unsafe { crate::arch::x86_64::boot::halt() }
+        }
+    }
+}
+
+/// Dispatch the supervisor for real on x86_64: switch to its prepared
+/// context, confirm Running from the switch-completion callback on the
+/// supervisor's own stack, execute one bounded quantum, and return control
+/// to the boot continuation with the supervisor re-enqueued Runnable.
+#[cfg(all(target_arch = "x86_64", target_os = "none"))]
+pub fn dispatch_supervisor() -> Result<(), BootRuntimeError> {
+    use crate::arch::x86_64::serial_write_str;
+    use crate::process::x86_64_backend::awe_x86_64_switch;
+
+    if DISPATCH_EXECUTED.swap(true, Ordering::AcqRel) {
+        return Err(BootRuntimeError::AlreadyDispatched);
+    }
+    let target = match with_runtime(|runtime| {
+        runtime
+            .processes
+            .next_dispatch()
+            .map_err(|_| BootRuntimeError::DispatchPrepare)
+    }) {
+        Some(Ok(target)) => target,
+        Some(Err(err)) => return Err(err),
+        None => return Err(BootRuntimeError::NotInstalled),
+    };
+    // SAFETY: single-shot boot path; the callback reads this slot only after
+    // the switch loads it and before the boot continuation resumes.
+    unsafe { *core::ptr::addr_of_mut!(PENDING_SUPERVISOR_TARGET) = Some(target) };
+    let frame = unsafe {
+        target
+            .frame
+            .with_completion(
+                supervisor_dispatch_confirmed,
+                core::ptr::addr_of!(PENDING_SUPERVISOR_TARGET) as usize as u64,
+                0,
+            )
+            .map_err(|_| BootRuntimeError::DispatchPrepare)?
+    };
+    serial_write_str("AWEOS: supervisor dispatch target prepared\r\n");
+    // SAFETY: BOOT_DISPATCH_RESUME is a static frame the backend overwrites
+    // at switch time with the live boot continuation. The target frame was
+    // validated inside next_dispatch/prepare_dispatch and again by
+    // with_completion. On return, the supervisor has switched back.
+    unsafe {
+        awe_x86_64_switch(
+            core::ptr::addr_of_mut!(BOOT_DISPATCH_RESUME),
+            &frame as *const SwitchFrame,
+        )
+    };
+    if !DISPATCH_CONFIRMED.load(Ordering::Acquire) {
+        return Err(BootRuntimeError::DispatchConfirm);
+    }
+    // Re-enqueue the supervisor for future scheduling. Its confirmed current
+    // identity is retired by this Running -> Runnable transition.
+    let yielded = with_runtime(|runtime| {
+        runtime
+            .processes
+            .yield_process(ProcessId(BOOT_SUPERVISOR_PROCESS_ID))
+            .map_err(|_| BootRuntimeError::DispatchPrepare)
+    });
+    match yielded {
+        Some(Ok(())) => {}
+        Some(Err(err)) => return Err(err),
+        None => return Err(BootRuntimeError::NotInstalled),
+    }
+    serial_write_str("AWEOS: supervisor yielded: state Runnable, boot continuation resumed\r\n");
+    Ok(())
 }
 
 /// Initialize the statically allocated boot registry in place. The bounded
@@ -288,6 +456,8 @@ mod tests {
             core::ptr::write(core::ptr::addr_of_mut!(BOOT_RUNTIME), BootRuntime::new());
         }
         INSTALL_ATTEMPTED.store(false, Ordering::Release);
+        DISPATCH_EXECUTED.store(false, Ordering::Release);
+        DISPATCH_CONFIRMED.store(false, Ordering::Release);
         unsafe { *core::ptr::addr_of_mut!(PROCESS_SNAPSHOT) = [None; SNAPSHOT_CAPACITY] };
         unsafe { *core::ptr::addr_of_mut!(CELL_SNAPSHOT) = [None; SNAPSHOT_CAPACITY] };
     }
@@ -386,6 +556,62 @@ mod tests {
         assert_eq!(cell_total, 1);
         assert!(process_total <= SNAPSHOT_CAPACITY);
         assert!(cell_total <= SNAPSHOT_CAPACITY);
+    }
+
+    #[test]
+    fn dispatch_confirm_publishes_running_identity_and_cell_health() {
+        let _guard = fresh_runtime();
+        assert_eq!(install_boot_runtime(), Ok(()));
+        let target = with_runtime(|runtime| {
+            runtime
+                .processes
+                .next_dispatch()
+                .map_err(|_| BootRuntimeError::DispatchPrepare)
+        })
+        .expect("installed")
+        .expect("pending target");
+        assert_eq!(confirm_supervisor_running(target), Ok(()));
+        assert_eq!(
+            boot_current_process_id(),
+            Some(ProcessId(BOOT_SUPERVISOR_PROCESS_ID))
+        );
+        let cell = boot_cell_descriptor().expect("kernel-core cell");
+        assert_eq!(cell.state(), CellState::Running);
+        assert_eq!(cell.health(), CellHealth::Healthy);
+        // CPU accounting now accepts the confirmed supervisor identity.
+        let charged = with_runtime(|runtime| {
+            runtime.consume_cpu(ProcessId(BOOT_SUPERVISOR_PROCESS_ID), 1)
+        })
+        .expect("installed");
+        assert!(charged.is_ok());
+        assert_eq!(boot_current_process_id(), Some(ProcessId(BOOT_SUPERVISOR_PROCESS_ID)));
+    }
+
+    #[test]
+    fn dispatch_confirm_rejects_missing_mismatched_and_stale_targets() {
+        let _guard = fresh_runtime();
+        assert_eq!(install_boot_runtime(), Ok(()));
+        let frame_from = crate::process::context::CpuContext::kernel_entry(0x3000, 0x4000, 0);
+        let bogus = DispatchTarget {
+            process: ProcessId(BOOT_SUPERVISOR_PROCESS_ID),
+            frame: crate::process::context_switch::SwitchFrame::from_context(&frame_from),
+        };
+        // No pending dispatch yet.
+        assert_eq!(confirm_supervisor_running(bogus), Err(BootRuntimeError::DispatchConfirm));
+        let target = with_runtime(|runtime| {
+            runtime
+                .processes
+                .next_dispatch()
+                .map_err(|_| BootRuntimeError::DispatchPrepare)
+        })
+        .expect("installed")
+        .expect("pending target");
+        let mut stale = target;
+        stale.frame.rip = 0x2000;
+        assert_eq!(confirm_supervisor_running(stale), Err(BootRuntimeError::DispatchConfirm));
+        assert_eq!(confirm_supervisor_running(target), Ok(()));
+        // The token is one-shot: a second confirm has nothing pending.
+        assert_eq!(confirm_supervisor_running(target), Err(BootRuntimeError::DispatchConfirm));
     }
 
     #[test]
