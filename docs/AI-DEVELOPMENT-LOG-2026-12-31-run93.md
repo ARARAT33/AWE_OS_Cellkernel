@@ -27,29 +27,36 @@ Repository: https://github.com/ARARAT33/AWE_OS_Cellkernel
 
 Starting from the Run 92 report, this run reviewed the boot entry path, the process/cell managers, the shell snapshot model and the serial console thread. It confirmed the Run 92 finding that the authoritative `ProcessManager`/`CellManager` existed only inside harnesses and selftests, and that the console `ps`/`cells` commands reported an honest but empty snapshot.
 
-## Implemented: gate item 1 (and part of item 2)
+## Implemented: boot-owned registry and shell snapshot (not process dispatch)
 
-New module `kernel/src/boot_runtime.rs`, `boot_runtime`:
+New module `kernel/src/boot_runtime.rs`, registered from `kernel/src/lib.rs`:
 
-- `install_boot_runtime()` builds one authoritative runtime: registers the supervisor process (id 1, unlimited budget) with a context that points at real kernel code (a supervisor idle entry) and a dedicated 4 KiB stack on the target; binds a kernel-core Cell to it with the `REQUIRED_RUNTIME_CAPABILITIES` contract; then drives the genuine lifecycle chain Created -> register/admit/begin_start (process queued Runnable) -> `next_dispatch` -> `confirm_dispatch` (process Running, manager current identity set) -> cell `confirm_running` (cell Running, health Healthy).
-- Install is single-shot (first installer wins, later calls return `BootRuntimeError::AlreadyInstalled`), behind a lock-protected static slot; every reader takes the same lock.
-- Read-only accessors: `boot_current_process_id()` (identity from the confirmed dispatch path, not caller input), `boot_scheduler_ticks()`, `boot_cell_descriptor()` and `with_runtime_snapshot()` (fixed static snapshot buffers, capacities reported as totals).
-- `kernel_entry` installs the runtime after the preemptive scheduler is armed and reports the result on serial (`boot runtime installed: supervisor process 1 Running, kernel-core cell Running`, or a WARN with the error name).
-- The serial console thread now builds its shell snapshot from the real boot runtime, so `ps`/`cells` list the supervisor process and kernel-core cell with real state; when the runtime is absent the console still reports the honest empty snapshot.
-- 8 new host tests: absent-runtime behavior, single-shot install, supervisor Running + current identity, kernel-core cell Running/Healthy, CPU accounting requires the confirmed current identity, duplicate-cell refusal, snapshot totals within capacity, capability-contract sanity.
+- `install_boot_runtime()` initializes one statically allocated, fixed-capacity `ProcessManager`/`CellManager` pair. It registers supervisor process 1 with a prepared kernel context and dedicated 4 KiB supervisor stack, binds the kernel-core Cell, admits it and calls `begin_start`.
+- The resulting process state is **Runnable**, not Running. The Cell is **Starting**, with health Unknown. This installation path does not call `next_dispatch` or `confirm_dispatch`; `boot_current_process_id()` therefore remains `None` until a real architecture switch is completed.
+- Installation is single-shot and lock-protected. The managers and snapshot buffers are statically allocated so the large bounded registries are not materialized as boot-stack temporaries.
+- Read-only accessors expose the boot registry, scheduler tick count and bounded process/cell snapshots.
+- `kernel/src/entry.rs` installs the registry **before** `preemptive::start`. QEMU later confirms the serial marker `supervisor process 1 Runnable, kernel-core cell Starting`.
+- The serial console's `ps`/`cells` snapshot reads this registry. This proves boot-time registration and observability, not process execution or service supervision.
+- Eight host tests cover absent-runtime behavior, single-shot installation, Runnable/not-current supervisor state, Starting/Unknown kernel-core Cell state, refusal of CPU accounting without confirmed identity, duplicate-cell refusal, snapshot totals and capability-contract constants.
 
 ## Not established (honest limits)
 
-- Nothing context-switches into the supervisor context yet; kernel threads and the ring-3 cell still run on the preemptive scheduler. The supervisor context is a valid registered identity, not a scheduled thread.
-- CR3 stays 0 (bootstrap identity map) until per-process address spaces are wired into this runtime.
-- Budgets and quotas are unlimited; no resource policy yet.
-- The teardown hook (Run 91) is still not installed by this module; storaged remains boot-owned, not a supervised userspace Cell.
-- No QEMU evidence yet for the new serial lines; the existing workflows must confirm boot stability on the new heads.
+- Nothing context-switches into the supervisor context yet. The prepared supervisor entry is not executing; the boot ProcessManager has no current process identity. Kernel threads and the Ring 3 smoke cell still use the separate preemptive kernel-thread path.
+- Per-process CR3/address-space switching is not integrated with this boot registry; the supervisor context still uses CR3 0 (bootstrap identity map).
+- Process budgets and Cell quotas remain unlimited; no production resource policy is enforced.
+- The Run 91 teardown hook has no production installer, the boot-published supervised storage object has no userspace consumer, and storaged is not a separately scheduled userspace process.
+- The authenticated storage dispatcher remains an in-process component; trusted cross-address-space IPC and key provisioning are absent.
+- VFS inode/name/journal metadata remains in-memory; persistent file bytes and service-backed File Manager enumeration are not established.
+- Run 94's exact-head QEMU evidence confirms the registry-install marker and the separate block-storage/boot paths, but does not prove that the supervisor context ran. All seven exact-head workflow families passed; production UEFI trust remains empty/fail-closed and no physical hardware was tested.
 
 ## Next objective
 
-1. Read exact-head CI on `c2b02be6`; fix any fmt/clippy/test findings.
-2. Add a VirtIO/QEMU assertion requiring the new `boot runtime installed` serial evidence in the boot smoke matrix.
-3. Gate item 4: consume `take_supervised_storage_service()` from a supervised cell with a least-privilege DeviceGrant, provision keys from a trusted component and install the teardown hook.
-4. Gate item 6: durable VFS inode/directory/name/permission records on AWEFS with crash recovery; then real File Manager enumeration (item 7) and the create -> flush -> reboot -> remount proof (item 8).
-5. Gate item 9: boot-stack high-water measurement without weakening the 4 KiB guard.
+1. Connect the boot ProcessManager to the real x86_64 context-switch completion path. A process may become Running and its Cell Healthy only after the selected context is actually executing; add QEMU evidence for supervisor entry, current identity, accounting and exit.
+2. Integrate per-process address spaces, CR3 switching and validated user-copy before exposing general cross-address-space service IPC.
+3. Turn the supervisor into a bounded service loop and launch storaged as a separate least-privilege Cell that consumes the exclusive AWEOS partition handle.
+4. Provision storage session keys from a trusted security component, connect the HMAC dispatcher through bounded/versioned authenticated IPC, install teardown revocation and test stop/fault/restart cleanup in QEMU.
+5. Persist VFS inode, directory, name, permission, size, generation and file-data records on AWEFS with atomic transactions and crash recovery.
+6. Replace File Manager fixed entries and hard-coded mounted state with service-backed list/create/read/write/rename/unlink.
+7. Prove create -> flush -> reboot -> remount -> exact read/list/rename/unlink on the same GPT image.
+8. Measure boot-stack high-water without weakening the 4 KiB guard.
+
