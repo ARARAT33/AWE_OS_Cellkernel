@@ -150,7 +150,9 @@ fn build_boot_runtime() -> Result<BootRuntime, BootRuntimeError> {
     let cell_id = cells
         .register(spec, &processes)
         .map_err(|_| BootRuntimeError::CellRegister)?;
-    cells.admit(cell_id).map_err(|_| BootRuntimeError::CellAdmit)?;
+    cells
+        .admit(cell_id)
+        .map_err(|_| BootRuntimeError::CellAdmit)?;
     cells
         .begin_start(cell_id, &mut processes)
         .map_err(|_| BootRuntimeError::CellStart)?;
@@ -304,12 +306,11 @@ mod tests {
     fn supervisor_is_runnable_but_not_current_before_a_real_switch() {
         let _guard = fresh_runtime();
         assert_eq!(install_boot_runtime(), Ok(()));
-        let (total, state, id) =
-            with_runtime_snapshot(|processes, process_total, _, _, _| {
-                let only = processes.iter().flatten().next().expect("supervisor");
-                (process_total, only.state, only.id)
-            })
-            .expect("installed");
+        let (total, state, id) = with_runtime_snapshot(|processes, process_total, _, _, _| {
+            let only = processes.iter().flatten().next().expect("supervisor");
+            (process_total, only.state, only.id)
+        })
+        .expect("installed");
         assert_eq!(total, 1);
         assert_eq!(state, ProcessState::Runnable);
         assert_eq!(id, ProcessId(BOOT_SUPERVISOR_PROCESS_ID));
