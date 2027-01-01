@@ -283,12 +283,9 @@ mod tests {
     fn reset_for_tests() {
         INSTALLED.store(false, Ordering::Release);
         // SAFETY: test-only reset, called under the runtime lock, so no
-        // reader can observe the cleared slot or snapshot buffers.
+        // reader can observe reset manager state or snapshot buffers.
         unsafe {
-            core::ptr::write(
-                core::ptr::addr_of_mut!(BOOT_RUNTIME),
-                BootRuntime::new(),
-            );
+            core::ptr::write(core::ptr::addr_of_mut!(BOOT_RUNTIME), BootRuntime::new());
         }
         INSTALL_ATTEMPTED.store(false, Ordering::Release);
         unsafe { *core::ptr::addr_of_mut!(PROCESS_SNAPSHOT) = [None; SNAPSHOT_CAPACITY] };
