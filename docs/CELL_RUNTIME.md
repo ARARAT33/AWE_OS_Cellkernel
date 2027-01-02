@@ -1,4 +1,4 @@
-successfully downloaded text file (SHA: 2a7219a190ab588e0a5f6d2076be6e3af885a047)# CellKernel Local Cell Runtime — ABI 1.1
+# CellKernel Local Cell Runtime — ABI 1.1
 
 **Status:** bounded local CellManager runtime is merged on `main`; latest full validation is recorded in `docs/AI-DEVELOPMENT-LOG.md`.  
 **Scope:** bounded, local, process-backed cell lifecycle and IPC. This document does not claim per-cell memory isolation or distributed execution.
@@ -67,7 +67,7 @@ The endpoint table and per-channel queue are fixed-capacity. Full queues and quo
 
 This milestone uses the existing kernel `CapabilitySet` bitset for coarse admission and IPC rights. The security broker and explicit sender allowlist are enforced by the local CellManager API, and IPC caller identity is derived from `ProcessManager`'s tracked current process rather than a caller-supplied PID. This still depends on the architecture path maintaining the current-process field correctly; the early syscall dispatcher is not yet wired to CellManager and must pass through a trusted kernel context before any user-facing cell syscall is exposed. This is not yet a complete object-capability distribution system.
 
-The module does **not** create per-process page tables, user-only mappings, guard pages, DMA/IOMMU restrictions or a Ring-3 execution environment. It therefore does not prove that one cell's memory is inaccessible to another. The boot path must continue to defer Ring 3 until those mechanisms are implemented and runtime-tested.
+The module does **not** create per-process page tables, user-only mappings, guard pages, DMA/IOMMU restrictions or a Ring-3 execution environment. It therefore does not prove that one cell's memory is inaccessible to another. A separate x86_64 Ring 3/ELF smoke path exercises limited per-process page-table and CR3 behavior, but it is not integrated with general ProcessManager/Cell dispatch; do not expose arbitrary Cell applications on that evidence. The one-shot boot supervisor still runs under bootstrap CR3=0.
 
 Remote cells, network discovery, authenticated peer IPC, replay protection, distributed quotas and partition recovery are out of scope until a versioned authenticated transport exists.
 
@@ -90,9 +90,9 @@ The 2026-11-11 process-runtime refactor makes `ExecutionCore` a compatibility fa
 
 Process creation now requires an explicit validated `CpuContext`. A dispatch target remains pending until the exact `DispatchTarget` is acknowledged. `ExecutionCore` and `AcRuntime` expose the outgoing-frame persistence operation so the dispatch loop can save the switched-away registers into the same authoritative context table before that process is selected again. Yield, block, unblock and CPU-budget accounting are delegated to `ProcessManager`.
 
-This is a software-state unification, not a claim that the normal boot path now runs a production scheduler. The `AcRuntime` type is explicitly a bounded contract harness: its `UserRange` entries are metadata only, its local FIFO IPC queue is not authenticated/capability-enforced IPC, and its product-core test manually acknowledges dispatch tokens. That test is not hardware context-switch evidence.
+This is a software-state unification, not a claim that `AcRuntime` is the production service runtime. The `AcRuntime` type is explicitly a bounded contract harness: its `UserRange` entries are metadata only, its local FIFO IPC queue is not authenticated/capability-enforced IPC, and its product-core test manually acknowledges dispatch tokens. That test is not hardware context-switch evidence.
 
-The architecture-owned x86_64 path remains the trusted switch-completion mechanism. The feature-gated QEMU two-stack round-robin self-test exercises that path directly through `ProcessManager`, including outgoing-frame persistence and resume. No normal boot-path call site currently starts a preemptive scheduler, and no general Ring-3 process isolation is claimed.
+The normal boot path starts a preemptive scheduler for shared-address-space ring-0 kernel threads. Separately, Run 95 added a one-shot x86_64 ProcessManager supervisor switch: the target-stack completion callback confirms the exact pending dispatch, the supervisor charges one CPU tick, then yields back to the boot continuation and is re-enqueued Runnable. This is real context-switch evidence, but not a repeatable ProcessManager scheduling loop; the re-enqueued process is not consumed by a boot process scheduler. The supervisor still uses bootstrap CR3=0. The feature-gated QEMU two-stack round-robin self-test remains separate and exercises the architecture backend directly. No general Cell/service process isolation is claimed.
 
 The current `SyscallContext` remains fail-closed and is not wired to CellManager. No user-facing cell syscall should be exposed until the syscall entry receives trusted current-task identity, a validated per-process address space, safe user-copy operations and capability-checked operations.
 

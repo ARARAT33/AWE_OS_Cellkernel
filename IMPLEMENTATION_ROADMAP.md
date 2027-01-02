@@ -1,21 +1,21 @@
-## Verified engineering checkpoint — Run 94 (2027-01-01)
+## Verified engineering checkpoint — Run 96 (2027-01-02)
 
-Validated source head: `401fe9b3f01e08edeff71360b9ec2eac9da16648`. All seven workflow families pass; exact-head CI reports 866 kernel, 155 product-core, 43 storaged and 5 kernel-bin tests. QEMU validates x86_64 kernel-direct/BIOS/ISO, OVMF fail-closed, serial shell, VirtIO block I/O, AWEFS same-disk reboot/remount and three controlled crash boundaries. Signed UEFI test boot uses an ephemeral CI-only key; production trust is not provisioned.
+Validated source head: `f870c3b1709611842941ec1be0549cb2f78c34f8`. All seven workflow families passed; exact-head CI reports 869 kernel, 155 product-core, 43 storaged and 5 kernel-bin tests. QEMU verifies x86_64 kernel-direct/BIOS/ISO, OVMF fail-closed, serial shell, VirtIO block I/O, AWEFS same-disk reboot/remount and three controlled crash boundaries. CI-only ephemeral signed-UEFI boot and tamper rejection pass; production trust remains unprovisioned.
 
-The boot registry now exists, but it only registers process 1 as Runnable and the kernel-core Cell as Starting. No real process context switch/current identity is established. This corrects the initial Run 93 statement that the process and Cell reached Running.
+Run 95 completed one real x86_64 supervisor switch. The target-stack callback confirms Running/Healthy, the supervisor charges one CPU tick and yields back Runnable. This is not a repeatable ProcessManager scheduling loop; the process queue's re-enqueued target is not consumed by a boot scheduler. The supervisor remains on bootstrap CR3=0. A separate Ring 3/ELF smoke path is not general Cell/process scheduler integration.
 
 Next implementation sequence:
 
-1. Connect the boot-owned ProcessManager to the real x86_64 context-switch completion path. Publish Running/current identity only after the selected context is actually executing; confirm the Cell only after that acknowledgement. Add QEMU evidence and per-process CR3/user-copy isolation.
-2. Turn the supervisor into a bounded service supervisor/event loop and launch storaged as a separate least-privilege Cell; consume the boot-published exclusive AWEOS partition handle.
-3. Provision session keys through a trusted security component, wire the authenticated dispatcher to bounded versioned cross-address-space IPC, install teardown revocation and prove stop/fault/restart session cleanup in QEMU.
-4. Persist VFS inode/directory/name/permission/size/generation and file bytes on AWEFS with atomic transactions and crash recovery.
-5. Replace File Manager fixed entries and hard-coded mounted state with service-backed list/create/read/write/rename/unlink.
-6. Prove File Manager create → flush → reboot → remount → exact read/list/rename/unlink on the same GPT image.
-7. Measure boot-stack high-water without weakening the 4 KiB guard.
-8. Continue NIC-backed networking, hardware display/input, real login/session, package lifecycle, safe installation/update/rollback/rescue, production UEFI trust and physical-hardware validation.
+1. Integrate a repeatable ProcessManager dispatch loop with the x86_64 backend. Persist outgoing register state into the authoritative ProcessContext, consume re-enqueued runnable processes, and cancel the exact pending token if the backend refuses a switch.
+2. Integrate per-process CR3/TLB switching and ownership: validate root frames, kernel supervisor mappings, user-only pages, W^X, checked user-copy and invalidation policy before service launch.
+3. Start initd and storaged as actual supervised processes/Cells with finite CPU/memory/IPC budgets and least-privilege capabilities.
+4. Provision storaged session keys through trusted securityd state; connect bounded versioned authenticated cross-address-space IPC and production teardown revocation.
+5. Persist VFS inode/directory/name/permission/size/generation and file bytes on AWEFS with atomic transactions and crash recovery.
+6. Replace File Manager fixed entries and hard-coded mount state with service-backed list/create/read/write/rename/unlink.
+7. Prove File Manager create → flush → reboot → remount → exact read/list/rename/unlink on the same GPT image.
+8. Measure boot-stack high-water without weakening the 4 KiB guard; then continue NIC-backed networking, hardware display/input, package lifecycle, safe installation/update/rollback/rescue, production UEFI trust and physical validation.
 
-Do not claim completion from a kernel build, generated image or QEMU-only result. Keep AWENET optional and local OS operation independent of it. See [Run 94 report](docs/AI-DEVELOPMENT-LOG-2027-01-01-run94.md).
+Do not claim completion from a kernel build, generated image or QEMU-only result. Keep AWENET optional and local OS operation independent of it. See [Run 96 report](docs/AI-DEVELOPMENT-LOG-2027-01-02-run96.md).
 
 ---
 

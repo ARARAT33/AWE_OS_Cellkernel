@@ -355,9 +355,10 @@ extern "C" fn diagnostics_service_thread() -> ! {
 /// console over the shell dispatcher. Each submitted command runs
 /// against a fresh snapshot of real scheduler state (PIT ticks and
 /// registered kernel-thread count), the boot-owned process/cell registry
-/// (supervisor Runnable, kernel-core Cell Starting until a real process
-/// context switch is acknowledged), and the live ramfs view (embedded
-/// base + writable `/tmp` overlay) for `ls`/`cat`/`stat`/`run`.
+/// (the supervisor has completed one confirmed x86_64 switch and one CPU
+/// quantum, then yielded back Runnable; its kernel-core Cell remains
+/// Running/Healthy), and the live ramfs view (embedded base + writable
+/// `/tmp` overlay) for `ls`/`cat`/`stat`/`run`.
 /// `touch <path>` creates an empty file in the live overlay here
 /// (never truncating an existing one), `rm <path>` removes a file
 /// from it, `mkdir <path>` creates a directory in it,

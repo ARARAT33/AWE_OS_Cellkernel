@@ -1,10 +1,12 @@
-## Run 94 — current execution and product boundaries (2027-01-01)
+## Run 96 — current execution and product boundaries (2027-01-02)
 
-Validated source head: `401fe9b3f01e08edeff71360b9ec2eac9da16648`. Exact-head CI passes all seven workflow families; QEMU verifies x86_64 kernel-direct/BIOS/ISO, OVMF fail-closed, serial shell, VirtIO block and AWEFS reboot/crash-recovery paths. A test-only ephemeral UEFI trust key is not production trust.
+Validated source head: `f870c3b1709611842941ec1be0549cb2f78c34f8` on `main`. All seven exact-head workflow families passed; CI reports 869 kernel, 155 product-core, 43 storaged and 5 kernel-bin tests. QEMU confirms kernel-direct/BIOS/ISO boot, OVMF fail-closed, interactive serial shell, real VirtIO block I/O, AWEFS same-disk reboot/remount and three controlled crash boundaries. The ephemeral CI-only UEFI test key is not production trust.
 
-The boot-owned ProcessManager/CellManager registry is installed before the preemptive scheduler starts. Process 1 is Runnable and its kernel-core Cell is Starting; the supervisor context is prepared but not switched to, and no current process identity is published. The Run 93 report's earlier Running/Healthy claim is corrected in [Run 94](docs/AI-DEVELOPMENT-LOG-2027-01-01-run94.md).
+Run 95 added a real x86_64 supervisor context switch. The target-stack callback confirms process 1 Running and kernel-core Cell Running/Healthy; one bounded CPU quantum is charged, then the supervisor switches back and is re-enqueued Runnable. This is a one-shot cooperative dispatch, not a general ProcessManager scheduler loop. The supervisor still runs under bootstrap CR3=0; the separate Ring 3 smoke path does not establish general Cell/process address-space integration.
 
-The remaining end-user OS blockers are executable process/service supervision with per-process address spaces; authenticated cross-address-space storaged IPC and teardown revocation; durable VFS metadata and file bytes; service-backed File Manager operations; NIC-backed networking; hardware display/input and a real AYUI session loop; safe disk installation/update/recovery; production UEFI trust; and physical hardware validation. AWEFS block-volume persistence does not establish persistent VFS file semantics. Keep AWENET optional and local operation independent of it.
+Remaining end-user OS blockers are repeatable process scheduling and per-process CR3/TLB integration; a process-backed initd and storaged; trusted cross-address-space authenticated IPC and teardown revocation; durable VFS metadata/file data; service-backed File Manager operations; NIC-backed networking; hardware display/input and a real AYUI session loop; safe disk installation/update/recovery; production UEFI trust; and physical hardware validation. Keep AWENET optional and local OS operation independent of it.
+
+See [Run 96 report](docs/AI-DEVELOPMENT-LOG-2027-01-02-run96.md) and [Run 95 report](docs/AI-DEVELOPMENT-LOG-2027-01-01-run95.md).
 
 ---
 
