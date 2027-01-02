@@ -1,3 +1,29 @@
+## Run 97 — bounded, repeatable supervisor dispatch loop (2027-01-02)
+
+Implemented Run 96's first acceptance gate on `main`: `dispatch_supervisor()`
+now runs a bounded loop of `SUPERVISOR_DISPATCH_LOOP_ROUNDS` (= 4) real x86_64
+dispatch rounds. Each round dequeues one exact pending token, switches with a
+fresh completion hook, publishes process 1 Running and the kernel-core Cell
+Running/Healthy from the supervisor's own stack, charges one CPU tick, persists
+the backend-saved outgoing frame into the authoritative `ProcessContext` via
+`persist_outgoing_frame`, and re-enqueues the supervisor Runnable before the
+next round. An unconfirmed backend switch cancels the exact pending token via
+`cancel_dispatch`, preserving runnable queue state. `supervisor_entry` is a
+repeatable quantum loop that resumes from the persisted execution state on
+re-entry. QEMU smoke now requires the round-4 prepare/quantum markers and the
+`u64::MAX - 4` CPU budget.
+
+This is still boot-owned, single-core, bootstrap-CR3 scheduling of one
+supervisor process; per-process CR3 integration remains the next gate.
+
+Exact-head CI evidence: the `bf0c67f` runs were queued behind the serialized
+image pipelines of the two intermediate repair commits at the time of writing
+(their `AWEOS CI Pipeline` runs #1043/#1044 failed fast on the incomplete
+state and were repaired by `ce72fb3`/`bf0c67f`). Results are recorded by the
+next run; see [Run 97 report](docs/AI-DEVELOPMENT-LOG-2027-01-02-run97.md).
+
+---
+
 ## Run 96 — exact-main full-stack checkpoint (2027-01-02)
 
 Validated `main` head: `f870c3b1709611842941ec1be0549cb2f78c34f8`. All seven push-triggered workflow families passed: [CI](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/53323095993), [Quality](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/53323096427), [Cloud Security](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/53323095971), [VirtIO Runtime](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/53323096130), [Bootable Image](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/53323095956), [Multi-Architecture](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/53323096028), and [AOSIN Installers](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/53323095959). Exact-head logs report 869 kernel tests, 155 product-core tests, 43 storaged tests and 5 kernel-bin tests passing.

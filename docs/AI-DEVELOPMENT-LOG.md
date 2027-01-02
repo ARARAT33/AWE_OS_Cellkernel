@@ -1,3 +1,41 @@
+## 2027-01-02 — Run 97: bounded, repeatable supervisor dispatch loop
+
+Resumed from exact `main` head `7ffb23870bff6a3da0eb19ce8bec24c207b4cc76`
+(Run 96 checkpoint) and implemented its first acceptance gate on `main`:
+
+- `kernel/src/boot_runtime.rs`: `dispatch_supervisor()` now runs
+  `SUPERVISOR_DISPATCH_LOOP_ROUNDS` (= 4) real x86_64 rounds; each round takes
+  the exact `next_dispatch` token, attaches a fresh switch-completion hook,
+  switches, confirms Running/Healthy on the supervisor's own stack, charges one
+  CPU tick, persists the backend-saved outgoing frame via
+  `ProcessManager::persist_outgoing_frame`, and re-enqueues the supervisor
+  Runnable. An unconfirmed backend switch cancels the exact pending token with
+  `cancel_dispatch`, preserving queue state. `supervisor_entry` is a
+  repeatable quantum loop; a new host test proves persist -> yield ->
+  next_dispatch uses the persisted execution state, not the original entry
+  context.
+- `kernel/src/entry.rs`: reports the completed round count on serial.
+- `scripts/qemu-boot-smoke.sh`: now requires the round-4 prepare/quantum
+  markers and the `u64::MAX - 4` CPU budget in the `ps` snapshot.
+
+**Incident, corrected on main without force-push:** the first push (`44ea70a`)
+omitted the loop's supporting definitions and truncated `kernel/src/entry.rs`
+to ~32 KiB through an unverified file write. `ce72fb3` restored `entry.rs`
+in full (pre-push head content plus the intended round-report block, verified
+by full-content comparison); `bf0c67f` completed the supporting definitions.
+The intermediate states never passed CI: `AWEOS CI Pipeline` runs #1043
+(`44ea70a`) and #1044 (`ce72fb3`) failed fast on the incomplete
+`boot_runtime.rs`.
+
+Exact-head (`bf0c67f`) workflow runs were still queued behind the serialized
+image pipelines at the time of writing; their results are not claimed here and
+must be recorded by the next run. The execution container has no Cargo, rustc,
+rustfmt or QEMU, so no local build or boot result is claimed.
+
+See [Run 97 report](docs/AI-DEVELOPMENT-LOG-2027-01-02-run97.md).
+
+---
+
 ## 2027-01-02 — Run 96: exact-main supervisor-dispatch checkpoint
 
 Validated `main` head: `f870c3b1709611842941ec1be0549cb2f78c34f8`. All seven push-triggered workflow families passed: [CI](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/53323095993), [Quality](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/53323096427), [Cloud Security](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/53323095971), [VirtIO Runtime](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/53323096130), [Bootable Image](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/53323095956), [Multi-Architecture](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/53323096028), and [AOSIN Installers](https://github.com/ARARAT33/AWE_OS_Cellkernel/actions/runs/53323095959). Exact-head logs report 869 kernel, 155 product-core, 43 storaged and 5 kernel-bin tests passing.
