@@ -154,12 +154,13 @@ extern "C" fn supervisor_entry() -> ! {
     serial_write_str("AWEOS: supervisor cpu accounting charged=");
     serial_write_u64(charged as u64);
     serial_write_str("\r\n");
-    // SAFETY: SUPERVISOR_DISPATCH_FRAME holds this context as saved by the
-    // dispatch switch; BOOT_DISPATCH_RESUME is the boot continuation that the
-    // backend filled in. This switch-back does not return into this frame.
+    // SAFETY: BOOT_DISPATCH_RESUME was populated by the first switch and
+    // is validated before reuse. The outgoing supervisor context is written
+    // into SUPERVISOR_DISPATCH_FRAME by this switch; that slot is expected to
+    // be empty until the backend saves the current context here.
     unsafe {
-        let mine = *core::ptr::addr_of!(SUPERVISOR_DISPATCH_FRAME);
-        if !mine.is_well_formed() {
+        let resume = *core::ptr::addr_of!(BOOT_DISPATCH_RESUME);
+        if !resume.is_well_formed() {
             crate::arch::x86_64::boot::halt()
         }
         awe_x86_64_switch(
