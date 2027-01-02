@@ -661,6 +661,482 @@ extern "C" fn serial_console_thread() -> ! {
                         // is checked first, fail-closed.
                         preemptive::interrupt_free(|| {
                             use crate::ramfs::{RamFsError, with_global_writable};
-    
+                            use crate::syscall::ProcessCaps;
+                            // SAFETY: shell-validated ASCII paths.
+                            let src = unsafe { core::str::from_utf8_unchecked(request.src()) };
+                            let dst = unsafe { core::str::from_utf8_unchecked(request.dst()) };
+                            if !crate::cap_policy::granted_caps(b"shell", ProcessCaps::SHELL)
+                                .contains(ProcessCaps::FS_WRITE)
+                            {
+                                serial_write_str(
+                                    "mv: refused: shell lacks filesystem-write capability src=",
+                                );
+                                serial_write_str(src);
+                                serial_write_str(" dst=");
+                                serial_write_str(dst);
+                                serial_write_str("\r\n");
+                            } else {
+                                match with_global_writable(|overlay| {
+                                    overlay.rename(request.src(), request.dst())
+                                }) {
+                                    Ok(()) => {
+                                        serial_write_str("mv: moved ");
+                                        serial_write_str(src);
+                                        serial_write_str(" -> ");
+                                        serial_write_str(dst);
+                                        serial_write_str("\r\n");
+                                    }
+                                    Err(error) => {
+                                        serial_write_str("mv: refused: ");
+                                        serial_write_str(match error {
+                                            RamFsError::AlreadyExists => "destination exists",
+                                            RamFsError::NotFound => {
+                                                "no such source or destination parent"
+                                            }
+                                            RamFsError::NotDirectory => {
+                                                "destination parent is not a directory"
+                                            }
+                                            RamFsError::ReadOnly => "protected (only within /tmp)",
+                                            _ => "invalid path",
+                                        });
+                                        serial_write_str(" src=");
+                                        serial_write_str(src);
+                                        serial_write_str(" dst=");
+                                        serial_write_str(dst);
+                                        serial_write_str("\r\n");
+                                    }
+                                }
+                            }
+                            let _ = console.prompt();
+                        });
+                    }
+                    Ok(ConsoleEvent::CopyRequested(request)) => {
+                        // Perform + report with interrupts masked,
+                        // per the global overlay contract. The
+                        // overlay copy operation refuses whole
+                        // (missing/directory source, existing or
+                        // protected destination, oversized source);
+                        // the shell's FS_WRITE capability is
+                        // checked first, fail-closed, like the
+                        // sibling touch/rm/mkdir/rmdir/mv arms.
+                        preemptive::interrupt_free(|| {
+                            use crate::ramfs::{
+                                BOOT_RAMFS, MAX_WRITABLE_FILE_BYTES, RamFsError,
+                                with_global_writable,
+                            };
+                            use crate::syscall::ProcessCaps;
+                            // SAFETY: shell-validated ASCII paths.
+                            let src = unsafe { core::str::from_utf8_unchecked(request.src()) };
+                            let dst = unsafe { core::str::from_utf8_unchecked(request.dst()) };
+                            if !crate::cap_policy::granted_caps(b"shell", ProcessCaps::SHELL)
+                                .contains(ProcessCaps::FS_WRITE)
+                            {
+                                serial_write_str(
+                                    "cp: refused: shell lacks filesystem-write capability src=",
+                                );
+                                serial_write_str(src);
+                                serial_write_str(" dst=");
+                                serial_write_str(dst);
+                                serial_write_str("\r\n");
+                            } else {
+                                match with_global_writable(|overlay| {
+                                    overlay.copy(BOOT_RAMFS, request.src(), request.dst())
+                                }) {
+                                    Ok(bytes) => {
+                                        serial_write_str("cp: copied ");
+                                        serial_write_str(src);
+                                        serial_write_str(" -> ");
+                                        serial_write_str(dst);
+                                        serial_write_str(" bytes=");
+                                        serial_write_u64(bytes as u64);
+                                        serial_write_str("\r\n");
+                                    }
+                                    Err(error) => {
+                                        serial_write_str("cp: refused: ");
+                                        match error {
+                                            RamFsError::TooLarge => {
+                                                serial_write_str("source too large for /tmp (max ");
+                                                serial_write_u64(MAX_WRITABLE_FILE_BYTES as u64);
+                                                serial_write_str(" bytes)");
+                                            }
+                                            RamFsError::AlreadyExists => serial_write_str(
+                                                "destination exists (left unchanged)",
+                                            ),
+                                            RamFsError::NotFound => serial_write_str(
+                                                "no such source or destination parent",
+                                            ),
+                                            RamFsError::NotDirectory => serial_write_str(
+                                                "source is a directory, or destination parent is not a directory",
+                                            ),
+                                            RamFsError::ReadOnly => serial_write_str(
+                                                "protected (destination only under /tmp)",
+                                            ),
+                                            RamFsError::Full => serial_write_str("file table full"),
+                                            _ => serial_write_str("invalid path"),
+                                        }
+                                        serial_write_str(" src=");
+                                        serial_write_str(src);
+                                        serial_write_str(" dst=");
+                                        serial_write_str(dst);
+                                        serial_write_str("\r\n");
+                                    }
+                                }
+                            }
+                            let _ = console.prompt();
+                        });
+                    }
+                    Ok(ConsoleEvent::WriteRequested(request)) => {
+                        // Perform + report with interrupts masked,
+                        // per the global overlay contract. The
+                        // overlay write-file (`>`) / append-file
+                        // (`>>`) operations refuse whole
+                        // (protected path, directory, missing
+                        // parent, oversized, full) and never
+                        // truncate or partially append on a
+                        // refusal; the shell's FS_WRITE
+                        // capability is checked first,
+                        // fail-closed, like the sibling
+                        // touch/rm/mkdir/rmdir/mv/cp arms.
+                        preemptive::interrupt_free(|| {
+                            use crate::ramfs::{RamFsError, with_global_writable};
+                            use crate::syscall::ProcessCaps;
+                            // SAFETY: shell-validated ASCII path.
+                            let path = unsafe { core::str::from_utf8_unchecked(request.path()) };
+                            if !crate::cap_policy::granted_caps(b"shell", ProcessCaps::SHELL)
+                                .contains(ProcessCaps::FS_WRITE)
+                            {
+                                serial_write_str(
+                                    "echo: refused: shell lacks filesystem-write capability path=",
+                                );
+                                serial_write_str(path);
+                                serial_write_str("\r\n");
+                            } else {
+                                // `>>` also reports the resulting
+                                // total size, so an append (vs a
+                                // truncating write) is provable
+                                // from the report alone.
+                                let outcome = with_global_writable(|overlay| {
+                                    if request.append() {
+                                        overlay
+                                            .append_file(request.path(), request.content())
+                                            .map(|(bytes, size)| (bytes, Some(size)))
+                                    } else {
+                                        overlay
+                                            .write_file(request.path(), request.content())
+                                            .map(|bytes| (bytes, None))
+                                    }
+                                });
+                                match outcome {
+                                    Ok((bytes, size)) => {
+                                        serial_write_str(if request.append() {
+                                            "echo: appended "
+                                        } else {
+                                            "echo: wrote "
+                                        });
+                                        serial_write_str(path);
+                                        serial_write_str(" bytes=");
+                                        serial_write_u64(bytes as u64);
+                                        if let Some(size) = size {
+                                            serial_write_str(" size=");
+                                            serial_write_u64(size as u64);
+                                        }
+                                        serial_write_str("\r\n");
+                                    }
+                                    Err(error) => {
+                                        serial_write_str("echo: refused: ");
+                                        serial_write_str(match error {
+                                            RamFsError::AlreadyExists => "is a directory",
+                                            RamFsError::NotFound => "parent directory not found",
+                                            RamFsError::NotDirectory => "parent is not a directory",
+                                            RamFsError::ReadOnly => "protected (only under /tmp)",
+                                            RamFsError::TooLarge if request.append() => {
+                                                "append would exceed /tmp file size cap"
+                                            }
+                                            RamFsError::TooLarge => "content too large for /tmp",
+                                            RamFsError::Full => "file table full",
+                                            _ => "invalid path",
+                                        });
+                                        serial_write_str(" path=");
+                                        serial_write_str(path);
+                                        serial_write_str("\r\n");
+                                    }
+                                }
+                            }
+                            let _ = console.prompt();
+                        });
+                    }
+                    Ok(ConsoleEvent::ExitRequested) => {
+                        preemptive::interrupt_free(|| {
+                            serial_write_str(
+                                "AWEOS: console exit requested; no process to exit to, reopening\r\n",
+                            );
+                            let _ = console.reset();
+                        });
+                    }
+                    Err(_) => {
+                        // Sink failure faulted the console; reset is the
+                        // only way back. SerialSink writes cannot fail
+                        // today, so this is a fail-closed guard, and the
+                        // pause keeps a persistent fault from spinning.
+                        preemptive::interrupt_free(|| {
+                            let _ = console.reset();
+                        });
+                        preemptive::sleep_ticks(100);
+                    }
+                    Ok(_) => {}
+                }
+            }
+            None => preemptive::sleep_ticks(5),
+        }
+    }
+}
 
-... [Content truncated]
+/// Validate a Ring 3 entry point/stack pair before `iretq`.
+///
+/// Both addresses must be canonical lower-half (user) addresses: entering
+/// Ring 3 at a kernel-half RIP/RSP would fault immediately or, worse,
+/// run user code against supervisor mappings if page tables were wrong.
+/// RSP must be non-zero and 16-byte aligned (SysV entry convention).
+/// This checks address shape only; the caller still owns the page-table
+/// contract in [`enter_userspace`].
+pub fn validate_user_entry(user_rip: u64, user_rsp: u64) -> Result<(), &'static str> {
+    use crate::memory::address::is_canonical_x86_64_48;
+    // Lower canonical half: bit 47 clear (and canonical per the helper).
+    let is_user_address =
+        |addr: u64| addr != 0 && addr & (1u64 << 47) == 0 && is_canonical_x86_64_48(addr);
+    if !is_user_address(user_rip) {
+        return Err("user RIP must be a non-zero canonical user address");
+    }
+    if !is_user_address(user_rsp) {
+        return Err("user RSP must be a non-zero canonical user address");
+    }
+    if user_rsp & 0xF != 0 {
+        return Err("user RSP must be 16-byte aligned");
+    }
+    Ok(())
+}
+
+/// Enter a user-mode bootstrap context via `iretq` to Ring 3.
+///
+/// Returns the validation error without changing privilege when
+/// [`validate_user_entry`] refuses the pair; on success it never returns.
+///
+/// # Safety
+/// The active page tables must map user_rip and the stack containing
+/// user_rsp as user-accessible, while every kernel mapping remains
+/// supervisor-only. The caller must also have installed a valid syscall
+/// entry and kernel stack. The current boot path deliberately does not call
+/// this helper until a per-process address-space builder exists.
+#[cfg(all(target_arch = "x86_64", target_os = "none"))]
+pub unsafe fn enter_userspace(user_rip: u64, user_rsp: u64) -> &'static str {
+    use crate::arch::x86_64::gdt::{USER_CODE_SELECTOR, USER_DATA_SELECTOR};
+
+    if let Err(error) = validate_user_entry(user_rip, user_rsp) {
+        return error;
+    }
+    let user_cs = USER_CODE_SELECTOR as u64;
+    let user_ss = USER_DATA_SELECTOR as u64;
+    // IF=1, IOPL=0. Ring 3 must use syscalls/IPC for privileged operations.
+    let rflags = 0x0202u64;
+
+    unsafe {
+        core::arch::asm!(
+            "push {0}",
+            "push {1}",
+            "push {2}",
+            "push {3}",
+            "push {4}",
+            "iretq",
+            in(reg) user_ss,
+            in(reg) user_rsp,
+            in(reg) rflags,
+            in(reg) user_cs,
+            in(reg) user_rip,
+            options(noreturn)
+        );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use awe_boot_protocol::{Architecture, BootInfo, MemoryRegion};
+
+    #[test]
+    fn accepts_valid_x86_64_handoff_with_memory() {
+        let regions = [MemoryRegion {
+            base: 0x1000,
+            length: 0x10000,
+            kind: 1,
+            reserved: 0,
+        }];
+        let info = BootInfo {
+            magic: awe_boot_protocol::AWE_BOOT_MAGIC,
+            version: awe_boot_protocol::AWE_BOOT_VERSION,
+            size: core::mem::size_of::<BootInfo>() as u32,
+            architecture: Architecture::X86_64,
+            cpu_count: 1,
+            memory_regions: regions.as_ptr(),
+            memory_region_count: 1,
+            framebuffer_address: 0,
+            framebuffer_size: 0,
+            framebuffer_width: 0,
+            framebuffer_height: 0,
+            framebuffer_pitch: 0,
+            acpi_rsdp: 0,
+            device_tree: 0,
+            kernel_base: 0,
+            kernel_size: 0,
+        };
+        assert_eq!(kernel_entry(&info), KernelBootStatus::Ready);
+    }
+
+    #[test]
+    fn user_entry_validation_fails_closed() {
+        assert!(validate_user_entry(0x0000_0000_0040_0000, 0x0000_7fff_ffff_f000).is_ok());
+        // Null, kernel-half, and non-canonical RIP/RSP are refused.
+        assert!(validate_user_entry(0, 0x0000_7fff_ffff_f000).is_err());
+        assert!(validate_user_entry(0xffff_8000_0010_0000, 0x0000_7fff_ffff_f000).is_err());
+        assert!(validate_user_entry(0x0000_8000_0000_0000, 0x0000_7fff_ffff_f000).is_err());
+        assert!(validate_user_entry(0x40_0000, 0).is_err());
+        assert!(validate_user_entry(0x40_0000, 0xffff_8000_0010_0000).is_err());
+        // Misaligned user stack is refused.
+        assert!(validate_user_entry(0x40_0000, 0x0000_7fff_ffff_f001).is_err());
+    }
+
+    #[test]
+    fn rejects_invalid_handoff() {
+        let mut info = BootInfo::empty(Architecture::X86_64);
+        info.magic = 0;
+        assert_eq!(kernel_entry(&info), KernelBootStatus::InvalidBootInfo);
+    }
+
+    #[test]
+    fn rejects_missing_memory_map() {
+        let info = BootInfo::empty(Architecture::X86_64);
+        assert_eq!(kernel_entry(&info), KernelBootStatus::NoUsableMemory);
+    }
+
+    #[test]
+    fn rejects_memory_map_beyond_the_direct_map_window() {
+        let regions = [MemoryRegion {
+            base: super::super::memory::GATE_DIRECT_MAP_LIMIT,
+            length: 0x10000,
+            kind: 1,
+            reserved: 0,
+        }];
+        let info = BootInfo {
+            magic: awe_boot_protocol::AWE_BOOT_MAGIC,
+            version: awe_boot_protocol::AWE_BOOT_VERSION,
+            size: core::mem::size_of::<BootInfo>() as u32,
+            architecture: Architecture::X86_64,
+            cpu_count: 1,
+            memory_regions: regions.as_ptr(),
+            memory_region_count: 1,
+            framebuffer_address: 0,
+            framebuffer_size: 0,
+            framebuffer_width: 0,
+            framebuffer_height: 0,
+            framebuffer_pitch: 0,
+            acpi_rsdp: 0,
+            device_tree: 0,
+            kernel_base: 0,
+            kernel_size: 0,
+        };
+        assert_eq!(
+            kernel_entry(&info),
+            KernelBootStatus::DirectMapWindowExceeded
+        );
+    }
+
+    #[test]
+    fn rejects_overlapping_memory_map() {
+        let regions = [
+            MemoryRegion {
+                base: 0x1000,
+                length: 0x3000,
+                kind: 1,
+                reserved: 0,
+            },
+            MemoryRegion {
+                base: 0x3000,
+                length: 0x1000,
+                kind: 2,
+                reserved: 0,
+            },
+        ];
+        let info = BootInfo {
+            magic: awe_boot_protocol::AWE_BOOT_MAGIC,
+            version: awe_boot_protocol::AWE_BOOT_VERSION,
+            size: core::mem::size_of::<BootInfo>() as u32,
+            architecture: Architecture::X86_64,
+            cpu_count: 1,
+            memory_regions: regions.as_ptr(),
+            memory_region_count: 2,
+            framebuffer_address: 0,
+            framebuffer_size: 0,
+            framebuffer_width: 0,
+            framebuffer_height: 0,
+            framebuffer_pitch: 0,
+            acpi_rsdp: 0,
+            device_tree: 0,
+            kernel_base: 0,
+            kernel_size: 0,
+        };
+        assert_eq!(kernel_entry(&info), KernelBootStatus::InvalidMemoryMap);
+    }
+
+    #[test]
+    fn rejects_overflowing_memory_map_region() {
+        let regions = [MemoryRegion {
+            base: u64::MAX - 0xfff,
+            length: 0x2000,
+            kind: 1,
+            reserved: 0,
+        }];
+        let info = BootInfo {
+            magic: awe_boot_protocol::AWE_BOOT_MAGIC,
+            version: awe_boot_protocol::AWE_BOOT_VERSION,
+            size: core::mem::size_of::<BootInfo>() as u32,
+            architecture: Architecture::X86_64,
+            cpu_count: 1,
+            memory_regions: regions.as_ptr(),
+            memory_region_count: 1,
+            framebuffer_address: 0,
+            framebuffer_size: 0,
+            framebuffer_width: 0,
+            framebuffer_height: 0,
+            framebuffer_pitch: 0,
+            acpi_rsdp: 0,
+            device_tree: 0,
+            kernel_base: 0,
+            kernel_size: 0,
+        };
+        assert_eq!(kernel_entry(&info), KernelBootStatus::InvalidMemoryMap);
+    }
+
+    #[test]
+    fn rejects_misaligned_memory_map_pointer_before_reading_it() {
+        let storage = [0u64; 4];
+        let misaligned = unsafe { storage.as_ptr().cast::<u8>().add(1).cast::<MemoryRegion>() };
+        let info = BootInfo {
+            magic: awe_boot_protocol::AWE_BOOT_MAGIC,
+            version: awe_boot_protocol::AWE_BOOT_VERSION,
+            size: core::mem::size_of::<BootInfo>() as u32,
+            architecture: Architecture::X86_64,
+            cpu_count: 1,
+            memory_regions: misaligned,
+            memory_region_count: 1,
+            framebuffer_address: 0,
+            framebuffer_size: 0,
+            framebuffer_width: 0,
+            framebuffer_height: 0,
+            framebuffer_pitch: 0,
+            acpi_rsdp: 0,
+            device_tree: 0,
+            kernel_base: 0,
+            kernel_size: 0,
+        };
+        assert_eq!(kernel_entry(&info), KernelBootStatus::InvalidMemoryMap);
+    }
+}
