@@ -259,70 +259,132 @@ unsafe extern "C" fn supervisor_dispatch_confirmed(context: u64, _argument: u64)
     }
 }
 
-/// Dispatch the supervisor for real on x86_64: switch to its prepared
-/// context, confirm Running from the switch-completion callback on the
-/// supervisor's own stack, execute one bounded quantum, and return control
-/// to the boot continuation with the supervisor re-enqueued Runnable.
+/// Dispatch the supervisor for real on x86_64, as a bounded, repeatable
+/// scheduling loop: each round switches to its prepared context, confirms
+/// Running from the switch-completion callback on the supervisor's own
+/// stack, executes one bounded quantum, persists the backend-saved outgoing
+/// frame into the authoritative ProcessContext, and returns control to this
+/// loop with the supervisor re-enqueued Runnable for the next round. A
+/// backend switch that never confirms on the target stack cancels the exact
+/// pending token, restoring the runnable queue state, and fails the loop.
 #[cfg(all(target_arch = "x86_64", target_os = "none"))]
 pub fn dispatch_supervisor() -> Result<(), BootRuntimeError> {
-    use crate::arch::x86_64::serial_write_str;
+    use crate::arch::x86_64::{serial_write_str, serial_write_u64};
     use crate::process::x86_64_backend::awe_x86_64_switch;
 
     if DISPATCH_EXECUTED.swap(true, Ordering::AcqRel) {
         return Err(BootRuntimeError::AlreadyDispatched);
     }
-    let target = match with_runtime(|runtime| {
-        runtime
-            .processes
-            .next_dispatch()
-            .map_err(|_| BootRuntimeError::DispatchPrepare)
-    }) {
-        Some(Ok(target)) => target,
-        Some(Err(err)) => return Err(err),
-        None => return Err(BootRuntimeError::NotInstalled),
-    };
-    // SAFETY: single-shot boot path; the callback reads this slot only after
-    // the switch loads it and before the boot continuation resumes.
-    unsafe { *core::ptr::addr_of_mut!(PENDING_SUPERVISOR_TARGET) = Some(target) };
-    let frame = unsafe {
-        target
-            .frame
-            .with_completion(
+    for round in 0..SUPERVISOR_DISPATCH_LOOP_ROUNDS {
+        let target = match with_runtime(|runtime| {
+            runtime
+                .processes
+                .next_dispatch()
+                .map_err(|_| BootRuntimeError::DispatchPrepare)
+        }) {
+            Some(Ok(target)) => target,
+            Some(Err(err)) => return Err(err),
+            None => return Err(BootRuntimeError::NotInstalled),
+        };
+        // SAFETY: the completion callback reads this slot only after this
+        // round's switch installs it on the target stack and before the boot
+        // continuation resumes; this loop is its only writer.
+        unsafe { *core::ptr::addr_of_mut!(PENDING_SUPERVISOR_TARGET) = Some(target) };
+        let frame = match unsafe {
+            target.frame.with_completion(
                 supervisor_dispatch_confirmed,
                 core::ptr::addr_of!(PENDING_SUPERVISOR_TARGET) as usize as u64,
                 0,
             )
-            .map_err(|_| BootRuntimeError::DispatchPrepare)?
-    };
-    serial_write_str("AWEOS: supervisor dispatch target prepared\r\n");
-    // SAFETY: BOOT_DISPATCH_RESUME is a static frame the backend overwrites
-    // at switch time with the live boot continuation. The target frame was
-    // validated inside next_dispatch/prepare_dispatch and again by
-    // with_completion. On return, the supervisor has switched back.
-    unsafe {
-        awe_x86_64_switch(
-            core::ptr::addr_of_mut!(BOOT_DISPATCH_RESUME),
-            &frame as *const SwitchFrame,
-        )
-    };
-    if !DISPATCH_CONFIRMED.load(Ordering::Acquire) {
-        return Err(BootRuntimeError::DispatchConfirm);
+        } {
+            Ok(frame) => frame,
+            Err(_) => {
+                // The backend declined the prepared target before any switch:
+                // cancel the exact pending token so the runnable process is
+                // re-enqueued and queue state is preserved.
+                let cancelled =
+                    with_runtime(|runtime| runtime.processes.cancel_dispatch(target).is_ok());
+                if cancelled != Some(true) {
+                    return Err(BootRuntimeError::DispatchConfirm);
+                }
+                return Err(BootRuntimeError::DispatchPrepare);
+            }
+        };
+        if round == 0 {
+            serial_write_str("AWEOS: supervisor dispatch target prepared\r\n");
+        } else {
+            serial_write_str("AWEOS: supervisor dispatch target prepared: round ");
+            serial_write_u64(round as u64 + 1);
+            serial_write_str("\r\n");
+        }
+        let confirmed_before = DISPATCH_CONFIRMED_ROUNDS.load(Ordering::Acquire);
+        // SAFETY: BOOT_DISPATCH_RESUME is a static frame the backend
+        // overwrites at switch time with the live boot continuation. The
+        // target frame was validated by with_completion. On return, the
+        // supervisor has switched back for this round (or never left).
+        unsafe {
+            awe_x86_64_switch(
+                core::ptr::addr_of_mut!(BOOT_DISPATCH_RESUME),
+                &frame as *const SwitchFrame,
+            )
+        };
+        if DISPATCH_CONFIRMED_ROUNDS.load(Ordering::Acquire) == confirmed_before {
+            // The backend switch failed before the target stack could
+            // confirm it: cancel the exact pending token. The process is
+            // still Runnable (confirm never committed), so cancel_dispatch
+            // re-enqueues it and preserves queue state.
+            let cancelled =
+                with_runtime(|runtime| runtime.processes.cancel_dispatch(target).is_ok());
+            if cancelled != Some(true) {
+                return Err(BootRuntimeError::DispatchConfirm);
+            }
+            serial_write_str(
+                "AWEOS: WARN: supervisor switch unconfirmed: pending token cancelled\r\n",
+            );
+            return Err(BootRuntimeError::DispatchConfirm);
+        }
+        // Persist the outgoing supervisor frame the backend saved into the
+        // authoritative ProcessContext, so the next dispatch round resumes
+        // the process's actual execution state instead of its original
+        // entry context.
+        let persisted = with_runtime(|runtime| {
+            runtime
+                .processes
+                .persist_outgoing_frame(
+                    ProcessId(BOOT_SUPERVISOR_PROCESS_ID),
+                    &*core::ptr::addr_of!(SUPERVISOR_DISPATCH_FRAME),
+                )
+                .map_err(|_| BootRuntimeError::DispatchPrepare)
+        });
+        match persisted {
+            Some(Ok(())) => {}
+            Some(Err(err)) => return Err(err),
+            None => return Err(BootRuntimeError::NotInstalled),
+        }
+        // Re-enqueue the supervisor for the next round. Its confirmed current
+        // identity is retired by this Running -> Runnable transition.
+        let yielded = with_runtime(|runtime| {
+            runtime
+                .processes
+                .yield_process(ProcessId(BOOT_SUPERVISOR_PROCESS_ID))
+                .map_err(|_| BootRuntimeError::DispatchPrepare)
+        });
+        match yielded {
+            Some(Ok(())) => {}
+            Some(Err(err)) => return Err(err),
+            None => return Err(BootRuntimeError::NotInstalled),
+        }
+        serial_write_str("AWEOS: supervisor yielded: state Runnable, boot continuation resumed\r\n");
     }
-    // Re-enqueue the supervisor for future scheduling. Its confirmed current
-    // identity is retired by this Running -> Runnable transition.
-    let yielded = with_runtime(|runtime| {
-        runtime
-            .processes
-            .yield_process(ProcessId(BOOT_SUPERVISOR_PROCESS_ID))
-            .map_err(|_| BootRuntimeError::DispatchPrepare)
-    });
-    match yielded {
-        Some(Ok(())) => {}
-        Some(Err(err)) => return Err(err),
-        None => return Err(BootRuntimeError::NotInstalled),
-    }
-    serial_write_str("AWEOS: supervisor yielded: state Runnable, boot continuation resumed\r\n");
     Ok(())
+}
+
+/// Supervisor dispatch rounds confirmed by the architecture completion path
+/// during the boot dispatch loop. Zero means the loop never confirmed a
+/// switch; a value below `SUPERVISOR_DISPATCH_LOOP_ROUNDS` means the loop
+/// failed partway.
+pub fn supervisor_dispatch_confirmed_rounds() -> usize {
+    DISPATCH_CONFIRMED_ROUNDS.load(Ordering::Acquire)
 }
 
 /// Initialize the statically allocated boot registry in place. The bounded
@@ -478,6 +540,7 @@ mod tests {
         INSTALL_ATTEMPTED.store(false, Ordering::Release);
         DISPATCH_EXECUTED.store(false, Ordering::Release);
         DISPATCH_CONFIRMED.store(false, Ordering::Release);
+        DISPATCH_CONFIRMED_ROUNDS.store(0, Ordering::Release);
         unsafe { *core::ptr::addr_of_mut!(PROCESS_SNAPSHOT) = [None; SNAPSHOT_CAPACITY] };
         unsafe { *core::ptr::addr_of_mut!(CELL_SNAPSHOT) = [None; SNAPSHOT_CAPACITY] };
     }
@@ -672,5 +735,46 @@ mod tests {
         assert!(REQUIRED_RUNTIME_CAPABILITIES.contains(KernelCapability::Processes));
         assert!(REQUIRED_RUNTIME_CAPABILITIES.contains(KernelCapability::Ipc));
         assert!(!CapabilitySet::EMPTY.contains(KernelCapability::Processes));
+    }
+
+    #[test]
+    fn persisted_outgoing_frame_feeds_the_next_dispatch_round() {
+        let _guard = fresh_runtime();
+        assert_eq!(install_boot_runtime(), Ok(()));
+        let target = with_runtime(|runtime| {
+            runtime
+                .processes
+                .next_dispatch()
+                .map_err(|_| BootRuntimeError::DispatchPrepare)
+        })
+        .expect("installed")
+        .expect("pending target");
+        assert_eq!(confirm_supervisor_running(target), Ok(()));
+        // The backend saved this outgoing frame on the switch back; the boot
+        // dispatch loop must persist it before re-enqueuing the process.
+        let mut outgoing =
+            crate::process::context_switch::SwitchFrame::from_context(&supervisor_context());
+        outgoing.rip = 0xffff_8000_0000_2000;
+        outgoing.rsp = 0xffff_8000_0000_a000;
+        with_runtime(|runtime| {
+            runtime
+                .processes
+                .persist_outgoing_frame(ProcessId(BOOT_SUPERVISOR_PROCESS_ID), &outgoing)
+                .expect("persist outgoing frame");
+            runtime
+                .processes
+                .yield_process(ProcessId(BOOT_SUPERVISOR_PROCESS_ID))
+                .expect("yield");
+        })
+        .expect("installed");
+        // The next dispatch round must use the persisted execution state,
+        // not the original entry context.
+        let next = with_runtime(|runtime| runtime.processes.next_dispatch())
+            .expect("installed")
+            .expect("next target");
+        assert_eq!(next.process, ProcessId(BOOT_SUPERVISOR_PROCESS_ID));
+        assert_eq!(next.frame.rip, 0xffff_8000_0000_2000);
+        assert_eq!(next.frame.rsp, 0xffff_8000_0000_a000);
+        assert_eq!(supervisor_dispatch_confirmed_rounds(), 0);
     }
 }

@@ -122,6 +122,8 @@ run_kernel() { # name log extra-marker extra-qemu-args...
                   "AWEOS: supervisor process 1 executed its first quantum" \
                   "AWEOS: supervisor cpu accounting charged=1" \
                   "AWEOS: supervisor yielded: state Runnable, boot continuation resumed" \
+                  "AWEOS: supervisor dispatch target prepared: round 4" \
+                  "AWEOS: supervisor process 1 executed quantum 4" \
                   "AWEOS: kernel is alive" \
                   "[ring3] entering CPL3 phase=public-abi" \
                   "[ring3] write(1) from CPL3: hello from CPL3 via public write syscall" \
@@ -331,7 +333,7 @@ for marker in "cell> " "commands (exit/run/touch/rm/mkdir/rmdir/mv/cp/echo>/>> o
               "CellKernel (aweos-kernel)" \
               "scheduler ticks:" \
               "PID STATE CPU_BUDGET MEM_BUDGET IPC_BUDGET" \
-              "1 runnable 18446744073709551614 18446744073709551615 18446744073709551615" \
+              "1 runnable 18446744073709551611 18446744073709551615 18446744073709551615" \
               "CELL KIND PROCESS STATE HEALTH FAILURES" \
               "1 kernel-core 1 running healthy 0" \
               "13 stat implemented" "17 truncate implemented" \
