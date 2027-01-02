@@ -27,7 +27,6 @@ use crate::cell::{
     CellDescriptor, CellId, CellKind, CellManager, CellQuota, CellRecoveryPolicy, CellSpec,
 };
 use crate::process::context::{CpuContext, ProcessContext};
-use crate::process::context::{CpuContext, ProcessContext};
 #[cfg(all(target_arch = "x86_64", target_os = "none"))]
 use crate::process::context_switch::SwitchFrame;
 use crate::process::dispatch::DispatchTarget;
