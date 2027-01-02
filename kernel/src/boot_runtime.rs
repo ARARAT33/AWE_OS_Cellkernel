@@ -196,6 +196,14 @@ static mut PENDING_SUPERVISOR_TARGET: Option<DispatchTarget> = None;
 static DISPATCH_EXECUTED: AtomicBool = AtomicBool::new(false);
 static DISPATCH_CONFIRMED: AtomicBool = AtomicBool::new(false);
 
+fn pending_supervisor_target(
+    slot: &Option<DispatchTarget>,
+) -> Result<DispatchTarget, BootRuntimeError> {
+    slot.as_ref()
+        .copied()
+        .ok_or(BootRuntimeError::DispatchConfirm)
+}
+
 /// Publish process 1 as Running and the kernel-core Cell as Running/Healthy.
 /// Only the real switch-completion path (or a test reproducing it exactly)
 /// may call this; the pending dispatch token must match the prepared target.
@@ -221,10 +229,19 @@ fn confirm_supervisor_running(target: DispatchTarget) -> Result<(), BootRuntimeE
 #[cfg(all(target_arch = "x86_64", target_os = "none"))]
 unsafe extern "C" fn supervisor_dispatch_confirmed(context: u64, _argument: u64) {
     use crate::arch::x86_64::serial_write_str;
-    // SAFETY: context is the address of PENDING_SUPERVISOR_TARGET, armed by
-    // dispatch_supervisor before the switch and read only here, before the
-    // boot continuation clears it.
-    let target = unsafe { *(context as *const DispatchTarget) };
+    // SAFETY: context is the address of PENDING_SUPERVISOR_TARGET, whose
+    // actual type is Option<DispatchTarget>. The boot path initializes it
+    // before switching and this callback reads it on the target stack.
+    let slot = unsafe { &*(context as *const Option<DispatchTarget>) };
+    let target = match pending_supervisor_target(slot) {
+        Ok(target) => target,
+        Err(err) => {
+            serial_write_str("AWEOS: FATAL: supervisor dispatch token missing: ");
+            serial_write_str(err.name());
+            serial_write_str("\r\n");
+            unsafe { crate::arch::x86_64::boot::halt() }
+        }
+    };
     match confirm_supervisor_running(target) {
         Ok(()) => {
             DISPATCH_CONFIRMED.store(true, Ordering::Release);
@@ -558,6 +575,25 @@ mod tests {
         assert_eq!(cell_total, 1);
         assert!(process_total <= SNAPSHOT_CAPACITY);
         assert!(cell_total <= SNAPSHOT_CAPACITY);
+    }
+
+    #[test]
+    fn pending_supervisor_target_reads_the_option_slot_and_rejects_empty() {
+        let empty: Option<DispatchTarget> = None;
+        assert_eq!(
+            pending_supervisor_target(&empty),
+            Err(BootRuntimeError::DispatchConfirm)
+        );
+
+        let context = supervisor_context();
+        let target = DispatchTarget {
+            process: ProcessId(BOOT_SUPERVISOR_PROCESS_ID),
+            frame: crate::process::context_switch::SwitchFrame::from_context(&context),
+        };
+        let slot = Some(target);
+        let slot_ptr = core::ptr::addr_of!(slot);
+        let loaded = unsafe { &*slot_ptr };
+        assert_eq!(pending_supervisor_target(loaded), Ok(target));
     }
 
     #[test]

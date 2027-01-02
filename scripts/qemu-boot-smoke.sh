@@ -333,7 +333,7 @@ for marker in "cell> " "commands (exit/run/touch/rm/mkdir/rmdir/mv/cp/echo>/>> o
               "PID STATE CPU_BUDGET MEM_BUDGET IPC_BUDGET" \
               "1 runnable 18446744073709551615 18446744073709551615 18446744073709551615" \
               "CELL KIND PROCESS STATE HEALTH FAILURES" \
-              "1 kernel-core 1 starting unknown 0" \
+              "1 kernel-core 1 running healthy 0" \
               "13 stat implemented" "17 truncate implemented" \
               "21 rename implemented" \
               "cap-policy /etc/cap-policy sha256=03a9206d053f821ba4199be7f0b378f52f4206845ea932d3e384a313133c6ddc integrity=verified entries=7" \
