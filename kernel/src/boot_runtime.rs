@@ -27,10 +27,11 @@ use crate::cell::{
     CellDescriptor, CellId, CellKind, CellManager, CellQuota, CellRecoveryPolicy, CellSpec,
 };
 use crate::process::context::{CpuContext, ProcessContext};
-use crate::process::{ProcessDescriptor, ProcessId, ProcessManager, ProcessState, ResourceBudget};
+use crate::process::context::{CpuContext, ProcessContext};
 #[cfg(all(target_arch = "x86_64", target_os = "none"))]
 use crate::process::context_switch::SwitchFrame;
 use crate::process::dispatch::DispatchTarget;
+use crate::process::{ProcessDescriptor, ProcessId, ProcessManager, ProcessState, ResourceBudget};
 use crate::system_contract::REQUIRED_RUNTIME_CAPABILITIES;
 use core::sync::atomic::{AtomicBool, Ordering};
 
@@ -142,13 +143,14 @@ extern "C" fn supervisor_entry() -> ! {
     // Bounded first quantum: prove kernel-derived accounting against the
     // confirmed current identity, then hand control back to the boot
     // continuation instead of spinning away the CPU forever.
-    let charged = with_runtime(|runtime| {
-        runtime
-            .processes
-            .consume_cpu(ProcessId(BOOT_SUPERVISOR_PROCESS_ID), 1)
-    })
-    .flatten()
-    .is_ok();
+    let charged = matches!(
+        with_runtime(|runtime| {
+            runtime
+                .processes
+                .consume_cpu(ProcessId(BOOT_SUPERVISOR_PROCESS_ID), 1)
+        }),
+        Some(Ok(()))
+    );
     serial_write_str("AWEOS: supervisor process 1 executed its first quantum\r\n");
     serial_write_str("AWEOS: supervisor cpu accounting charged=");
     serial_write_u64(charged as u64);
@@ -587,7 +589,10 @@ mod tests {
         })
         .expect("installed");
         assert!(charged.is_ok());
-        assert_eq!(boot_current_process_id(), Some(ProcessId(BOOT_SUPERVISOR_PROCESS_ID)));
+        assert_eq!(
+            boot_current_process_id(),
+            Some(ProcessId(BOOT_SUPERVISOR_PROCESS_ID))
+        );
     }
 
     #[test]
@@ -600,7 +605,10 @@ mod tests {
             frame: crate::process::context_switch::SwitchFrame::from_context(&frame_from),
         };
         // No pending dispatch yet.
-        assert_eq!(confirm_supervisor_running(bogus), Err(BootRuntimeError::DispatchConfirm));
+        assert_eq!(
+            confirm_supervisor_running(bogus),
+            Err(BootRuntimeError::DispatchConfirm)
+        );
         let target = with_runtime(|runtime| {
             runtime
                 .processes
@@ -611,10 +619,16 @@ mod tests {
         .expect("pending target");
         let mut stale = target;
         stale.frame.rip = 0x2000;
-        assert_eq!(confirm_supervisor_running(stale), Err(BootRuntimeError::DispatchConfirm));
+        assert_eq!(
+            confirm_supervisor_running(stale),
+            Err(BootRuntimeError::DispatchConfirm)
+        );
         assert_eq!(confirm_supervisor_running(target), Ok(()));
         // The token is one-shot: a second confirm has nothing pending.
-        assert_eq!(confirm_supervisor_running(target), Err(BootRuntimeError::DispatchConfirm));
+        assert_eq!(
+            confirm_supervisor_running(target),
+            Err(BootRuntimeError::DispatchConfirm)
+        );
     }
 
     #[test]
