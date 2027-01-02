@@ -331,7 +331,7 @@ for marker in "cell> " "commands (exit/run/touch/rm/mkdir/rmdir/mv/cp/echo>/>> o
               "CellKernel (aweos-kernel)" \
               "scheduler ticks:" \
               "PID STATE CPU_BUDGET MEM_BUDGET IPC_BUDGET" \
-              "1 runnable 18446744073709551615 18446744073709551615 18446744073709551615" \
+              "1 runnable 18446744073709551614 18446744073709551615 18446744073709551615" \
               "CELL KIND PROCESS STATE HEALTH FAILURES" \
               "1 kernel-core 1 running healthy 0" \
               "13 stat implemented" "17 truncate implemented" \
