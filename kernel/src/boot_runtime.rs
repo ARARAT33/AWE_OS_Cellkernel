@@ -9,13 +9,19 @@
 //! architecture backend has actually switched to the process context and
 //! acknowledged that switch through `confirm_dispatch`/`confirm_running`.
 //!
-//! On x86_64 the boot path now completes that switch for real:
-//! `dispatch_supervisor()` takes the pending `next_dispatch` target, performs
-//! the architecture switch with a completion callback, and only the callback
-//! running on the supervisor's own stack publishes process 1 as Running and
-//! the kernel-core Cell as Running/Healthy. The supervisor then executes one
-//! bounded quantum, charging CPU through its confirmed kernel identity, and
-//! hands control back to the boot continuation, which re-enqueues it Runnable.
+//! On x86_64 the boot path now completes that switch for real, repeatedly:
+//! `dispatch_supervisor()` runs a bounded dispatch loop. Each round takes the
+//! pending `next_dispatch` target, performs the architecture switch with a
+//! completion callback, and only the callback running on the supervisor's own
+//! stack publishes process 1 as Running and the kernel-core Cell as
+//! Running/Healthy. The supervisor executes one bounded quantum, charging CPU
+//! through its confirmed kernel identity, and hands control back to the boot
+//! continuation. The loop then persists the backend-saved outgoing frame into
+//! the authoritative `ProcessContext` (so the next round resumes the
+//! process's actual execution state, not its original entry context),
+//! re-enqueues it Runnable, and dispatches the next round. A backend switch
+//! that never confirms on the target stack cancels the exact pending token
+//! and restores the runnable queue state before the loop fails.
 //!
 //! Honest limits: kernel threads and the ring-3 smoke cell still use the
 //! separate preemptive thread path; CR3 remains the bootstrap identity map (0)
@@ -32,7 +38,9 @@ use crate::process::context_switch::SwitchFrame;
 use crate::process::dispatch::DispatchTarget;
 use crate::process::{ProcessDescriptor, ProcessId, ProcessManager, ProcessState, ResourceBudget};
 use crate::system_contract::REQUIRED_RUNTIME_CAPABILITIES;
-use core::sync::atomic::{AtomicBool, Ordering};
+#[cfg(all(target_arch = "x86_64", target_os = "none"))]
+use core::sync::atomic::AtomicU64;
+use core::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 /// Supervisor and future service processes live in this bounded table.
 pub const BOOT_RUNTIME_PROCESSES: usize = 8;
@@ -42,6 +50,10 @@ pub const BOOT_RUNTIME_CELLS: usize = 8;
 pub const BOOT_SUPERVISOR_PROCESS_ID: u64 = 1;
 /// Upper bound for one `ps`/`cells` snapshot copy.
 pub const SNAPSHOT_CAPACITY: usize = 16;
+/// Bounded number of supervisor dispatch rounds executed by one boot-path
+/// dispatch loop. The bound keeps the boot path deterministic and prevents a
+/// scheduling bug from spinning the boot CPU forever.
+pub const SUPERVISOR_DISPATCH_LOOP_ROUNDS: usize = 4;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BootRuntimeError {
@@ -139,37 +151,47 @@ static mut SUPERVISOR_STACK: [u8; 4096] = [0; 4096];
 extern "C" fn supervisor_entry() -> ! {
     use crate::arch::x86_64::{serial_write_str, serial_write_u64};
     use crate::process::x86_64_backend::awe_x86_64_switch;
-    // Bounded first quantum: prove kernel-derived accounting against the
-    // confirmed current identity, then hand control back to the boot
-    // continuation instead of spinning away the CPU forever.
-    let charged = matches!(
-        with_runtime(|runtime| {
-            runtime
-                .processes
-                .consume_cpu(ProcessId(BOOT_SUPERVISOR_PROCESS_ID), 1)
-        }),
-        Some(Ok(()))
-    );
-    serial_write_str("AWEOS: supervisor process 1 executed its first quantum\r\n");
-    serial_write_str("AWEOS: supervisor cpu accounting charged=");
-    serial_write_u64(charged as u64);
-    serial_write_str("\r\n");
-    // SAFETY: BOOT_DISPATCH_RESUME was populated by the first switch and
-    // is validated before reuse. The outgoing supervisor context is written
-    // into SUPERVISOR_DISPATCH_FRAME by this switch; that slot is expected to
-    // be empty until the backend saves the current context here.
-    unsafe {
-        let resume = *core::ptr::addr_of!(BOOT_DISPATCH_RESUME);
-        if !resume.is_well_formed() {
-            crate::arch::x86_64::boot::halt()
-        }
-        awe_x86_64_switch(
-            core::ptr::addr_of_mut!(SUPERVISOR_DISPATCH_FRAME),
-            core::ptr::addr_of!(BOOT_DISPATCH_RESUME),
-        );
-    }
+    // One bounded quantum per dispatch: prove kernel-derived accounting
+    // against the confirmed current identity, then hand control back to the
+    // boot continuation instead of spinning away the CPU forever. Re-entry
+    // after the switch-back resumes at the end of this loop body, so every
+    // dispatched round charges exactly one CPU tick and yields again.
     loop {
-        core::hint::spin_loop();
+        let quantum = SUPERVISOR_QUANTUM_COUNT.fetch_add(1, Ordering::AcqRel) + 1;
+        let charged = matches!(
+            with_runtime(|runtime| {
+                runtime
+                    .processes
+                    .consume_cpu(ProcessId(BOOT_SUPERVISOR_PROCESS_ID), 1)
+            }),
+            Some(Ok(()))
+        );
+        if quantum == 1 {
+            serial_write_str("AWEOS: supervisor process 1 executed its first quantum\r\n");
+        } else {
+            serial_write_str("AWEOS: supervisor process 1 executed quantum ");
+            serial_write_u64(quantum);
+            serial_write_str("\r\n");
+        }
+        serial_write_str("AWEOS: supervisor cpu accounting charged=");
+        serial_write_u64(charged as u64);
+        serial_write_str("\r\n");
+        // SAFETY: BOOT_DISPATCH_RESUME was populated by this round's dispatch
+        // switch and is validated before reuse. The outgoing supervisor
+        // context is saved into SUPERVISOR_DISPATCH_FRAME by this switch; the
+        // boot dispatch loop persists it into the authoritative ProcessContext
+        // before the next dispatch round, so re-entry resumes the process's
+        // actual execution state at the end of this loop body.
+        unsafe {
+            let resume = *core::ptr::addr_of!(BOOT_DISPATCH_RESUME);
+            if !resume.is_well_formed() {
+                crate::arch::x86_64::boot::halt()
+            }
+            awe_x86_64_switch(
+                core::ptr::addr_of_mut!(SUPERVISOR_DISPATCH_FRAME),
+                core::ptr::addr_of!(BOOT_DISPATCH_RESUME),
+            );
+        }
     }
 }
 
@@ -196,6 +218,9 @@ static mut SUPERVISOR_DISPATCH_FRAME: SwitchFrame = SwitchFrame::empty();
 static mut PENDING_SUPERVISOR_TARGET: Option<DispatchTarget> = None;
 static DISPATCH_EXECUTED: AtomicBool = AtomicBool::new(false);
 static DISPATCH_CONFIRMED: AtomicBool = AtomicBool::new(false);
+static DISPATCH_CONFIRMED_ROUNDS: AtomicUsize = AtomicUsize::new(0);
+#[cfg(all(target_arch = "x86_64", target_os = "none"))]
+static SUPERVISOR_QUANTUM_COUNT: AtomicU64 = AtomicU64::new(0);
 
 fn pending_supervisor_target(
     slot: &Option<DispatchTarget>,
@@ -246,6 +271,7 @@ unsafe extern "C" fn supervisor_dispatch_confirmed(context: u64, _argument: u64)
     match confirm_supervisor_running(target) {
         Ok(()) => {
             DISPATCH_CONFIRMED.store(true, Ordering::Release);
+            DISPATCH_CONFIRMED_ROUNDS.fetch_add(1, Ordering::AcqRel);
             serial_write_str(
                 "AWEOS: supervisor process 1 confirmed Running, kernel-core cell Running/Healthy\r\n",
             );
@@ -290,20 +316,22 @@ pub fn dispatch_supervisor() -> Result<(), BootRuntimeError> {
         // round's switch installs it on the target stack and before the boot
         // continuation resumes; this loop is its only writer.
         unsafe { *core::ptr::addr_of_mut!(PENDING_SUPERVISOR_TARGET) = Some(target) };
-        let frame = match unsafe {
+        let prepared = unsafe {
             target.frame.with_completion(
                 supervisor_dispatch_confirmed,
                 core::ptr::addr_of!(PENDING_SUPERVISOR_TARGET) as usize as u64,
                 0,
             )
-        } {
+        };
+        let frame = match prepared {
             Ok(frame) => frame,
             Err(_) => {
                 // The backend declined the prepared target before any switch:
                 // cancel the exact pending token so the runnable process is
                 // re-enqueued and queue state is preserved.
-                let cancelled =
-                    with_runtime(|runtime| runtime.processes.cancel_dispatch(target).is_ok());
+                let cancelled = with_runtime(|runtime| {
+                    runtime.processes.cancel_dispatch(target).is_ok()
+                });
                 if cancelled != Some(true) {
                     return Err(BootRuntimeError::DispatchConfirm);
                 }
@@ -333,8 +361,9 @@ pub fn dispatch_supervisor() -> Result<(), BootRuntimeError> {
             // confirm it: cancel the exact pending token. The process is
             // still Runnable (confirm never committed), so cancel_dispatch
             // re-enqueues it and preserves queue state.
-            let cancelled =
-                with_runtime(|runtime| runtime.processes.cancel_dispatch(target).is_ok());
+            let cancelled = with_runtime(|runtime| {
+                runtime.processes.cancel_dispatch(target).is_ok()
+            });
             if cancelled != Some(true) {
                 return Err(BootRuntimeError::DispatchConfirm);
             }
@@ -752,8 +781,9 @@ mod tests {
         assert_eq!(confirm_supervisor_running(target), Ok(()));
         // The backend saved this outgoing frame on the switch back; the boot
         // dispatch loop must persist it before re-enqueuing the process.
+        let entry_context = supervisor_context();
         let mut outgoing =
-            crate::process::context_switch::SwitchFrame::from_context(&supervisor_context());
+            crate::process::context_switch::SwitchFrame::from_context(&entry_context);
         outgoing.rip = 0xffff_8000_0000_2000;
         outgoing.rsp = 0xffff_8000_0000_a000;
         with_runtime(|runtime| {
